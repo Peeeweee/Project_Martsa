@@ -1,0 +1,2280 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { DEFAULT_INSTRUMENTS, STARTER_TEMPLATES } from '../data/instruments';
+import { DEFAULT_VENUES } from '../data/themes';
+import { MARKER_PRESETS, type MarkerPresetId } from '../data/drillMeta';
+import {
+  buildSnakeChainIds,
+  pullSnakeChain,
+  snapPositionsToLines,
+} from '../utils/formations';
+import type {
+  CameraAngleId,
+  CustomChoreo,
+  CustomSquad,
+  DrillPurpose,
+  DrillSet,
+  FieldThemeId,
+  InstrumentDefinition,
+  MoveTimingConfig,
+  NodeDisplayMode,
+  Performer,
+  PropObject,
+  PropType,
+  SavedBandDrill,
+  SchoolColors,
+  SectionCategory,
+  StudioStep,
+  UIThemeId,
+  UniformColors,
+  VenueConfig,
+  VenueMarkersConfig,
+  VenueType,
+  ViewMode,
+} from '../types/band';
+
+interface HistorySnapshot {
+  performers: Performer[];
+  props: PropObject[];
+  sets: DrillSet[];
+  activeSetId: string;
+}
+
+interface BandState {
+  showName: string;
+  activeDrillId: string;
+  activeDrillPurpose: DrillPurpose;
+  activeDrillVenueName: string;
+  activeDrillDate: string;
+  savedDrills: SavedBandDrill[];
+  activeStep: StudioStep;
+  viewMode: ViewMode;
+  cameraAngle: CameraAngleId;
+  customChoreos: CustomChoreo[];
+  customSquads: CustomSquad[];
+  sets: DrillSet[];
+  activeSetId: string;
+  uniformColors: UniformColors;
+  copiedSpots: Array<{ dx: number; dy: number; facingAngle: number }>;
+  instruments: InstrumentDefinition[];
+  performers: Performer[];
+  props: PropObject[];
+
+  // Selection & Stage Tools
+  selectedPerformerIds: string[];
+  hoveredPreviewIds: string[]; // Live hover preview for Select Line (Row / Col) up-to-who!
+  selectedPropId: string | null;
+  isDrawingSnake: boolean;
+  snakePath: Array<{ x: number; y: number }>;
+  snakeChainIds: string[]; // Ordered Head -> Tail connected snake chain!
+  snakeChainBackup: Array<{ id: string; x: number; y: number; facingAngle: number }> | null;
+  snakeSpacing: number;    // Length / distance between ranks along snake
+  snakeWidth: number;      // Width (1 to 4 files side-by-side)
+  lastChoreoLabel: string | null;
+  transitionTick: number;
+
+  // Pending formation preview (so clicking a shape NEVER accidentally overwrites your Set until you click Save!)
+  pendingFormation: {
+    label: string;
+    originalSetId: string;
+    backupPerformers: Performer[];
+  } | null;
+
+  // Full-snapshot Undo / Redo (covers formations, Sets, Actions, Hold marks, Snap, Props!)
+  historyPast: HistorySnapshot[];
+  historyFuture: HistorySnapshot[];
+
+  // Venue & Visual Settings
+  venue: VenueConfig;
+  uiTheme: UIThemeId;
+  schoolColors: SchoolColors;
+  fieldTheme: FieldThemeId;
+  nodeDisplayMode: NodeDisplayMode;
+  snapToGrid: boolean;
+  showFacingArrows: boolean;
+  showPropLinks: boolean;
+
+  // Actions
+  setShowName: (name: string) => void;
+  updateActiveDrillMeta: (patch: {
+    name?: string;
+    purpose?: DrillPurpose;
+    venueName?: string;
+    eventDate?: string;
+    notes?: string;
+    markerPreset?: MarkerPresetId;
+    customMarkers?: Partial<VenueMarkersConfig>;
+  }) => void;
+  saveCurrentDrillToLibrary: (asBackupCopy?: boolean, customName?: string) => SavedBandDrill;
+  createNewDrill: (options: {
+    name: string;
+    purpose: DrillPurpose;
+    venueName?: string;
+    eventDate?: string;
+    notes?: string;
+    markerPreset?: MarkerPresetId;
+    customMarkers?: Partial<VenueMarkersConfig>;
+  }) => void;
+  loadDrillFromLibrary: (drillId: string) => void;
+  archiveDrill: (drillId: string) => void;
+  restoreDrill: (drillId: string) => void;
+  deleteDrillPermanently: (drillId: string) => void;
+  setActiveStep: (step: StudioStep) => void;
+  setViewMode: (mode: ViewMode) => void;
+  setCameraAngle: (angle: CameraAngleId) => void;
+  saveCustomChoreo: (name: string) => void;
+  deleteCustomChoreo: (id: string) => void;
+  applyCustomChoreo: (id: string) => void;
+  createCustomSquad: (name: string, performerIds: string[], color?: string) => void;
+  deleteCustomSquad: (id: string) => void;
+  selectCustomSquad: (id: string) => void;
+  captureSetToTimeline: (name?: string) => DrillSet;
+  addNextSet: (name?: string) => DrillSet;
+  selectActiveSet: (setId: string) => void;
+  updateSet: (setId: string, patch: Partial<Omit<DrillSet, 'id'>>) => void;
+  updateSetSnapshot: (setId: string) => void;
+  loadSetToStage: (setId: string) => void;
+  deleteSet: (setId: string) => void;
+  resetAllSetsToOpening: () => void;
+  setUniformColors: (patch: Partial<UniformColors>) => void;
+  updateVenueMarkers: (patch: Partial<VenueMarkersConfig>) => void;
+  selectByCategory: (category: SectionCategory | 'all') => void;
+  selectSmartGroup: (mode: 'front-row' | 'back-row' | 'left-half' | 'right-half' | 'odd-col' | 'even-col') => void;
+  copySelectedSpots: () => number;
+  pasteCopiedSpots: () => boolean;
+  mirrorCloneLeftToRight: () => number;
+  loadTemplate: (templateId: string) => void;
+  setInstrumentCount: (instrumentId: string, count: number) => void;
+  addCustomInstrument: (
+    inst: Omit<InstrumentDefinition, 'id' | 'isCustom'>,
+    initialCount?: number
+  ) => void;
+  updateInstrument: (
+    instrumentId: string,
+    patch: Partial<Omit<InstrumentDefinition, 'id'>>
+  ) => void;
+  removeInstrument: (instrumentId: string) => void;
+
+  // Performer actions
+  updatePerformer: (id: string, patch: Partial<Performer>) => void;
+  setPerformersAction: (ids: string[], action: string | undefined) => void;
+  setPerformersMoveStyle: (ids: string[], moveStyle: DrillSet['transitionStyle'] | undefined) => void;
+  setPerformersTiming: (ids: string[], patch: Partial<MoveTimingConfig> | undefined) => void;
+  addWaypointForPerformers: (ids: string[]) => void;
+  popLastWaypointForPerformers: (ids: string[]) => void;
+  resetPerformersToLastSet: (ids: string[]) => void;
+  movePerformers: (updates: Array<{ id: string; x: number; y: number }>) => void;
+  applyFormation: (
+    updates: Array<{ id: string; x: number; y: number; facingAngle?: number }>,
+    label?: string
+  ) => void;
+  previewFormation: (
+    updates: Array<{ id: string; x: number; y: number; facingAngle?: number }>,
+    label: string
+  ) => void;
+  commitPendingFormation: () => void;
+  commitPendingAsNewSet: () => DrillSet | null;
+  cancelPendingFormation: () => void;
+  pushHistorySnapshot: () => void;
+  undo: () => void;
+  redo: () => void;
+  setIsDrawingSnake: (active: boolean) => void;
+  setSnakePath: (path: Array<{ x: number; y: number }>) => void;
+  connectSnakeChain: (mode: 'row' | 'col' | 'selection' | 'all') => number;
+  pullSnakeHead: (headX: number, headY: number) => void;
+  reverseSnakeChain: () => void;
+  clearSnakeChain: (restoreOriginal?: boolean) => void;
+  setSnakeSpacing: (spacing: number) => void;
+  setSnakeWidth: (width: number) => void;
+  setSelectedPerformers: (ids: string[]) => void;
+  setHoveredPreviewIds: (ids: string[]) => void;
+  selectByInstrument: (instrumentId: string) => void;
+  clearSelection: () => void;
+  arrangeAllInBlock: () => void;
+
+  // Prop actions
+  addProp: (type: PropType, label?: string) => void;
+  updateProp: (id: string, patch: Partial<PropObject>) => void;
+  movePropWithCrew: (id: string, newX: number, newY: number) => void;
+  deleteProp: (id: string) => void;
+  togglePropCrewLink: (propId: string, performerId: string) => void;
+  setSelectedProp: (id: string | null) => void;
+
+  // Venue & Theme actions
+  setVenueType: (type: VenueType) => void;
+  setCustomVenueSize: (width: number, height: number, unitLabel?: string) => void;
+  setUITheme: (theme: UIThemeId) => void;
+  toggleDarkLight: () => void;
+  setSchoolColors: (colors: Partial<SchoolColors>) => void;
+  setFieldTheme: (theme: FieldThemeId) => void;
+  setNodeDisplayMode: (mode: NodeDisplayMode) => void;
+  toggleSnapToGrid: () => void;
+  toggleFacingArrows: () => void;
+  togglePropLinks: () => void;
+}
+
+const uid = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+
+/**
+ * Arranges performers in a classic Stadium Band formation:
+ * - Musicians in a clean V / Diamond-arc center block
+ * - Color Guard & Majorettes framing the outer wings (just like a real marching show!)
+ * - Drum Major centered at front
+ */
+function layoutPerformersInStadiumShow(
+  performers: Performer[],
+  instruments: InstrumentDefinition[],
+  venue: VenueConfig
+): Performer[] {
+  const total = performers.length;
+  if (total === 0) return performers;
+
+  const instMap = new Map(instruments.map((i) => [i.id, i]));
+  const leaders: Performer[] = [];
+  const guardAndMaj: Performer[] = [];
+  const musicians: Performer[] = [];
+
+  for (const p of performers) {
+    const cat = instMap.get(p.instrumentId)?.category;
+    if (cat === 'leadership') leaders.push(p);
+    else if (cat === 'colorguard' || cat === 'majorettes') guardAndMaj.push(p);
+    else musicians.push(p);
+  }
+
+  const result: Performer[] = [];
+
+  // 1. Place musicians in a crisp centered block
+  if (musicians.length > 0) {
+    const usableW = venue.width * 0.54;
+    const usableH = venue.height * 0.48;
+    const aspect = usableW / Math.max(usableH, 1);
+    const cols = Math.max(2, Math.ceil(Math.sqrt(musicians.length * aspect)));
+    const rows = Math.ceil(musicians.length / cols);
+
+    const spacingX = Math.min(4.8, Math.max(2.0, usableW / Math.max(cols - 1, 1)));
+    const spacingY = Math.min(4.8, Math.max(2.2, usableH / Math.max(rows - 1, 1)));
+    const blockW = (cols - 1) * spacingX;
+    const blockH = (rows - 1) * spacingY;
+    const startX = (venue.width - blockW) / 2;
+    const startY = venue.height * 0.28 + (usableH - blockH) / 2;
+
+    musicians.forEach((p, idx) => {
+      const row = Math.floor(idx / cols);
+      const col = idx % cols;
+      const itemsInRow = row === rows - 1 ? musicians.length - row * cols : cols;
+      const rowOffset = ((cols - itemsInRow) * spacingX) / 2;
+      result.push({
+        ...p,
+        x: Number((startX + rowOffset + col * spacingX).toFixed(2)),
+        y: Number((startY + row * spacingY).toFixed(2)),
+        facingAngle: Math.PI / 2,
+      });
+    });
+  }
+
+  // 2. Frame Color Guard & Majorettes symmetrically on Left & Right wings
+  if (guardAndMaj.length > 0) {
+    const half = Math.ceil(guardAndMaj.length / 2);
+    guardAndMaj.forEach((p, idx) => {
+      const isLeft = idx < half;
+      const sideIdx = isLeft ? idx : idx - half;
+      const sideCount = isLeft ? half : guardAndMaj.length - half;
+      const t = sideCount <= 1 ? 0.5 : sideIdx / (sideCount - 1);
+      const x = isLeft
+        ? venue.width * (0.14 + Math.sin(t * Math.PI) * 0.06)
+        : venue.width * (0.86 - Math.sin(t * Math.PI) * 0.06);
+      const y = venue.height * (0.22 + t * 0.56);
+      result.push({
+        ...p,
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        facingAngle: Math.PI / 2,
+      });
+    });
+  }
+
+  // 3. Place Drum Major(s) front-center
+  leaders.forEach((p, idx) => {
+    const offset = (idx - (leaders.length - 1) / 2) * 6;
+    result.push({
+      ...p,
+      x: Number((venue.width / 2 + offset).toFixed(2)),
+      y: Number((venue.height * 0.88).toFixed(2)),
+      facingAngle: -Math.PI / 2,
+    });
+  });
+
+  return result;
+}
+
+function buildPerformersFromCounts(
+  counts: Record<string, number>,
+  instruments: InstrumentDefinition[],
+  venue: VenueConfig
+): Performer[] {
+  const list: Performer[] = [];
+  for (const inst of instruments) {
+    const count = counts[inst.id] ?? 0;
+    for (let i = 1; i <= count; i++) {
+      list.push({
+        id: uid('p'),
+        code: `${inst.shortCode}-${i}`,
+        name: '',
+        instrumentId: inst.id,
+        x: venue.width / 2,
+        y: venue.height / 2,
+        facingAngle: Math.PI / 2,
+        elevation: 0,
+      });
+    }
+  }
+  return layoutPerformersInStadiumShow(list, instruments, venue);
+}
+
+const DEFAULT_TEMPLATE = STARTER_TEMPLATES[1]; // Medium Marching Band (48 players)
+const INITIAL_VENUE = DEFAULT_VENUES[DEFAULT_TEMPLATE.venue];
+const INITIAL_PERFORMERS = buildPerformersFromCounts(
+  DEFAULT_TEMPLATE.counts,
+  DEFAULT_INSTRUMENTS,
+  INITIAL_VENUE
+);
+const INITIAL_PROPS: PropObject[] = [
+  {
+    id: uid('prop'),
+    label: 'Center Stage Wall',
+    type: 'backdrop',
+    x: 60,
+    y: 16,
+    width: 14,
+    height: 4,
+    wallHeight: 7,
+    rotation: 0,
+    color: '#92400e',
+    linkedCrewIds: [],
+  },
+  {
+    id: uid('prop'),
+    label: 'DM Podium',
+    type: 'podium',
+    x: 60,
+    y: 58,
+    width: 4.5,
+    height: 4.5,
+    wallHeight: 3,
+    rotation: 0,
+    color: '#1e293b',
+    linkedCrewIds: [],
+  },
+];
+
+function createOpeningSet(performers: Performer[], props: PropObject[]): DrillSet {
+  return {
+    id: 'set_opening',
+    name: 'Set 1 · Opening',
+    durationSeconds: 0,
+    counts: 0,
+    bpm: 120,
+    holdSeconds: 2,
+    transitionStyle: 'straight',
+    notes: 'Opening formation',
+    performers: performers.map((p) => ({
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      facingAngle: p.facingAngle,
+      action: p.currentAction,
+      moveStyle: p.currentMoveStyle,
+    })),
+    props: props.map((pr) => ({
+      id: pr.id,
+      x: pr.x,
+      y: pr.y,
+      rotation: pr.rotation,
+    })),
+  };
+}
+
+const INITIAL_SETS: DrillSet[] = [createOpeningSet(INITIAL_PERFORMERS, INITIAL_PROPS)];
+
+const PROP_DEFAULTS: Record<
+  PropType,
+  { width: number; height: number; wallHeight: number; color: string; label: string }
+> = {
+  backdrop: { width: 16, height: 3.5, wallHeight: 7.5, color: '#92400e', label: 'Stage Wall' },
+  podium: { width: 4.5, height: 4.5, wallHeight: 3.2, color: '#1e293b', label: 'DM Podium' },
+  arch: { width: 12, height: 3.5, wallHeight: 8, color: '#7c3aed', label: 'Archway' },
+  banner: { width: 10, height: 2, wallHeight: 6, color: '#d97706', label: 'Banner' },
+  cart: { width: 6, height: 4, wallHeight: 3.5, color: '#475569', label: 'Prop Cart' },
+  custom: { width: 8, height: 5, wallHeight: 5, color: '#059669', label: 'Custom Prop' },
+};
+
+export const useBandStore = create<BandState>()(
+  persist(
+    (set, get) => ({
+      showName: 'Halftime Show — Untitled',
+      activeDrillId: 'drill_initial_default',
+      activeDrillPurpose: 'halftime',
+      activeDrillVenueName: '',
+      activeDrillDate: '',
+      savedDrills: [],
+      activeStep: 'stage',
+      viewMode: 'stadium-25d',
+      cameraAngle: 'front-press',
+      customChoreos: [],
+      customSquads: [],
+      sets: INITIAL_SETS,
+      activeSetId: INITIAL_SETS[0].id,
+      uniformColors: {
+        jacket: '#18181b',
+        trousers: '#111827',
+        bib: '#f8fafc',
+        plume: '#ffffff',
+        flag: '#a855f7',
+      },
+      copiedSpots: [],
+      instruments: DEFAULT_INSTRUMENTS,
+      performers: INITIAL_PERFORMERS,
+      props: INITIAL_PROPS,
+
+      selectedPerformerIds: [],
+      hoveredPreviewIds: [],
+      selectedPropId: null,
+      isDrawingSnake: false,
+      snakePath: [],
+      snakeChainIds: [],
+      snakeChainBackup: null,
+      snakeSpacing: 3.2,
+      snakeWidth: 1,
+      lastChoreoLabel: null,
+      transitionTick: 0,
+      pendingFormation: null,
+      historyPast: [],
+      historyFuture: [],
+
+      venue: INITIAL_VENUE,
+      uiTheme: 'larga-light',
+      schoolColors: { primary: '#e11d48', accent: '#f59e0b' },
+      fieldTheme: 'turf-green',
+      nodeDisplayMode: 'uniform',
+      snapToGrid: true,
+      showFacingArrows: false,
+      showPropLinks: true,
+
+      setShowName: (name) =>
+        set((state) => ({
+          showName: name,
+          savedDrills: state.savedDrills.map((d) =>
+            d.id === state.activeDrillId ? { ...d, name, updatedAt: Date.now() } : d
+          ),
+        })),
+
+      updateActiveDrillMeta: ({
+        name,
+        purpose,
+        venueName,
+        eventDate,
+        notes,
+        markerPreset,
+        customMarkers,
+      }) => {
+        set((state) => {
+          const nextName = name !== undefined ? name.trim() || state.showName : state.showName;
+          const nextPurpose = purpose ?? state.activeDrillPurpose;
+          const nextVenueName = venueName !== undefined ? venueName.trim() : state.activeDrillVenueName;
+          const nextDate = eventDate !== undefined ? eventDate.trim() : state.activeDrillDate;
+
+          const markerPatch =
+            markerPreset === 'custom'
+              ? customMarkers
+              : markerPreset
+              ? MARKER_PRESETS.find((m) => m.id === markerPreset)?.patch
+              : undefined;
+          const nextVenue = markerPatch
+            ? {
+                ...state.venue,
+                markers: {
+                  ...(state.venue.markers ?? DEFAULT_VENUES[state.venue.type].markers),
+                  ...markerPatch,
+                },
+              }
+            : state.venue;
+
+          const nextSets =
+            notes !== undefined && state.sets.length > 0
+              ? state.sets.map((s, idx) => (idx === 0 ? { ...s, notes: notes.trim() } : s))
+              : state.sets;
+
+          return {
+            showName: nextName,
+            activeDrillPurpose: nextPurpose,
+            activeDrillVenueName: nextVenueName,
+            activeDrillDate: nextDate,
+            venue: nextVenue,
+            sets: nextSets,
+            savedDrills: state.savedDrills.map((d) =>
+              d.id === state.activeDrillId
+                ? {
+                    ...d,
+                    name: nextName,
+                    purpose: nextPurpose,
+                    venueName: nextVenueName || undefined,
+                    eventDate: nextDate || undefined,
+                    venue: JSON.parse(JSON.stringify(nextVenue)),
+                    sets: JSON.parse(JSON.stringify(nextSets)),
+                    updatedAt: Date.now(),
+                  }
+                : d
+            ),
+          };
+        });
+      },
+
+      saveCurrentDrillToLibrary: (asBackupCopy = false, customName) => {
+        const s = get();
+        const now = Date.now();
+        const drillId = asBackupCopy ? uid('drill') : s.activeDrillId || uid('drill');
+        const drillName =
+          customName?.trim() ||
+          (asBackupCopy ? `${s.showName} (Backup)` : s.showName || 'Untitled Band Drill');
+
+        const snapshot: SavedBandDrill = {
+          id: drillId,
+          name: drillName,
+          purpose: s.activeDrillPurpose,
+          venueName: s.activeDrillVenueName || undefined,
+          eventDate: s.activeDrillDate || undefined,
+          createdAt: asBackupCopy
+            ? now
+            : s.savedDrills.find((d) => d.id === drillId)?.createdAt ?? now,
+          updatedAt: now,
+          archived: false,
+          venue: JSON.parse(JSON.stringify(s.venue)),
+          fieldTheme: s.fieldTheme,
+          uniformColors: { ...s.uniformColors },
+          instruments: s.instruments.map((i) => ({ ...i })),
+          performers: JSON.parse(JSON.stringify(s.performers)),
+          props: JSON.parse(JSON.stringify(s.props)),
+          sets: JSON.parse(JSON.stringify(s.sets)),
+          activeSetId: s.activeSetId,
+          customSquads: JSON.parse(JSON.stringify(s.customSquads)),
+          customChoreos: JSON.parse(JSON.stringify(s.customChoreos)),
+        };
+
+        set((state) => {
+          const exists = state.savedDrills.some((d) => d.id === drillId);
+          return {
+            activeDrillId: asBackupCopy ? state.activeDrillId : drillId,
+            savedDrills: exists
+              ? state.savedDrills.map((d) => (d.id === drillId ? snapshot : d))
+              : [snapshot, ...state.savedDrills],
+          };
+        });
+        return snapshot;
+      },
+
+      createNewDrill: ({
+        name,
+        purpose,
+        venueName,
+        eventDate,
+        notes,
+        markerPreset,
+        customMarkers,
+      }) => {
+        // 1. Auto-save the current drill into the library so nothing is ever lost!
+        get().saveCurrentDrillToLibrary(false);
+
+        const stateNow = get();
+        // Pick smart default venue surface, field theme & tempo based on drill purpose
+        const venueType: VenueType = purpose === 'parade' ? 'parade' : 'football';
+        const baseVenue = DEFAULT_VENUES[venueType];
+        const markerPatch =
+          markerPreset === 'custom'
+            ? customMarkers
+            : markerPreset
+            ? MARKER_PRESETS.find((m) => m.id === markerPreset)?.patch
+            : undefined;
+        const venue = markerPatch
+          ? {
+              ...baseVenue,
+              markers: { ...baseVenue.markers, ...markerPatch },
+            }
+          : baseVenue;
+        const fieldTheme: FieldThemeId =
+          purpose === 'parade'
+            ? 'street-asphalt'
+            : purpose === 'practice'
+              ? 'blueprint'
+              : 'turf-green';
+        const defaultBpm =
+          purpose === 'parade'
+            ? 132
+            : purpose === 'competition'
+              ? 128
+              : purpose === 'practice'
+                ? 116
+                : 120;
+
+        const nextInstruments = DEFAULT_INSTRUMENTS.map((i) => ({ ...i }));
+        const performers: Performer[] = [];
+        const props: PropObject[] = [];
+        const opening = createOpeningSet(performers, props);
+        opening.bpm = defaultBpm;
+        opening.notes = notes?.trim() || '';
+
+        const newId = uid('drill');
+        const cleanName = name.trim() || 'New Band Drill';
+        const cleanVenueName = venueName?.trim() || '';
+        const cleanDate = eventDate?.trim() || '';
+        const now = Date.now();
+
+        const newRecord: SavedBandDrill = {
+          id: newId,
+          name: cleanName,
+          purpose,
+          venueName: cleanVenueName || undefined,
+          eventDate: cleanDate || undefined,
+          createdAt: now,
+          updatedAt: now,
+          archived: false,
+          venue,
+          fieldTheme,
+          uniformColors: { ...stateNow.uniformColors },
+          instruments: nextInstruments,
+          performers: [],
+          props: [],
+          sets: JSON.parse(JSON.stringify([opening])),
+          activeSetId: opening.id,
+          customSquads: [],
+          customChoreos: [],
+        };
+
+        set((state) => ({
+          activeDrillId: newId,
+          activeDrillPurpose: purpose,
+          activeDrillVenueName: cleanVenueName,
+          activeDrillDate: cleanDate,
+          activeStep: 'roster',
+          showName: cleanName,
+          venue,
+          fieldTheme,
+          instruments: nextInstruments,
+          performers,
+          props,
+          sets: [opening],
+          activeSetId: opening.id,
+          customSquads: [],
+          customChoreos: [],
+          selectedPerformerIds: [],
+          selectedPropId: null,
+          pendingFormation: null,
+          historyPast: [],
+          historyFuture: [],
+          savedDrills: [newRecord, ...state.savedDrills],
+          transitionTick: state.transitionTick + 1,
+        }));
+      },
+
+      loadDrillFromLibrary: (drillId) => {
+        const current = get();
+        if (drillId === current.activeDrillId) return;
+        // Auto-save current drill before switching!
+        current.saveCurrentDrillToLibrary(false);
+        const target = get().savedDrills.find((d) => d.id === drillId);
+        if (!target) return;
+
+        set((state) => ({
+          activeDrillId: target.id,
+          activeDrillPurpose: target.purpose ?? 'halftime',
+          activeDrillVenueName: target.venueName ?? '',
+          activeDrillDate: target.eventDate ?? '',
+          showName: target.name,
+          venue: JSON.parse(JSON.stringify(target.venue)),
+          fieldTheme: target.fieldTheme,
+          uniformColors: { ...target.uniformColors },
+          instruments: target.instruments.map((i) => ({ ...i })),
+          performers: JSON.parse(JSON.stringify(target.performers)),
+          props: JSON.parse(JSON.stringify(target.props)),
+          sets: JSON.parse(JSON.stringify(target.sets)),
+          activeSetId: target.activeSetId || target.sets[0]?.id || '',
+          customSquads: JSON.parse(JSON.stringify(target.customSquads ?? [])),
+          customChoreos: JSON.parse(JSON.stringify(target.customChoreos ?? [])),
+          selectedPerformerIds: [],
+          selectedPropId: null,
+          pendingFormation: null,
+          historyPast: [],
+          historyFuture: [],
+          transitionTick: state.transitionTick + 1,
+        }));
+      },
+
+      archiveDrill: (drillId) => {
+        const s = get();
+        if (drillId === s.activeDrillId) {
+          s.saveCurrentDrillToLibrary(false);
+        }
+        set((state) => ({
+          savedDrills: state.savedDrills.map((d) =>
+            d.id === drillId ? { ...d, archived: true, updatedAt: Date.now() } : d
+          ),
+        }));
+        if (drillId === get().activeDrillId) {
+          const nextActive = get().savedDrills.find((d) => !d.archived && d.id !== drillId);
+          if (nextActive) {
+            get().loadDrillFromLibrary(nextActive.id);
+          }
+        }
+      },
+
+      restoreDrill: (drillId) => {
+        set((state) => ({
+          savedDrills: state.savedDrills.map((d) =>
+            d.id === drillId ? { ...d, archived: false, updatedAt: Date.now() } : d
+          ),
+        }));
+      },
+
+      deleteDrillPermanently: (drillId) => {
+        const wasActive = drillId === get().activeDrillId;
+        set((state) => ({
+          savedDrills: state.savedDrills.filter((d) => d.id !== drillId),
+        }));
+        if (wasActive) {
+          const nextActive = get().savedDrills.find((d) => !d.archived);
+          if (nextActive) {
+            get().loadDrillFromLibrary(nextActive.id);
+            set({ activeStep: 'roster' });
+          } else {
+            // Truly wipe clean & restart at the main 01 Roster menu!
+            const opening = createOpeningSet([], []);
+            set((state) => ({
+              activeDrillId: uid('drill'),
+              activeDrillPurpose: 'halftime',
+              activeDrillVenueName: '',
+              activeDrillDate: '',
+              activeStep: 'roster',
+              showName: 'Untitled Band Drill',
+              instruments: DEFAULT_INSTRUMENTS.map((i) => ({ ...i })),
+              performers: [],
+              props: [],
+              sets: [opening],
+              activeSetId: opening.id,
+              customSquads: [],
+              customChoreos: [],
+              selectedPerformerIds: [],
+              selectedPropId: null,
+              pendingFormation: null,
+              historyPast: [],
+              historyFuture: [],
+              transitionTick: state.transitionTick + 1,
+            }));
+          }
+        }
+      },
+      setActiveStep: (activeStep) => set({ activeStep }),
+      setViewMode: (viewMode) =>
+        set({
+          viewMode,
+          cameraAngle: viewMode === 'top-down' ? 'top-down' : 'front-press',
+        }),
+      setCameraAngle: (cameraAngle) =>
+        set({
+          cameraAngle,
+          viewMode: cameraAngle === 'top-down' ? 'top-down' : 'stadium-25d',
+        }),
+      saveCustomChoreo: (name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        const positions = get().performers.map((p) => ({
+          id: p.id,
+          x: p.x,
+          y: p.y,
+          facingAngle: p.facingAngle,
+        }));
+        const entry: CustomChoreo = {
+          id: uid('choreo'),
+          name: trimmed,
+          positions,
+          createdAt: Date.now(),
+        };
+        set((state) => ({
+          customChoreos: [entry, ...state.customChoreos],
+          lastChoreoLabel: `Saved: ${trimmed}`,
+        }));
+      },
+      deleteCustomChoreo: (id) =>
+        set((state) => ({
+          customChoreos: state.customChoreos.filter((c) => c.id !== id),
+        })),
+      applyCustomChoreo: (id) => {
+        const found = get().customChoreos.find((c) => c.id === id);
+        if (!found) return;
+        get().applyFormation(found.positions, `Custom: ${found.name}`);
+      },
+      createCustomSquad: (name, performerIds, color) => {
+        const trimmed = name.trim();
+        if (!trimmed || performerIds.length === 0) return;
+        const palette = ['#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#10b981', '#ef4444'];
+        const nextColor =
+          color ?? palette[get().customSquads.length % palette.length];
+        const squad: CustomSquad = {
+          id: uid('squad'),
+          name: trimmed,
+          color: nextColor,
+          performerIds: Array.from(new Set(performerIds)),
+        };
+        set((state) => ({
+          customSquads: [...state.customSquads, squad],
+        }));
+      },
+      deleteCustomSquad: (id) =>
+        set((state) => ({
+          customSquads: state.customSquads.filter((sq) => sq.id !== id),
+        })),
+      selectCustomSquad: (id) => {
+        const sq = get().customSquads.find((s) => s.id === id);
+        if (!sq) return;
+        const validIds = new Set(get().performers.map((p) => p.id));
+        const filtered = sq.performerIds.filter((pid) => validIds.has(pid));
+        set({ selectedPerformerIds: filtered, selectedPropId: null });
+      },
+      captureSetToTimeline: (name) => {
+        return get().addNextSet(name);
+      },
+      addNextSet: (name) => {
+        get().pushHistorySnapshot();
+        const { sets, performers, props } = get();
+        const setNum = sets.length + 1;
+        const newSet: DrillSet = {
+          id: uid('set'),
+          name: name?.trim() || `Set ${setNum}`,
+          durationSeconds: 8,
+          counts: 16,
+          bpm: 120,
+          holdSeconds: 2,
+          transitionStyle: 'straight',
+          notes: '',
+          performers: performers.map((p) => ({
+            id: p.id,
+            x: p.x,
+            y: p.y,
+            facingAngle: p.facingAngle,
+            action: p.currentAction,
+            moveStyle: p.currentMoveStyle,
+            waypoints: undefined,
+            timing: undefined,
+          })),
+          props: props.map((pr) => ({
+            id: pr.id,
+            x: pr.x,
+            y: pr.y,
+            rotation: pr.rotation,
+          })),
+        };
+        set((state) => ({
+          performers: state.performers.map((p) => ({
+            ...p,
+            currentWaypoints: undefined,
+            currentTiming: undefined,
+          })),
+          sets: [...state.sets, newSet],
+          activeSetId: newSet.id,
+          lastChoreoLabel: `Editing ${newSet.name}`,
+        }));
+        return newSet;
+      },
+      selectActiveSet: (setId) => {
+        const found = get().sets.find((s) => s.id === setId);
+        if (!found) return;
+        const perfMap = new Map(found.performers.map((p) => [p.id, p]));
+        const propMap = new Map(found.props.map((pr) => [pr.id, pr]));
+        set((state) => ({
+          activeSetId: found.id,
+          pendingFormation: null,
+          transitionTick: state.transitionTick + 1,
+          performers: state.performers.map((p) => {
+            const saved = perfMap.get(p.id);
+            return saved
+              ? {
+                  ...p,
+                  x: saved.x,
+                  y: saved.y,
+                  facingAngle: saved.facingAngle,
+                  currentAction: saved.action,
+                  currentMoveStyle: saved.moveStyle,
+                  currentWaypoints: saved.waypoints ? saved.waypoints.map((w) => ({ ...w })) : undefined,
+                  currentTiming: saved.timing ? { ...saved.timing } : undefined,
+                }
+              : p;
+          }),
+          props: state.props.map((pr) => {
+            const saved = propMap.get(pr.id);
+            return saved ? { ...pr, x: saved.x, y: saved.y, rotation: saved.rotation } : pr;
+          }),
+        }));
+      },
+      updateSet: (setId, patch) =>
+        set((state) => ({
+          sets: state.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)),
+        })),
+      updateSetSnapshot: (setId) => {
+        const { performers, props } = get();
+        set((state) => ({
+          sets: state.sets.map((s) =>
+            s.id === setId
+              ? {
+                  ...s,
+                  performers: performers.map((p) => ({
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    facingAngle: p.facingAngle,
+                    action: p.currentAction,
+                    moveStyle: p.currentMoveStyle,
+                    waypoints: p.currentWaypoints,
+                    timing: p.currentTiming,
+                  })),
+                  props: props.map((pr) => ({
+                    id: pr.id,
+                    x: pr.x,
+                    y: pr.y,
+                    rotation: pr.rotation,
+                  })),
+                }
+              : s
+          ),
+        }));
+      },
+      loadSetToStage: (setId) => {
+        get().selectActiveSet(setId);
+      },
+      deleteSet: (setId) => {
+        const { sets } = get();
+        if (sets.length <= 1 || sets[0]?.id === setId) return;
+        get().pushHistorySnapshot();
+        set((state) => {
+          const remaining = state.sets.filter((s) => s.id !== setId);
+          const nextActiveId =
+            state.activeSetId === setId
+              ? remaining[remaining.length - 1].id
+              : state.activeSetId;
+          return {
+            sets: remaining,
+            activeSetId: nextActiveId,
+          };
+        });
+      },
+      setUniformColors: (patch) =>
+        set((state) => ({
+          uniformColors: { ...state.uniformColors, ...patch },
+        })),
+      updateVenueMarkers: (patch) =>
+        set((state) => ({
+          venue: {
+            ...state.venue,
+            markers: {
+              ...(state.venue.markers ?? DEFAULT_VENUES[state.venue.type].markers),
+              ...patch,
+            },
+          },
+        })),
+      selectByCategory: (category) => {
+        if (category === 'all') {
+          set({ selectedPerformerIds: [], selectedPropId: null });
+          return;
+        }
+        const instMap = new Map(get().instruments.map((i) => [i.id, i]));
+        const ids = get()
+          .performers.filter((p) => instMap.get(p.instrumentId)?.category === category)
+          .map((p) => p.id);
+        set({ selectedPerformerIds: ids, selectedPropId: null });
+      },
+      selectSmartGroup: (mode) => {
+        const { performers, venue } = get();
+        if (performers.length === 0) return;
+        const midX = venue.width / 2;
+        const sortedByY = [...performers].sort((a, b) => a.y - b.y);
+        const sortedByX = [...performers].sort((a, b) => a.x - b.x);
+        let ids: string[] = [];
+
+        if (mode === 'back-row') {
+          const minY = sortedByY[0].y;
+          ids = performers.filter((p) => Math.abs(p.y - minY) <= 3.5).map((p) => p.id);
+        } else if (mode === 'front-row') {
+          const maxY = sortedByY[sortedByY.length - 1].y;
+          ids = performers.filter((p) => Math.abs(p.y - maxY) <= 3.5).map((p) => p.id);
+        } else if (mode === 'left-half') {
+          ids = performers.filter((p) => p.x < midX).map((p) => p.id);
+        } else if (mode === 'right-half') {
+          ids = performers.filter((p) => p.x >= midX).map((p) => p.id);
+        } else if (mode === 'odd-col') {
+          ids = sortedByX.filter((_, idx) => idx % 2 === 0).map((p) => p.id);
+        } else if (mode === 'even-col') {
+          ids = sortedByX.filter((_, idx) => idx % 2 === 1).map((p) => p.id);
+        }
+        set({ selectedPerformerIds: ids, selectedPropId: null });
+      },
+      copySelectedSpots: () => {
+        const { performers, selectedPerformerIds } = get();
+        const targets =
+          selectedPerformerIds.length > 0
+            ? performers.filter((p) => selectedPerformerIds.includes(p.id))
+            : performers;
+        if (targets.length === 0) return 0;
+        const avgX = targets.reduce((s, p) => s + p.x, 0) / targets.length;
+        const avgY = targets.reduce((s, p) => s + p.y, 0) / targets.length;
+        const relative = targets.map((p) => ({
+          dx: Number((p.x - avgX).toFixed(2)),
+          dy: Number((p.y - avgY).toFixed(2)),
+          facingAngle: p.facingAngle,
+        }));
+        set({ copiedSpots: relative });
+        return relative.length;
+      },
+      pasteCopiedSpots: () => {
+        const { copiedSpots, performers, selectedPerformerIds, venue } = get();
+        if (copiedSpots.length === 0) return false;
+        const targets =
+          selectedPerformerIds.length > 0
+            ? performers.filter((p) => selectedPerformerIds.includes(p.id))
+            : performers;
+        if (targets.length === 0) return false;
+        const avgX = targets.reduce((s, p) => s + p.x, 0) / targets.length;
+        const avgY = targets.reduce((s, p) => s + p.y, 0) / targets.length;
+        const updates = targets.map((p, idx) => {
+          const spot = copiedSpots[idx % copiedSpots.length];
+          return {
+            id: p.id,
+            x: Math.max(2, Math.min(venue.width - 2, avgX + spot.dx)),
+            y: Math.max(2, Math.min(venue.height - 2, avgY + spot.dy)),
+            facingAngle: spot.facingAngle,
+          };
+        });
+        get().applyFormation(updates, 'Pasted Formation Shape');
+        return true;
+      },
+      mirrorCloneLeftToRight: () => {
+        const { performers, selectedPerformerIds, venue } = get();
+        const targets =
+          selectedPerformerIds.length > 0
+            ? performers.filter((p) => selectedPerformerIds.includes(p.id))
+            : performers;
+        const midX = venue.width / 2;
+        const leftSide = targets
+          .filter((p) => p.x < midX)
+          .sort((a, b) => a.y - b.y || a.x - b.x);
+        const rightSide = targets
+          .filter((p) => p.x >= midX)
+          .sort((a, b) => a.y - b.y || b.x - a.x);
+        const pairCount = Math.min(leftSide.length, rightSide.length);
+        if (pairCount === 0) return 0;
+
+        const updates = rightSide.slice(0, pairCount).map((rp, i) => {
+          const lp = leftSide[i];
+          return {
+            id: rp.id,
+            x: Number(Math.max(2, Math.min(venue.width - 2, venue.width - lp.x)).toFixed(2)),
+            y: lp.y,
+            facingAngle: lp.facingAngle,
+          };
+        });
+        get().applyFormation(updates, `Mirror-Cloned L → R (${pairCount} pairs)`);
+        return pairCount;
+      },
+
+      loadTemplate: (templateId) => {
+        const template = STARTER_TEMPLATES.find((t) => t.id === templateId);
+        if (!template) return;
+        const venue = DEFAULT_VENUES[template.venue];
+        const fieldTheme: FieldThemeId =
+          template.venue === 'gym'
+            ? 'hardwood-gym'
+            : template.venue === 'parade'
+              ? 'street-asphalt'
+              : 'turf-green';
+
+        const performers = buildPerformersFromCounts(
+          template.counts,
+          get().instruments,
+          venue
+        );
+        const props: PropObject[] = (template.props ?? []).map((pr) => ({
+          ...pr,
+          wallHeight: pr.type === 'backdrop' ? 7.5 : pr.type === 'podium' ? 3.2 : 6,
+          id: uid('prop'),
+          linkedCrewIds: [],
+        }));
+
+        const opening = createOpeningSet(performers, props);
+        set({
+          venue,
+          fieldTheme,
+          performers,
+          props,
+          sets: [opening],
+          activeSetId: opening.id,
+          selectedPerformerIds: [],
+          selectedPropId: null,
+        });
+      },
+
+      setInstrumentCount: (instrumentId, rawCount) => {
+        const count = Math.max(0, Math.min(120, Math.floor(rawCount)));
+        const { performers, instruments, venue } = get();
+        const inst = instruments.find((i) => i.id === instrumentId);
+        if (!inst) return;
+
+        const existingOfInst = performers.filter((p) => p.instrumentId === instrumentId);
+        const others = performers.filter((p) => p.instrumentId !== instrumentId);
+
+        if (count === existingOfInst.length) return;
+
+        if (count < existingOfInst.length) {
+          get().pushHistorySnapshot();
+          const kept = existingOfInst.slice(0, count);
+          const removedIds = new Set(existingOfInst.slice(count).map((p) => p.id));
+          set((state) => ({
+            performers: [...others, ...kept],
+            sets: state.sets.map((s) => ({
+              ...s,
+              performers: s.performers.filter((sp) => !removedIds.has(sp.id)),
+            })),
+            customSquads: state.customSquads.map((sq) => ({
+              ...sq,
+              performerIds: sq.performerIds.filter((id) => !removedIds.has(id)),
+            })),
+            selectedPerformerIds: state.selectedPerformerIds.filter((id) => !removedIds.has(id)),
+            props: state.props.map((pr) => ({
+              ...pr,
+              linkedCrewIds: pr.linkedCrewIds.filter((id) => !removedIds.has(id)),
+            })),
+          }));
+        } else {
+          get().pushHistorySnapshot();
+          const toAdd = count - existingOfInst.length;
+          const newPerformers: Performer[] = [];
+          const baseIndex = existingOfInst.length;
+          for (let i = 0; i < toAdd; i++) {
+            const num = baseIndex + i + 1;
+            const spreadCol = (performers.length + i) % 14;
+            const spreadRow = Math.floor((performers.length + i) / 14);
+            const x = Math.min(venue.width - 5, Math.max(5, venue.width * 0.22 + spreadCol * 4));
+            const y = Math.min(venue.height - 5, Math.max(5, venue.height * 0.24 + spreadRow * 4));
+            newPerformers.push({
+              id: uid('p'),
+              code: `${inst.shortCode}-${num}`,
+              name: '',
+              instrumentId,
+              x: Number(x.toFixed(2)),
+              y: Number(y.toFixed(2)),
+              facingAngle: Math.PI / 2,
+              elevation: 0,
+            });
+          }
+          const newSnaps = newPerformers.map((p) => ({
+            id: p.id,
+            x: p.x,
+            y: p.y,
+            facingAngle: p.facingAngle,
+          }));
+          set((state) => ({
+            performers: [...others, ...existingOfInst, ...newPerformers],
+            sets: state.sets.map((s) => ({
+              ...s,
+              performers: [...s.performers, ...newSnaps],
+            })),
+          }));
+        }
+      },
+
+      addCustomInstrument: (inst, initialCount = 0) => {
+        const id = uid('custom');
+        const newInst: InstrumentDefinition = {
+          ...inst,
+          id,
+          shortCode: inst.shortCode.toUpperCase().slice(0, 3) || 'CU',
+          isCustom: true,
+        };
+        set((state) => ({ instruments: [...state.instruments, newInst] }));
+        if (initialCount > 0) {
+          get().setInstrumentCount(id, initialCount);
+        }
+      },
+
+      updateInstrument: (instrumentId, patch) => {
+        const prevInst = get().instruments.find((i) => i.id === instrumentId);
+        if (!prevInst) return;
+
+        const cleanCode = patch.shortCode
+          ? patch.shortCode.toUpperCase().slice(0, 3)
+          : prevInst.shortCode;
+
+        set((state) => {
+          const updatedInstruments = state.instruments.map((i) =>
+            i.id === instrumentId ? { ...i, ...patch, shortCode: cleanCode } : i
+          );
+
+          // If shortCode changed, re-code active performers of this instrument cleanly
+          let codeIndex = 1;
+          const updatedPerformers =
+            cleanCode !== prevInst.shortCode
+              ? state.performers.map((p) =>
+                  p.instrumentId === instrumentId
+                    ? { ...p, code: `${cleanCode}-${codeIndex++}` }
+                    : p
+                )
+              : state.performers;
+
+          return {
+            instruments: updatedInstruments,
+            performers: updatedPerformers,
+          };
+        });
+      },
+
+      removeInstrument: (instrumentId) => {
+        const removedIds = new Set(
+          get()
+            .performers.filter((p) => p.instrumentId === instrumentId)
+            .map((p) => p.id)
+        );
+        set((state) => ({
+          instruments: state.instruments.filter((i) => i.id !== instrumentId),
+          performers: state.performers.filter((p) => p.instrumentId !== instrumentId),
+          selectedPerformerIds: state.selectedPerformerIds.filter((id) => !removedIds.has(id)),
+          props: state.props.map((pr) => ({
+            ...pr,
+            linkedCrewIds: pr.linkedCrewIds.filter((id) => !removedIds.has(id)),
+          })),
+        }));
+      },
+
+      updatePerformer: (id, patch) => {
+        set((state) => {
+          const performers = state.performers.map((p) => (p.id === id ? { ...p, ...patch } : p));
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      setPerformersAction: (ids, action) => {
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const performers = state.performers.map((p) =>
+            setIds.has(p.id) ? { ...p, currentAction: action } : p
+          );
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      setPerformersMoveStyle: (ids, moveStyle) => {
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const performers = state.performers.map((p) =>
+            setIds.has(p.id) ? { ...p, currentMoveStyle: moveStyle } : p
+          );
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      setPerformersTiming: (ids, patch) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const performers = state.performers.map((p) => {
+            if (!setIds.has(p.id)) return p;
+            if (!patch) return { ...p, currentTiming: undefined };
+            const merged: MoveTimingConfig = { ...(p.currentTiming ?? {}), ...patch };
+            // Clean up default values so untouched players stay lean
+            const isDefault =
+              (merged.startFrac ?? 0) <= 0.001 &&
+              (merged.endFrac ?? 1) >= 0.999 &&
+              (merged.loopCount ?? 1) <= 1 &&
+              !merged.skipSet &&
+              !merged.lockHornFacing;
+            return { ...p, currentTiming: isDefault ? undefined : merged };
+          });
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      addWaypointForPerformers: (ids) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const performers = state.performers.map((p) => {
+            if (!setIds.has(p.id)) return p;
+            const existing = p.currentWaypoints ?? [];
+            const lastWp = existing[existing.length - 1];
+            // Avoid stacking duplicate waypoints at the exact same spot
+            if (lastWp && Math.hypot(lastWp.x - p.x, lastWp.y - p.y) < 0.35) {
+              return p;
+            }
+            const legStyle =
+              p.currentMoveStyle ?? (state.snapToGrid ? 'systematic' : 'straight');
+            return {
+              ...p,
+              currentWaypoints: [...existing, { x: p.x, y: p.y, moveStyle: legStyle }],
+            };
+          });
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      popLastWaypointForPerformers: (ids) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const performers = state.performers.map((p) => {
+            if (!setIds.has(p.id)) return p;
+            const existing = p.currentWaypoints ?? [];
+            if (existing.length === 0) return p;
+            const popped = existing[existing.length - 1];
+            const remaining = existing.slice(0, -1);
+            return {
+              ...p,
+              x: popped.x,
+              y: popped.y,
+              currentMoveStyle: popped.moveStyle,
+              currentWaypoints: remaining.length > 0 ? remaining : undefined,
+            };
+          });
+          return {
+            transitionTick: state.transitionTick + 1,
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      resetPerformersToLastSet: (ids) => {
+        const { sets, activeSetId } = get();
+        const activeIdx = sets.findIndex((s) => s.id === activeSetId);
+        const refSet = activeIdx > 0 ? sets[activeIdx - 1] : sets[0];
+        if (!refSet) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        const lastMap = new Map(refSet.performers.map((p) => [p.id, p]));
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            if (!setIds.has(p.id)) return p;
+            const prev = lastMap.get(p.id);
+            if (!prev) return p;
+            return {
+              ...p,
+              x: prev.x,
+              y: prev.y,
+              facingAngle: prev.facingAngle,
+              currentAction: prev.action,
+              currentMoveStyle: prev.moveStyle,
+              currentWaypoints: undefined,
+              currentTiming: undefined,
+            };
+          });
+          return {
+            transitionTick: state.transitionTick + 1,
+            lastChoreoLabel: `Reset to ${refSet.name}`,
+            performers: nextPerformers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      movePerformers: (updates) => {
+        const map = new Map(updates.map((u) => [u.id, u]));
+        const { venue } = get();
+        set((state) => {
+          const performers = state.performers.map((p) => {
+            const u = map.get(p.id);
+            if (!u) return p;
+            return {
+              ...p,
+              x: Math.max(2, Math.min(venue.width - 2, Number(u.x.toFixed(2)))),
+              y: Math.max(2, Math.min(venue.height - 2, Number(u.y.toFixed(2)))),
+            };
+          });
+          return {
+            performers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: performers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      pushHistorySnapshot: () => {
+        const { performers, props, sets, activeSetId } = get();
+        const snap: HistorySnapshot = {
+          performers: performers.map((p) => ({ ...p })),
+          props: props.map((pr) => ({ ...pr, linkedCrewIds: [...pr.linkedCrewIds] })),
+          sets: sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((p) => ({ ...p })),
+            props: s.props.map((pr) => ({ ...pr })),
+          })),
+          activeSetId,
+        };
+        set((state) => ({
+          historyPast: [...state.historyPast.slice(-29), snap],
+          historyFuture: [],
+        }));
+      },
+
+      applyFormation: (updates, label) => {
+        get().pushHistorySnapshot();
+        const { venue, snapToGrid } = get();
+        const map = new Map(updates.map((u) => [u.id, u]));
+        set((state) => {
+          const desiredStyle = snapToGrid ? 'systematic' : 'straight';
+          let nextPerformers = state.performers.map((p) => {
+            const u = map.get(p.id);
+            if (!u) return p;
+            const keepSpecial =
+              p.currentMoveStyle &&
+              p.currentMoveStyle !== 'straight' &&
+              p.currentMoveStyle !== 'systematic';
+            return {
+              ...p,
+              x: Math.max(2, Math.min(venue.width - 2, Number(u.x.toFixed(2)))),
+              y: Math.max(2, Math.min(venue.height - 2, Number(u.y.toFixed(2)))),
+              facingAngle: u.facingAngle ?? p.facingAngle,
+              currentMoveStyle: keepSpecial ? p.currentMoveStyle : desiredStyle,
+            };
+          });
+          if (snapToGrid) {
+            // Only snap the players being moved right now; leave previously placed abstract players untouched!
+            const snappedMoved = snapPositionsToLines(
+              nextPerformers.filter((p) => map.has(p.id)),
+              venue
+            );
+            const snappedMap = new Map(snappedMoved.map((p) => [p.id, p]));
+            nextPerformers = nextPerformers.map((p) => snappedMap.get(p.id) ?? p);
+          }
+          return {
+            lastChoreoLabel: label ?? state.lastChoreoLabel,
+            transitionTick: state.transitionTick + 1,
+            performers: nextPerformers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      previewFormation: (updates, label) => {
+        const { performers, venue, snapToGrid, pendingFormation, activeSetId } = get();
+        const backupPerformers = pendingFormation
+          ? pendingFormation.backupPerformers
+          : performers.map((p) => ({ ...p }));
+        const originalSetId = pendingFormation ? pendingFormation.originalSetId : activeSetId;
+        const map = new Map(updates.map((u) => [u.id, u]));
+
+        const desiredStyle = snapToGrid ? 'systematic' : 'straight';
+        let nextPerformers = performers.map((p) => {
+          const u = map.get(p.id);
+          if (!u) return p;
+          const keepSpecial =
+            p.currentMoveStyle &&
+            p.currentMoveStyle !== 'straight' &&
+            p.currentMoveStyle !== 'systematic';
+          return {
+            ...p,
+            x: Math.max(2, Math.min(venue.width - 2, Number(u.x.toFixed(2)))),
+            y: Math.max(2, Math.min(venue.height - 2, Number(u.y.toFixed(2)))),
+            facingAngle: u.facingAngle ?? p.facingAngle,
+            currentMoveStyle: keepSpecial ? p.currentMoveStyle : desiredStyle,
+          };
+        });
+        if (snapToGrid) {
+          // Snap every player in this shape strictly onto exact visible (Front Marker x Side Marker) intersections!
+          const snappedMoved = snapPositionsToLines(
+            nextPerformers.filter((p) => map.has(p.id)),
+            venue
+          );
+          const snappedMap = new Map(snappedMoved.map((p) => [p.id, p]));
+          nextPerformers = nextPerformers.map((p) => snappedMap.get(p.id) ?? p);
+        }
+
+        // Moves performers visually on stage WITHOUT overwriting the saved Set yet!
+        set((state) => ({
+          pendingFormation: { label, originalSetId, backupPerformers },
+          lastChoreoLabel: label,
+          transitionTick: state.transitionTick + 1,
+          performers: nextPerformers,
+        }));
+      },
+
+      commitPendingFormation: () => {
+        const { pendingFormation, performers } = get();
+        if (!pendingFormation) return;
+        // Push the original backup into Undo history before overwriting the active Set
+        const { props, sets, activeSetId } = get();
+        const backupSnap: HistorySnapshot = {
+          performers: pendingFormation.backupPerformers,
+          props: props.map((pr) => ({ ...pr, linkedCrewIds: [...pr.linkedCrewIds] })),
+          sets: sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((p) => ({ ...p })),
+            props: s.props.map((pr) => ({ ...pr })),
+          })),
+          activeSetId,
+        };
+        set((state) => ({
+          historyPast: [...state.historyPast.slice(-29), backupSnap],
+          historyFuture: [],
+          pendingFormation: null,
+          sets: state.sets.map((s) =>
+            s.id === state.activeSetId
+              ? {
+                  ...s,
+                  performers: performers.map((p) => ({
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    facingAngle: p.facingAngle,
+                    action: p.currentAction,
+                    moveStyle: p.currentMoveStyle,
+                    waypoints: p.currentWaypoints,
+                    timing: p.currentTiming,
+                  })),
+                }
+              : s
+          ),
+        }));
+      },
+
+      commitPendingAsNewSet: () => {
+        const { pendingFormation, performers, props, sets } = get();
+        if (!pendingFormation) return null;
+        get().pushHistorySnapshot();
+        const setNum = sets.length + 1;
+        const newSet: DrillSet = {
+          id: uid('set'),
+          name: `Set ${setNum}`,
+          durationSeconds: 8,
+          counts: 16,
+          bpm: 120,
+          holdSeconds: 2,
+          transitionStyle: 'straight',
+          notes: '',
+          performers: performers.map((p) => ({
+            id: p.id,
+            x: p.x,
+            y: p.y,
+            facingAngle: p.facingAngle,
+            action: p.currentAction,
+            moveStyle: p.currentMoveStyle,
+          })),
+          props: props.map((pr) => ({
+            id: pr.id,
+            x: pr.x,
+            y: pr.y,
+            rotation: pr.rotation,
+          })),
+        };
+        // Keep the previous Set untouched and append the previewed formation as Set N+1!
+        set((state) => ({
+          pendingFormation: null,
+          sets: [...state.sets, newSet],
+          activeSetId: newSet.id,
+          lastChoreoLabel: `Saved ${newSet.name}`,
+        }));
+        return newSet;
+      },
+
+      cancelPendingFormation: () => {
+        const { pendingFormation } = get();
+        if (!pendingFormation) return;
+        set((state) => ({
+          pendingFormation: null,
+          snakePath: [],
+          transitionTick: state.transitionTick + 1,
+          performers: pendingFormation.backupPerformers,
+        }));
+      },
+
+      undo: () => {
+        const { historyPast, performers, props, sets, activeSetId } = get();
+        if (historyPast.length === 0) return;
+        const previous = historyPast[historyPast.length - 1];
+        const currentSnap: HistorySnapshot = {
+          performers: performers.map((p) => ({ ...p })),
+          props: props.map((pr) => ({ ...pr, linkedCrewIds: [...pr.linkedCrewIds] })),
+          sets: sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((p) => ({ ...p })),
+            props: s.props.map((pr) => ({ ...pr })),
+          })),
+          activeSetId,
+        };
+        set((state) => ({
+          historyPast: state.historyPast.slice(0, -1),
+          historyFuture: [currentSnap, ...state.historyFuture.slice(0, 29)],
+          transitionTick: state.transitionTick + 1,
+          performers: previous.performers,
+          props: previous.props,
+          sets: previous.sets,
+          activeSetId: previous.activeSetId,
+        }));
+      },
+
+      redo: () => {
+        const { historyFuture, performers, props, sets, activeSetId } = get();
+        if (historyFuture.length === 0) return;
+        const next = historyFuture[0];
+        const currentSnap: HistorySnapshot = {
+          performers: performers.map((p) => ({ ...p })),
+          props: props.map((pr) => ({ ...pr, linkedCrewIds: [...pr.linkedCrewIds] })),
+          sets: sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((p) => ({ ...p })),
+            props: s.props.map((pr) => ({ ...pr })),
+          })),
+          activeSetId,
+        };
+        set((state) => ({
+          historyPast: [...state.historyPast.slice(-29), currentSnap],
+          historyFuture: state.historyFuture.slice(1),
+          transitionTick: state.transitionTick + 1,
+          performers: next.performers,
+          props: next.props,
+          sets: next.sets,
+          activeSetId: next.activeSetId,
+        }));
+      },
+
+      setIsDrawingSnake: (isDrawingSnake) => set({ isDrawingSnake }),
+      setSnakePath: (snakePath) => set({ snakePath }),
+      connectSnakeChain: (mode) => {
+        const { performers, selectedPerformerIds, snakeSpacing, snakeWidth, venue, snakeChainBackup } = get();
+        const ids = buildSnakeChainIds(mode, performers, selectedPerformerIds);
+        if (ids.length < 2) return 0;
+        const idSet = new Set(ids);
+        // Save original spots before connecting so Disconnect can return everyone cleanly!
+        const backup =
+          snakeChainBackup ??
+          performers
+            .filter((p) => idSet.has(p.id))
+            .map((p) => ({ id: p.id, x: p.x, y: p.y, facingAngle: p.facingAngle }));
+        set({
+          snakeChainIds: ids,
+          snakeChainBackup: backup,
+          selectedPerformerIds: ids,
+          isDrawingSnake: false,
+        });
+        // Gently align the chain along its current head at the chosen spacing & width
+        const head = performers.find((p) => p.id === ids[0]);
+        if (head) {
+          get().pushHistorySnapshot();
+          const updates = pullSnakeChain(
+            ids,
+            performers,
+            head.x,
+            head.y,
+            snakeSpacing,
+            snakeWidth,
+            venue
+          );
+          const map = new Map(updates.map((u) => [u.id, u]));
+          set((state) => {
+            const nextPerformers = state.performers.map((p) => {
+              const u = map.get(p.id);
+              return u ? { ...p, x: u.x, y: u.y, facingAngle: u.facingAngle } : p;
+            });
+            return {
+              performers: nextPerformers,
+              transitionTick: state.transitionTick + 1,
+              sets: state.sets.map((s) =>
+                s.id === state.activeSetId
+                  ? {
+                      ...s,
+                      performers: nextPerformers.map((p) => ({
+                        id: p.id,
+                        x: p.x,
+                        y: p.y,
+                        facingAngle: p.facingAngle,
+                        action: p.currentAction,
+                        moveStyle: p.currentMoveStyle,
+                      })),
+                    }
+                  : s
+              ),
+            };
+          });
+        }
+        return ids.length;
+      },
+      pullSnakeHead: (headX, headY) => {
+        const { snakeChainIds, performers, snakeSpacing, snakeWidth, venue } = get();
+        if (snakeChainIds.length < 2) return;
+        const updates = pullSnakeChain(
+          snakeChainIds,
+          performers,
+          headX,
+          headY,
+          snakeSpacing,
+          snakeWidth,
+          venue
+        );
+        const map = new Map(updates.map((u) => [u.id, u]));
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const u = map.get(p.id);
+            return u ? { ...p, x: u.x, y: u.y, facingAngle: u.facingAngle } : p;
+          });
+          return {
+            performers: nextPerformers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+      reverseSnakeChain: () =>
+        set((state) => ({
+          snakeChainIds: [...state.snakeChainIds].reverse(),
+        })),
+      clearSnakeChain: (restoreOriginal = true) => {
+        const { snakeChainBackup } = get();
+        if (restoreOriginal && snakeChainBackup && snakeChainBackup.length > 0) {
+          const backupMap = new Map(snakeChainBackup.map((b) => [b.id, b]));
+          set((state) => {
+            const nextPerformers = state.performers.map((p) => {
+              const orig = backupMap.get(p.id);
+              return orig ? { ...p, x: orig.x, y: orig.y, facingAngle: orig.facingAngle } : p;
+            });
+            return {
+              snakeChainIds: [],
+              snakeChainBackup: null,
+              transitionTick: state.transitionTick + 1,
+              performers: nextPerformers,
+              sets: state.sets.map((s) =>
+                s.id === state.activeSetId
+                  ? {
+                      ...s,
+                      performers: nextPerformers.map((p) => ({
+                        id: p.id,
+                        x: p.x,
+                        y: p.y,
+                        facingAngle: p.facingAngle,
+                        action: p.currentAction,
+                        moveStyle: p.currentMoveStyle,
+                        waypoints: p.currentWaypoints,
+                        timing: p.currentTiming,
+                      })),
+                    }
+                  : s
+              ),
+            };
+          });
+          return;
+        }
+        set({ snakeChainIds: [], snakeChainBackup: null });
+      },
+      setSnakeSpacing: (snakeSpacing) => {
+        set({ snakeSpacing });
+        const { snakeChainIds, performers } = get();
+        if (snakeChainIds.length >= 2) {
+          const head = performers.find((p) => p.id === snakeChainIds[0]);
+          if (head) get().pullSnakeHead(head.x, head.y);
+        }
+      },
+      setSnakeWidth: (snakeWidth) => {
+        set({ snakeWidth });
+        const { snakeChainIds, performers } = get();
+        if (snakeChainIds.length >= 2) {
+          const head = performers.find((p) => p.id === snakeChainIds[0]);
+          if (head) get().pullSnakeHead(head.x, head.y);
+        }
+      },
+
+      setSelectedPerformers: (ids) =>
+        set({ selectedPerformerIds: ids, hoveredPreviewIds: [], selectedPropId: null }),
+      setHoveredPreviewIds: (hoveredPreviewIds) => set({ hoveredPreviewIds }),
+
+      selectByInstrument: (instrumentId) => {
+        const ids = get()
+          .performers.filter((p) => p.instrumentId === instrumentId)
+          .map((p) => p.id);
+        set({ selectedPerformerIds: ids, selectedPropId: null });
+      },
+
+      clearSelection: () => set({ selectedPerformerIds: [], selectedPropId: null }),
+
+      resetAllSetsToOpening: () => {
+        get().pushHistorySnapshot();
+        const { performers, instruments, props, venue, snapToGrid } = get();
+        let arranged = layoutPerformersInStadiumShow(performers, instruments, venue);
+        if (snapToGrid) arranged = snapPositionsToLines(arranged, venue);
+        const opening = createOpeningSet(arranged, props);
+        set((state) => ({
+          transitionTick: state.transitionTick + 1,
+          performers: arranged,
+          sets: [opening],
+          activeSetId: opening.id,
+          selectedPerformerIds: [],
+          selectedPropId: null,
+          lastChoreoLabel: 'Reset Entire Show',
+        }));
+      },
+
+      arrangeAllInBlock: () => {
+        get().pushHistorySnapshot();
+        const { performers, instruments, venue, snapToGrid } = get();
+        let arranged = layoutPerformersInStadiumShow(performers, instruments, venue);
+        if (snapToGrid) arranged = snapPositionsToLines(arranged, venue);
+        set((state) => ({
+          transitionTick: state.transitionTick + 1,
+          performers: arranged,
+          sets: state.sets.map((s) =>
+            s.id === state.activeSetId
+              ? {
+                  ...s,
+                  performers: arranged.map((p) => ({
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    facingAngle: p.facingAngle,
+                    action: p.currentAction,
+                    moveStyle: p.currentMoveStyle,
+                    waypoints: p.currentWaypoints,
+                    timing: p.currentTiming,
+                  })),
+                }
+              : s
+          ),
+        }));
+      },
+
+      addProp: (type, label) => {
+        const def = PROP_DEFAULTS[type];
+        const { venue, props } = get();
+        // Stagger new props cleanly so they never pile directly on top of each other
+        const offsetX = ((props.length % 5) - 2) * 8;
+        const offsetY = Math.floor(props.length / 5) * 6;
+        const newProp: PropObject = {
+          id: uid('prop'),
+          label: label || `${def.label} ${props.length + 1}`,
+          type,
+          x: Number(Math.max(8, Math.min(venue.width - 8, venue.width / 2 + offsetX)).toFixed(1)),
+          y: Number(Math.max(8, Math.min(venue.height - 8, venue.height * 0.22 + offsetY)).toFixed(1)),
+          width: def.width,
+          height: def.height,
+          wallHeight: def.wallHeight,
+          rotation: 0,
+          color: def.color,
+          linkedCrewIds: [],
+        };
+        set((state) => ({
+          props: [...state.props, newProp],
+          selectedPropId: newProp.id,
+          selectedPerformerIds: [],
+        }));
+      },
+
+      updateProp: (id, patch) => {
+        set((state) => ({
+          props: state.props.map((pr) => (pr.id === id ? { ...pr, ...patch } : pr)),
+        }));
+      },
+
+      movePropWithCrew: (id, newX, newY) => {
+        const { props, venue } = get();
+        const target = props.find((pr) => pr.id === id);
+        if (!target) return;
+
+        const clampedX = Math.max(3, Math.min(venue.width - 3, Number(newX.toFixed(2))));
+        const clampedY = Math.max(3, Math.min(venue.height - 3, Number(newY.toFixed(2))));
+        const dx = clampedX - target.x;
+        const dy = clampedY - target.y;
+        const linkedSet = new Set(target.linkedCrewIds);
+
+        set((state) => ({
+          props: state.props.map((pr) =>
+            pr.id === id ? { ...pr, x: clampedX, y: clampedY } : pr
+          ),
+          performers:
+            linkedSet.size === 0
+              ? state.performers
+              : state.performers.map((p) =>
+                  linkedSet.has(p.id)
+                    ? {
+                        ...p,
+                        x: Math.max(2, Math.min(venue.width - 2, Number((p.x + dx).toFixed(2)))),
+                        y: Math.max(2, Math.min(venue.height - 2, Number((p.y + dy).toFixed(2)))),
+                      }
+                    : p
+                ),
+        }));
+      },
+
+      deleteProp: (id) => {
+        set((state) => ({
+          props: state.props.filter((pr) => pr.id !== id),
+          selectedPropId: state.selectedPropId === id ? null : state.selectedPropId,
+        }));
+      },
+
+      togglePropCrewLink: (propId, performerId) => {
+        set((state) => ({
+          props: state.props.map((pr) => {
+            if (pr.id !== propId) return pr;
+            const exists = pr.linkedCrewIds.includes(performerId);
+            return {
+              ...pr,
+              linkedCrewIds: exists
+                ? pr.linkedCrewIds.filter((id) => id !== performerId)
+                : [...pr.linkedCrewIds, performerId],
+            };
+          }),
+        }));
+      },
+
+      setSelectedProp: (id) => set({ selectedPropId: id, selectedPerformerIds: [] }),
+
+      setVenueType: (type) => {
+        const oldVenue = get().venue;
+        const nextVenue = {
+          ...DEFAULT_VENUES[type],
+          markers: {
+            ...DEFAULT_VENUES[type].markers,
+            // Preserve user's chosen Front/Side Marker preferences across venue switches!
+            frontMarkerMax: oldVenue.markers?.frontMarkerMax ?? 50,
+            frontMarkerPosition: oldVenue.markers?.frontMarkerPosition ?? 'inside',
+            sideMarkerMax: oldVenue.markers?.sideMarkerMax ?? 45,
+          },
+        };
+        const scaleX = nextVenue.width / Math.max(1, oldVenue.width);
+        const scaleY = nextVenue.height / Math.max(1, oldVenue.height);
+        const clampX = (x: number) =>
+          Number(Math.max(2, Math.min(nextVenue.width - 2, x * scaleX)).toFixed(2));
+        const clampY = (y: number) =>
+          Number(Math.max(2, Math.min(nextVenue.height - 2, y * scaleY)).toFixed(2));
+
+        // Auto-match natural field surface theme when switching venues
+        const naturalTheme: FieldThemeId =
+          type === 'gym'
+            ? 'hardwood-gym'
+            : type === 'parade'
+            ? 'street-asphalt'
+            : type === 'stage'
+            ? 'blueprint'
+            : 'turf-green';
+
+        set((state) => ({
+          venue: nextVenue,
+          fieldTheme: naturalTheme,
+          transitionTick: state.transitionTick + 1,
+          performers: state.performers.map((p) => ({
+            ...p,
+            x: clampX(p.x),
+            y: clampY(p.y),
+            currentWaypoints: p.currentWaypoints?.map((w) => ({
+              ...w,
+              x: clampX(w.x),
+              y: clampY(w.y),
+            })),
+          })),
+          props: state.props.map((pr) => ({
+            ...pr,
+            x: Number(Math.max(3, Math.min(nextVenue.width - 3, pr.x * scaleX)).toFixed(2)),
+            y: Number(Math.max(3, Math.min(nextVenue.height - 3, pr.y * scaleY)).toFixed(2)),
+          })),
+          sets: state.sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((sp) => ({
+              ...sp,
+              x: clampX(sp.x),
+              y: clampY(sp.y),
+              waypoints: sp.waypoints?.map((w) => ({
+                ...w,
+                x: clampX(w.x),
+                y: clampY(w.y),
+              })),
+            })),
+            props: s.props.map((pr) => ({
+              ...pr,
+              x: Number(Math.max(3, Math.min(nextVenue.width - 3, pr.x * scaleX)).toFixed(2)),
+              y: Number(Math.max(3, Math.min(nextVenue.height - 3, pr.y * scaleY)).toFixed(2)),
+            })),
+          })),
+        }));
+      },
+
+      setCustomVenueSize: (width, height, unitLabel = 'steps') => {
+        const oldVenue = get().venue;
+        const w = Math.max(20, Math.min(300, width));
+        const h = Math.max(20, Math.min(200, height));
+        const scaleX = w / Math.max(1, oldVenue.width);
+        const scaleY = h / Math.max(1, oldVenue.height);
+        const clampX = (x: number) => Number(Math.max(2, Math.min(w - 2, x * scaleX)).toFixed(2));
+        const clampY = (y: number) => Number(Math.max(2, Math.min(h - 2, y * scaleY)).toFixed(2));
+        const curMarkers = oldVenue.markers ?? DEFAULT_VENUES.custom.markers;
+
+        set((state) => ({
+          venue: { type: 'custom', width: w, height: h, unitLabel, markers: curMarkers },
+          transitionTick: state.transitionTick + 1,
+          performers: state.performers.map((p) => ({
+            ...p,
+            x: clampX(p.x),
+            y: clampY(p.y),
+            currentWaypoints: p.currentWaypoints?.map((wp) => ({
+              ...wp,
+              x: clampX(wp.x),
+              y: clampY(wp.y),
+            })),
+          })),
+          props: state.props.map((pr) => ({
+            ...pr,
+            x: Number(Math.max(3, Math.min(w - 3, pr.x * scaleX)).toFixed(2)),
+            y: Number(Math.max(3, Math.min(h - 3, pr.y * scaleY)).toFixed(2)),
+          })),
+          sets: state.sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((sp) => ({
+              ...sp,
+              x: clampX(sp.x),
+              y: clampY(sp.y),
+              waypoints: sp.waypoints?.map((wp) => ({
+                ...wp,
+                x: clampX(wp.x),
+                y: clampY(wp.y),
+              })),
+            })),
+            props: s.props.map((pr) => ({
+              ...pr,
+              x: Number(Math.max(3, Math.min(w - 3, pr.x * scaleX)).toFixed(2)),
+              y: Number(Math.max(3, Math.min(h - 3, pr.y * scaleY)).toFixed(2)),
+            })),
+          })),
+        }));
+      },
+
+      setUITheme: (uiTheme) => set({ uiTheme }),
+      toggleDarkLight: () =>
+        set((state) => ({
+          uiTheme: state.uiTheme === 'larga-dark' ? 'larga-light' : 'larga-dark',
+        })),
+      setSchoolColors: (colors) =>
+        set((state) => ({
+          schoolColors: { ...state.schoolColors, ...colors },
+          uiTheme: 'custom-school',
+        })),
+      setFieldTheme: (fieldTheme) => set({ fieldTheme }),
+      setNodeDisplayMode: (nodeDisplayMode) => set({ nodeDisplayMode }),
+      toggleSnapToGrid: () => {
+        // Pure versatile toggle: never alters players you already moved!
+        // Players dragged while Snap is ON record snapped lines + Systematic 90°;
+        // players dragged while Snap is OFF record abstract/diagonal positions + Straight.
+        set((state) => ({ snapToGrid: !state.snapToGrid }));
+      },
+      toggleFacingArrows: () => set((state) => ({ showFacingArrows: !state.showFacingArrows })),
+      togglePropLinks: () => set((state) => ({ showPropLinks: !state.showPropLinks })),
+    }),
+    {
+      name: 'project-banda-v2-storage',
+      onRehydrateStorage: () => (state) => {
+        // Ensure existing saved shows always have Set 1 · Opening and a valid activeSetId!
+        if (state && (!state.sets || state.sets.length === 0)) {
+          const opening = createOpeningSet(state.performers, state.props);
+          state.sets = [opening];
+          state.activeSetId = opening.id;
+        } else if (state && !state.sets.some((s) => s.id === state.activeSetId)) {
+          state.activeSetId = state.sets[0].id;
+        }
+      },
+      partialize: (state) => ({
+        showName: state.showName,
+        activeDrillId: state.activeDrillId,
+        activeDrillPurpose: state.activeDrillPurpose,
+        activeDrillVenueName: state.activeDrillVenueName,
+        activeDrillDate: state.activeDrillDate,
+        savedDrills: state.savedDrills,
+        activeStep: state.activeStep,
+        viewMode: state.viewMode,
+        cameraAngle: state.cameraAngle,
+        customChoreos: state.customChoreos,
+        customSquads: state.customSquads,
+        sets: state.sets,
+        activeSetId: state.activeSetId,
+        uniformColors: state.uniformColors,
+        instruments: state.instruments,
+        performers: state.performers,
+        props: state.props,
+        venue: state.venue,
+        uiTheme: state.uiTheme,
+        schoolColors: state.schoolColors,
+        fieldTheme: state.fieldTheme,
+        nodeDisplayMode: state.nodeDisplayMode,
+        snapToGrid: state.snapToGrid,
+        showFacingArrows: state.showFacingArrows,
+        showPropLinks: state.showPropLinks,
+      }),
+    }
+  )
+);
