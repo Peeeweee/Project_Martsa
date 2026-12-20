@@ -1,0 +1,1307 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  Repeat,
+  Video,
+  Square,
+  Music,
+  Volume2,
+  VolumeX,
+  Download,
+  Upload,
+  Camera,
+  Clock,
+  FileText,
+  Layers,
+} from 'lucide-react';
+import { useBandStore } from '../store/useBandStore';
+import { FIELD_THEMES } from '../data/themes';
+import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
+import {
+  drawArenaBackdrop,
+  drawPerformerSprite,
+  drawProjectedVenue,
+  drawPropObject,
+  drawSyncAndActionBadges,
+  getCameraDepth,
+  type ViewportTransform,
+} from '../utils/stadiumRenderer';
+import { interpolatePerformersAcrossShow } from '../utils/transitions';
+import { DirectorPacketModal } from './DirectorPacketModal';
+import type {
+  CameraAngleId,
+  Performer,
+  PropObject,
+  SectionCategory,
+  TransitionStyle,
+} from '../types/band';
+
+const CAMERA_ANGLES: Array<{ id: CameraAngleId; label: string }> = [
+  { id: 'front-press', label: 'Front Press' },
+  { id: 'high-bleachers', label: 'High Bleachers' },
+  { id: 'back-field', label: 'Back Field' },
+  { id: 'left-sideline', label: 'Left Side' },
+  { id: 'right-sideline', label: 'Right Side' },
+  { id: 'top-down', label: 'Top-Down' },
+];
+
+const STYLE_LABELS: Record<TransitionStyle, string> = {
+  straight: 'Straight',
+  systematic: 'Systematic 90°',
+  arc: 'Curved Arc',
+  snake: 'Snake Wave',
+  ripple: 'Ripple Peel',
+  pinwheel: 'Pinwheel Spin',
+};
+
+interface TimelineSegment {
+  setIndex: number;
+  setId: string;
+  startSec: number;
+  moveEndSec: number; // end of transition into this set
+  endSec: number;     // end of hold on this set
+  moveDur: number;
+  holdDur: number;
+}
+
+export const TimelinePage: React.FC = () => {
+  const {
+    showName,
+    sets,
+    customSquads,
+    performers,
+    props,
+    instruments,
+    venue,
+    viewMode,
+    cameraAngle,
+    setCameraAngle,
+    fieldTheme,
+    uniformColors,
+    nodeDisplayMode,
+    showFacingArrows,
+    updateSet,
+    selectActiveSet,
+    selectByCategory,
+    selectCustomSquad,
+    setActiveStep,
+  } = useBandStore();
+
+  const [showSectionLanes, setShowSectionLanes] = useState(true);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
+  const [showDirectorPacket, setShowDirectorPacket] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 960, height: 380 });
+
+  // Playback state
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [loop, setLoop] = useState(false);
+  const [speed, setSpeed] = useState<0.5 | 1 | 1.5>(1);
+  const [selectedSetIdx, setSelectedSetIdx] = useState(0);
+  const [timingUnit, setTimingUnit] = useState<'counts' | 'seconds'>('counts');
+
+  // Metronome & Audio track
+  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [audioName, setAudioName] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const jsonInputRef = useRef<HTMLInputElement>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const lastBeatRef = useRef<number>(-1);
+
+  // Video recording (.webm)
+  const [isRecording, setIsRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+
+  // Avatar cache
+  const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
+  const instMap = useMemo(
+    () => new Map(instruments.map((i) => [i.id, i])),
+    [instruments]
+  );
+
+  useEffect(() => {
+    const cache = avatarCacheRef.current;
+    performers.forEach((p) => {
+      if (p.avatarUrl && !cache.has(p.avatarUrl)) {
+        const img = new Image();
+        img.src = p.avatarUrl;
+        cache.set(p.avatarUrl, img);
+      }
+    });
+  }, [performers]);
+
+  // Compute cumulative timeline segments across all Sets
+  const { segments, totalDuration } = useMemo(() => {
+    const segs: TimelineSegment[] = [];
+    let cursor = 0;
+    sets.forEach((s, idx) => {
+      const moveDur = idx === 0 ? 0 : Math.max(0.5, s.durationSeconds || 8);
+      const holdDur = Math.max(0, s.holdSeconds ?? 2);
+      const startSec = cursor;
+      const moveEndSec = startSec + moveDur;
+      const endSec = moveEndSec + holdDur;
+      segs.push({
+        setIndex: idx,
+        setId: s.id,
+        startSec,
+        moveEndSec,
+        endSec,
+        moveDur,
+        holdDur,
+      });
+      cursor = endSec;
+    });
+    return { segments: segs, totalDuration: Math.max(1, cursor) };
+  }, [sets]);
+
+  // Observe canvas container resize
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setSize({ width: rect.width, height: rect.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const vp: ViewportTransform = useMemo(
+    () => ({
+      width: size.width,
+      height: size.height,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      viewMode,
+      cameraAngle,
+      venue,
+    }),
+    [size, viewMode, cameraAngle, venue]
+  );
+
+  // Subtle Web Audio API metronome click
+  const playMetronomeClick = useCallback((accent: boolean) => {
+    try {
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioContext();
+      }
+      const ctx = audioCtxRef.current;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = accent ? 1100 : 760;
+      gain.gain.setValueAtTime(accent ? 0.14 : 0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.055);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.06);
+    } catch {
+      // ignore if audio context blocked
+    }
+  }, []);
+
+  // Compute frame performers & props at any timestamp `tSec`
+  const computeFrameAt = useCallback(
+    (tSec: number): { framePerformers: Performer[]; frameProps: PropObject[]; activeSeg: TimelineSegment | null } => {
+      if (sets.length === 0 || segments.length === 0) {
+        return { framePerformers: performers, frameProps: props, activeSeg: null };
+      }
+
+      const clamped = Math.max(0, Math.min(totalDuration, tSec));
+      const seg =
+        segments.find((s) => clamped <= s.endSec) ?? segments[segments.length - 1];
+      const targetSet = sets[seg.setIndex];
+
+      // Multi-set performer evaluator (supports Skip/Rejoin across Sets, Waypoints, Timing, Loops!)
+      const { performers: evalPerfs } = interpolatePerformersAcrossShow(
+        performers,
+        sets,
+        segments,
+        clamped
+      );
+
+      // During transition from previous set -> targetSet (interpolate props)
+      if (seg.setIndex > 0 && clamped < seg.moveEndSec && seg.moveDur > 0) {
+        const prevSet = sets[seg.setIndex - 1];
+        const frac = (clamped - seg.startSec) / seg.moveDur;
+        const prevPropMap = new Map(prevSet.props.map((pr) => [pr.id, pr]));
+        const nextPropMap = new Map(targetSet.props.map((pr) => [pr.id, pr]));
+        const interpProps = props.map((pr) => {
+          const a = prevPropMap.get(pr.id) ?? pr;
+          const b = nextPropMap.get(pr.id) ?? pr;
+          return {
+            ...pr,
+            x: a.x + (b.x - a.x) * frac,
+            y: a.y + (b.y - a.y) * frac,
+            rotation: a.rotation + (b.rotation - a.rotation) * frac,
+          };
+        });
+
+        return { framePerformers: evalPerfs, frameProps: interpProps, activeSeg: seg };
+      }
+
+      // Holding on targetSet
+      const prMap = new Map(targetSet.props.map((pr) => [pr.id, pr]));
+      const heldProps = props.map((pr) => {
+        const saved = prMap.get(pr.id);
+        return saved ? { ...pr, x: saved.x, y: saved.y, rotation: saved.rotation } : pr;
+      });
+
+      return { framePerformers: evalPerfs, frameProps: heldProps, activeSeg: seg };
+    },
+    [sets, segments, totalDuration, performers, props]
+  );
+
+  // Draw the simulation canvas at `currentTime`
+  const drawAtTime = useCallback(
+    (tSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const tw = Math.floor(size.width * dpr);
+      const th = Math.floor(size.height * dpr);
+      if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const theme = FIELD_THEMES[fieldTheme];
+      drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
+      drawProjectedVenue(ctx, vp, theme);
+
+      const { framePerformers, frameProps, activeSeg } = computeFrameAt(tSec);
+
+      type RenderItem =
+        | { kind: 'performer'; depth: number; data: Performer }
+        | { kind: 'prop'; depth: number; data: PropObject };
+
+      const items: RenderItem[] = [
+        ...framePerformers.map((p) => ({
+          kind: 'performer' as const,
+          depth: getCameraDepth(p.x, p.y, vp),
+          data: p,
+        })),
+        ...frameProps.map((pr) => ({
+          kind: 'prop' as const,
+          depth: getCameraDepth(pr.x, pr.y, vp),
+          data: pr,
+        })),
+      ];
+      items.sort((a, b) => a.depth - b.depth);
+
+      for (const item of items) {
+        if (item.kind === 'prop') {
+          drawPropObject(ctx, item.data, vp, false);
+        } else {
+          const p = item.data;
+          const img = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
+          drawPerformerSprite(
+            ctx,
+            p,
+            instMap.get(p.instrumentId),
+            vp,
+            false,
+            nodeDisplayMode,
+            showFacingArrows,
+            img,
+            performers.length,
+            uniformColors,
+            tSec
+          );
+        }
+      }
+
+      drawSyncAndActionBadges(ctx, framePerformers, new Set(), false, vp);
+
+      // Live Band Director HUD: Set Name · Measure · Count / Total · BPM (baked into recorded .webm!)
+      if (activeSeg) {
+        const s = sets[activeSeg.setIndex];
+        const bpm = s.bpm || 120;
+        const totalBeatsSoFar = Math.floor(tSec * (bpm / 60));
+        const measureNum = Math.floor(totalBeatsSoFar / 4) + 1;
+        const beatInMeasure = (totalBeatsSoFar % 4) + 1;
+
+        let countTag = 'HOLD';
+        if (activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0) {
+          const frac = Math.max(0, Math.min(1, (tSec - activeSeg.startSec) / activeSeg.moveDur));
+          const ct = Math.min(s.counts || 16, Math.max(1, Math.floor(frac * (s.counts || 16)) + 1));
+          countTag = `CT ${ct}/${s.counts || 16}`;
+        }
+
+        const hudText = `${s.name}  ·  M.${measureNum} (B${beatInMeasure})  ·  ${countTag}  ·  ${bpm} BPM  ·  ${tSec.toFixed(1)}s`;
+        ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
+        const hudW = Math.max(240, ctx.measureText(hudText).width + 26);
+
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(14, 14, hudW, 28, 999);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(hudText, 27, 28);
+      }
+    },
+    [
+      size,
+      fieldTheme,
+      vp,
+      computeFrameAt,
+      instMap,
+      nodeDisplayMode,
+      showFacingArrows,
+      performers.length,
+      uniformColors,
+      sets,
+      totalDuration,
+    ]
+  );
+
+  // Redraw whenever scrubbed or resized
+  useEffect(() => {
+    drawAtTime(currentTime);
+  }, [drawAtTime, currentTime]);
+
+  // 60 FPS Playback Loop
+  useEffect(() => {
+    if (!isPlaying) {
+      audioRef.current?.pause();
+      return;
+    }
+
+    if (audioRef.current) {
+      audioRef.current.currentTime = currentTime;
+      audioRef.current.playbackRate = speed;
+      audioRef.current.play().catch(() => {});
+    }
+
+    let rafId = 0;
+    let lastNow = performance.now();
+    let tCursor = currentTime;
+
+    const tick = (now: number) => {
+      const dt = ((now - lastNow) / 1000) * speed;
+      lastNow = now;
+      tCursor += dt;
+
+      // Metronome beat click
+      if (metronomeOn) {
+        const activeSeg = segments.find((s) => tCursor <= s.endSec) ?? segments[segments.length - 1];
+        const bpm = sets[activeSeg?.setIndex ?? 0]?.bpm || 120;
+        const beatNum = Math.floor(tCursor * (bpm / 60));
+        if (beatNum !== lastBeatRef.current) {
+          lastBeatRef.current = beatNum;
+          playMetronomeClick(beatNum % 4 === 0);
+        }
+      }
+
+      if (tCursor >= totalDuration) {
+        if (isRecording) {
+          tCursor = totalDuration;
+          setCurrentTime(totalDuration);
+          setIsPlaying(false);
+          recorderRef.current?.stop();
+          return;
+        }
+        if (loop) {
+          tCursor = 0;
+          if (audioRef.current) audioRef.current.currentTime = 0;
+        } else {
+          setCurrentTime(totalDuration);
+          setIsPlaying(false);
+          return;
+        }
+      }
+
+      setCurrentTime(tCursor);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, speed, loop, totalDuration, metronomeOn, isRecording]);
+
+  // Video Recording (.webm) via MediaRecorder API
+  const handleToggleRecord = () => {
+    if (isRecording) {
+      recorderRef.current?.stop();
+      setIsRecording(false);
+      setIsPlaying(false);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined') return;
+
+    const stream = canvas.captureStream(30);
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType });
+    recordedChunksRef.current = [];
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${showName.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'martsa-show'}.webm`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setIsRecording(false);
+    };
+
+    recorderRef.current = recorder;
+    setCurrentTime(0);
+    setIsRecording(true);
+    recorder.start();
+    setIsPlaying(true);
+  };
+
+  // Upload MP3/WAV Music Track & decode real visual Audio Waveform peaks!
+  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    audioRef.current = new Audio(url);
+    setAudioName(file.name);
+
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const decodeCtx = new Ctx();
+      const audioBuf = await decodeCtx.decodeAudioData(arrayBuf);
+      const raw = audioBuf.getChannelData(0);
+      const bars = 180;
+      const blockSize = Math.max(1, Math.floor(raw.length / bars));
+      const peaks: number[] = [];
+      let maxPeak = 0.01;
+      for (let i = 0; i < bars; i++) {
+        let sum = 0;
+        const start = i * blockSize;
+        for (let j = 0; j < blockSize; j += 4) {
+          sum = Math.max(sum, Math.abs(raw[start + j] || 0));
+        }
+        peaks.push(sum);
+        if (sum > maxPeak) maxPeak = sum;
+      }
+      setWaveformPeaks(peaks.map((p) => Math.max(0.08, p / maxPeak)));
+      decodeCtx.close().catch(() => {});
+    } catch {
+      setWaveformPeaks([]);
+    }
+  };
+
+  // Export & Import JSON Show File
+  const handleExportJSON = () => {
+    const state = useBandStore.getState();
+    const payload = {
+      version: 2,
+      showName: state.showName,
+      venue: state.venue,
+      uniformColors: state.uniformColors,
+      instruments: state.instruments,
+      performers: state.performers,
+      props: state.props,
+      sets: state.sets,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${state.showName.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'martsa-show'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (parsed && Array.isArray(parsed.performers) && Array.isArray(parsed.sets)) {
+          useBandStore.setState({
+            showName: parsed.showName ?? 'Imported Show',
+            venue: parsed.venue ?? venue,
+            uniformColors: parsed.uniformColors ?? uniformColors,
+            instruments: parsed.instruments ?? instruments,
+            performers: parsed.performers,
+            props: parsed.props ?? [],
+            sets: parsed.sets,
+            activeSetId: parsed.sets[0]?.id ?? 'set_opening',
+          });
+          setCurrentTime(0);
+        }
+      } catch (err) {
+        console.error('Failed to import show JSON:', err);
+      }
+    };
+    reader.readAsText(file);
+    if (jsonInputRef.current) jsonInputRef.current.value = '';
+  };
+
+  const activeEditSet = sets[selectedSetIdx] ?? sets[0];
+
+  const handleCountsOrBpmChange = (counts: number, bpm: number) => {
+    if (!activeEditSet) return;
+    const safeCounts = Math.max(1, Math.min(256, counts));
+    const safeBpm = Math.max(40, Math.min(240, bpm));
+    const seconds = Number(((safeCounts / safeBpm) * 60).toFixed(1));
+    updateSet(activeEditSet.id, { counts: safeCounts, bpm: safeBpm, durationSeconds: seconds });
+  };
+
+  const handleSecondsChange = (seconds: number) => {
+    if (!activeEditSet) return;
+    const safeSec = Math.max(0.5, Math.min(120, seconds));
+    const bpm = activeEditSet.bpm || 120;
+    const counts = Math.max(1, Math.round((safeSec / 60) * bpm));
+    updateSet(activeEditSet.id, { durationSeconds: safeSec, counts });
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 px-4 sm:px-6 pb-4 gap-3 overflow-hidden">
+      <input ref={audioInputRef} type="file" accept="audio/*" onChange={handleAudioUpload} className="hidden" />
+      <input ref={jsonInputRef} type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
+
+      {/* Top Framed 2.5D Simulation Monitor */}
+      <div
+        className="flex-1 flex flex-col min-h-0 rounded-3xl border-2 overflow-hidden shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {/* Simulation Top Bar */}
+        <div
+          className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 select-none"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <div className="flex items-center gap-2.5 font-mono-meta text-[11px] uppercase tracking-wider">
+            <span style={{ color: 'var(--text-secondary)' }}>03 · SHOW SIMULATION</span>
+            <span>·</span>
+            <span className="font-bold">
+              {currentTime.toFixed(1)}s / {totalDuration.toFixed(1)}s
+            </span>
+            {sets.length < 2 && (
+              <button
+                onClick={() => setActiveStep('stage')}
+                className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 cursor-pointer"
+              >
+                + Add Set 2 on Stage to animate!
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Camera POV */}
+            <label
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+              <select
+                value={cameraAngle}
+                onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
+                className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
+              >
+                {CAMERA_ANGLES.map((c) => (
+                  <option key={c.id} value={c.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+                    Cam: {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Upload Music */}
+            <button
+              onClick={() => audioInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              title="Upload MP3/WAV song to sync with show playback"
+            >
+              <Music className="w-3.5 h-3.5" />
+              <span className="max-w-[110px] truncate">{audioName ?? 'Add Music'}</span>
+            </button>
+
+            {/* Master Director Drill Packet PDF */}
+            <button
+              onClick={() => setShowDirectorPacket(true)}
+              title="Open print-ready Master Director Drill Packet (field chart + 8-to-5 coordinate sheets per Set)"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Drill Packet (PDF)</span>
+            </button>
+
+            {/* JSON Save / Load */}
+            <button
+              onClick={handleExportJSON}
+              title="Download editable .json show file"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Save JSON</span>
+            </button>
+            <button
+              onClick={() => jsonInputRef.current?.click()}
+              title="Load .json show file"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Load</span>
+            </button>
+
+            {/* Record .webm Video */}
+            <button
+              onClick={handleToggleRecord}
+              className="btn-tactile px-3 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                backgroundColor: isRecording ? '#ef4444' : 'var(--accent-color)',
+                color: '#ffffff',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              {isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3.5 h-3.5" />}
+              <span>{isRecording ? 'Stop & Save Video' : 'Record Video'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live 2.5D Stadium Canvas */}
+        <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
+          <canvas ref={canvasRef} className="w-full h-full block" />
+        </div>
+      </div>
+
+      {/* Bottom Timeline Sequencer & Dual-Timer Editor */}
+      <div
+        className="rounded-3xl border-2 p-4 space-y-3 shrink-0 shadow-sm select-none"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {/* Transport Controls + Scrubber Bar */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => {
+                setIsPlaying(false);
+                setCurrentTime(0);
+              }}
+              title="Restart Show"
+              className="p-2 rounded-full border cursor-pointer"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                if (currentTime >= totalDuration) setCurrentTime(0);
+                setIsPlaying((p) => !p);
+              }}
+              className="btn-tactile px-4 py-2 rounded-full border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-color)',
+                color: 'var(--accent-text)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              <span>{isPlaying ? 'Pause' : 'Play Show'}</span>
+            </button>
+            <button
+              onClick={() => setLoop((l) => !l)}
+              title="Loop Show"
+              className="p-2 rounded-full border cursor-pointer"
+              style={{
+                backgroundColor: loop ? 'var(--accent-color)' : 'var(--bg-card)',
+                color: loop ? 'var(--accent-text)' : 'var(--text-secondary)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <Repeat className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setMetronomeOn((m) => !m)}
+              title="Toggle Built-in BPM Metronome Click"
+              className="p-2 rounded-full border cursor-pointer"
+              style={{
+                backgroundColor: metronomeOn ? 'var(--accent-color)' : 'var(--bg-card)',
+                color: metronomeOn ? 'var(--accent-text)' : 'var(--text-secondary)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              {metronomeOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {/* Scrubber Slider */}
+          <input
+            type="range"
+            min={0}
+            max={totalDuration}
+            step={0.05}
+            value={currentTime}
+            onChange={(e) => {
+              setIsPlaying(false);
+              setCurrentTime(Number(e.target.value));
+            }}
+            className="flex-1 min-w-[160px] accent-[var(--accent-color)] cursor-pointer"
+          />
+
+          {/* Speed Pills */}
+          <div className="flex items-center gap-1 p-0.5 rounded-full border text-[11px] font-bold" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+            {([0.5, 1, 1.5] as const).map((sp) => (
+              <button
+                key={sp}
+                onClick={() => setSpeed(sp)}
+                className="px-2 py-0.5 rounded-full cursor-pointer"
+                style={{
+                  backgroundColor: speed === sp ? 'var(--accent-color)' : 'transparent',
+                  color: speed === sp ? 'var(--accent-text)' : 'var(--text-secondary)',
+                }}
+              >
+                {sp}x
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Real Audio Waveform Bar + 1-Click "Sync Set to Music Drop" (shown when MP3/WAV uploaded!) */}
+        {waveformPeaks.length > 0 && (
+          <div
+            className="rounded-2xl border p-2 space-y-1.5"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono-meta px-1">
+              <span className="font-bold flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                <Music className="w-3 h-3 text-emerald-500" />
+                AUDIO WAVEFORM · {audioName} · CLICK ANY BEAT TO SEEK
+              </span>
+              {selectedSetIdx > 0 && activeEditSet && (
+                <button
+                  onClick={() => {
+                    const seg = segments[selectedSetIdx];
+                    if (!seg) return;
+                    const newDur = Math.max(0.5, Number((currentTime - seg.startSec).toFixed(1)));
+                    const bpm = activeEditSet.bpm || 120;
+                    const newCounts = Math.max(1, Math.round((newDur * bpm) / 60));
+                    updateSet(activeEditSet.id, {
+                      durationSeconds: newDur,
+                      counts: newCounts,
+                    });
+                  }}
+                  title="Sets the selected Set's arrival beat right at the current music playhead!"
+                  className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white font-extrabold cursor-pointer hover:brightness-110"
+                >
+                  Sync &ldquo;{activeEditSet.name}&rdquo; Hit to Playhead ({currentTime.toFixed(1)}s)
+                </button>
+              )}
+            </div>
+            <div
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                setIsPlaying(false);
+                setCurrentTime(Number((frac * totalDuration).toFixed(2)));
+              }}
+              className="relative h-10 w-full rounded-xl overflow-hidden flex items-center gap-[1px] px-1 cursor-pointer select-none"
+              style={{ backgroundColor: 'var(--bg-panel)' }}
+            >
+              {waveformPeaks.map((pk, idx) => {
+                const barFrac = idx / waveformPeaks.length;
+                const playFrac = currentTime / Math.max(0.1, totalDuration);
+                const passed = barFrac <= playFrac;
+                return (
+                  <div
+                    key={idx}
+                    className="flex-1 rounded-full transition-colors"
+                    style={{
+                      height: `${Math.round(pk * 88)}%`,
+                      backgroundColor: passed ? '#10b981' : 'rgba(148, 163, 184, 0.45)',
+                    }}
+                  />
+                );
+              })}
+              {/* Set arrival markers on waveform */}
+              {segments.map((seg, idx) => {
+                if (idx === 0) return null;
+                const pct = Math.min(100, (seg.moveEndSec / Math.max(0.1, totalDuration)) * 100);
+                return (
+                  <div
+                    key={seg.setId}
+                    className="absolute top-0 bottom-0 w-0.5 bg-amber-400/80 pointer-events-none"
+                    style={{ left: `${pct}%` }}
+                  />
+                );
+              })}
+              {/* Playhead needle */}
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-white shadow pointer-events-none"
+                style={{ left: `${Math.min(100, (currentTime / Math.max(0.1, totalDuration)) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Visual Timeline Track Blocks */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 flex-1">
+            {segments.map((seg, idx) => {
+              const s = sets[idx];
+              const isSelected = selectedSetIdx === idx;
+              const isNow = currentTime >= seg.startSec && currentTime <= seg.endSec;
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    setSelectedSetIdx(idx);
+                    setIsPlaying(false);
+                    setCurrentTime(seg.moveEndSec);
+                  }}
+                  className="px-3.5 py-2 rounded-2xl border-2 text-left shrink-0 min-w-[140px] cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: isSelected ? 'var(--accent-color)' : 'var(--bg-card)',
+                    color: isSelected ? 'var(--accent-text)' : 'var(--text-primary)',
+                    borderColor: isNow ? '#10b981' : isSelected ? 'var(--border-strong)' : 'var(--border-color)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold truncate">{s.name}</span>
+                    <span className="font-mono-meta text-[10px] opacity-75">
+                      {idx === 0 ? `Hold ${s.holdSeconds}s` : `${s.counts}ct · ${s.durationSeconds}s`}
+                    </span>
+                  </div>
+                  <div className="text-[10px] opacity-75 mt-0.5 truncate">
+                    {idx === 0 ? 'Opening Formation' : `${STYLE_LABELS[s.transitionStyle]} · ${s.bpm} BPM`}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            onClick={() => setShowSectionLanes((v) => !v)}
+            title="Toggle CapCut-style Section Lanes showing each section's moves, timing, loops & skips"
+            className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            style={{
+              backgroundColor: showSectionLanes ? 'var(--accent-color)' : 'var(--bg-card)',
+              color: showSectionLanes ? 'var(--accent-text)' : 'var(--text-secondary)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Section Lanes</span>
+          </button>
+        </div>
+
+        {/* CapCut-Style Section Lanes (Visual Independent Timing, Loops, Multi-Moves & Skips!) */}
+        {showSectionLanes && sets.length > 1 && (() => {
+          const presentCats: Array<{ cat: SectionCategory; ids: Set<string> }> = [];
+          const catMap = new Map<SectionCategory, Set<string>>();
+          for (const p of performers) {
+            const cat = instMap.get(p.instrumentId)?.category ?? 'custom';
+            if (!catMap.has(cat)) catMap.set(cat, new Set());
+            catMap.get(cat)!.add(p.id);
+          }
+          catMap.forEach((ids, cat) => presentCats.push({ cat, ids }));
+          if (presentCats.length === 0) return null;
+
+          return (
+            <div
+              className="rounded-2xl border p-2.5 space-y-1.5 overflow-x-auto"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between text-[10px] font-mono-meta uppercase tracking-wider px-1" style={{ color: 'var(--text-secondary)' }}>
+                <span>SECTION CHOREOGRAPHY LANES · CLICK ANY BLOCK TO EDIT ON 02 STAGE</span>
+                <span>HOLD · LOOP · SKIP → REJOIN</span>
+              </div>
+              <div className="space-y-1 min-w-[560px]">
+                {/* Custom Named Squad Lanes (rendered right at the top!) */}
+                {customSquads.map((sq) => {
+                  const sqIds = new Set(sq.performerIds);
+                  return (
+                    <div key={sq.id} className="flex items-center gap-2">
+                      <div className="w-28 shrink-0 flex items-center gap-1.5 text-[11px] font-extrabold truncate px-1">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: sq.color }}
+                        />
+                        <span className="truncate">★ {sq.name}</span>
+                        <span className="text-[10px] opacity-60">({sq.performerIds.length})</span>
+                      </div>
+                      <div
+                        className="flex-1 grid gap-1.5"
+                        style={{ gridTemplateColumns: `repeat(${sets.length}, minmax(105px, 1fr))` }}
+                      >
+                        {sets.map((s, sIdx) => {
+                          const snaps = s.performers.filter((sp) => sqIds.has(sp.id));
+                          const skipCount = snaps.filter((sp) => sp.timing?.skipSet).length;
+                          const allSkipped = snaps.length > 0 && skipCount === snaps.length;
+                          const maxLegs = snaps.reduce(
+                            (m, sp) => Math.max(m, (sp.waypoints?.length ?? 0) + 1),
+                            1
+                          );
+                          const maxLoop = snaps.reduce(
+                            (m, sp) => Math.max(m, sp.timing?.loopCount ?? 1),
+                            1
+                          );
+                          const avgStart =
+                            snaps.reduce((acc, sp) => acc + (sp.timing?.startFrac ?? 0), 0) /
+                            Math.max(1, snaps.length);
+                          const avgEnd =
+                            snaps.reduce((acc, sp) => acc + (sp.timing?.endFrac ?? 1), 0) /
+                            Math.max(1, snaps.length);
+
+                          return (
+                            <button
+                              key={s.id}
+                              onClick={() => {
+                                selectActiveSet(s.id);
+                                selectCustomSquad(sq.id);
+                                setActiveStep('stage');
+                              }}
+                              title={`Click to edit squad "${sq.name}" in ${s.name} on 02 Stage`}
+                              className="relative h-7 rounded-lg border overflow-hidden cursor-pointer hover:brightness-110 transition-all text-left"
+                              style={{
+                                backgroundColor: 'var(--bg-panel)',
+                                borderColor: allSkipped ? '#8b5cf6' : sq.color + '88',
+                                borderStyle: allSkipped ? 'dashed' : 'solid',
+                              }}
+                            >
+                              {sIdx === 0 ? (
+                                <div
+                                  className="h-full w-full flex items-center justify-center text-[10px] font-bold"
+                                  style={{ backgroundColor: sq.color + '30', color: 'var(--text-primary)' }}
+                                >
+                                  Opening
+                                </div>
+                              ) : allSkipped ? (
+                                <div className="h-full w-full flex items-center justify-center text-[10px] font-extrabold text-purple-400 bg-purple-500/10">
+                                  ── SKIP →
+                                </div>
+                              ) : (
+                                <>
+                                  <div
+                                    className="absolute top-0 bottom-0 rounded-md"
+                                    style={{
+                                      left: `${Math.round(avgStart * 100)}%`,
+                                      width: `${Math.max(12, Math.round((avgEnd - avgStart) * 100))}%`,
+                                      backgroundColor: sq.color + '44',
+                                      borderLeft: `3px solid ${sq.color}`,
+                                    }}
+                                  />
+                                  <div className="relative z-10 h-full px-1.5 flex items-center justify-between gap-1 text-[10px] font-bold">
+                                    <span className="truncate">
+                                      {maxLegs > 1
+                                        ? `${maxLegs} Moves`
+                                        : avgEnd < 0.95
+                                        ? 'Early · Hold'
+                                        : avgStart > 0.05
+                                        ? 'Wait · Late'
+                                        : 'Full Set'}
+                                    </span>
+                                    {maxLoop > 1 && (
+                                      <span className="px-1 rounded bg-cyan-500/25 text-cyan-300 font-mono-meta text-[9px]">
+                                        ↻{maxLoop}x
+                                      </span>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {presentCats.map(({ cat, ids }) => {
+                  const color = SECTION_COLORS[cat];
+                  return (
+                    <div key={cat} className="flex items-center gap-2">
+                      {/* Section label */}
+                      <div className="w-28 shrink-0 flex items-center gap-1.5 text-[11px] font-bold truncate px-1">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: color }}
+                        />
+                        <span className="truncate">{SECTION_LABELS[cat]}</span>
+                        <span className="text-[10px] opacity-60">({ids.size})</span>
+                      </div>
+
+                      {/* One lane cell per Set */}
+                      <div className="flex-1 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${sets.length}, minmax(105px, 1fr))` }}>
+                        {sets.map((s, sIdx) => {
+                          const snaps = s.performers.filter((sp) => ids.has(sp.id));
+                          const skipCount = snaps.filter((sp) => sp.timing?.skipSet).length;
+                          const allSkipped = snaps.length > 0 && skipCount === snaps.length;
+                          const someSkipped = skipCount > 0 && !allSkipped;
+                          const maxLegs = snaps.reduce(
+                            (m, sp) => Math.max(m, (sp.waypoints?.length ?? 0) + 1),
+                            1
+                          );
+                          const maxLoop = snaps.reduce(
+                            (m, sp) => Math.max(m, sp.timing?.loopCount ?? 1),
+                            1
+                          );
+                          const avgStart =
+                            snaps.reduce((acc, sp) => acc + (sp.timing?.startFrac ?? 0), 0) /
+                            Math.max(1, snaps.length);
+                          const avgEnd =
+                            snaps.reduce((acc, sp) => acc + (sp.timing?.endFrac ?? 1), 0) /
+                            Math.max(1, snaps.length);
+
+                          return (
+                            <button
+                              key={s.id}
+                              onClick={() => {
+                                selectActiveSet(s.id);
+                                selectByCategory(cat);
+                                setActiveStep('stage');
+                              }}
+                              title={`Click to edit ${SECTION_LABELS[cat]} in ${s.name} on 02 Stage`}
+                              className="relative h-7 rounded-lg border overflow-hidden cursor-pointer hover:brightness-110 transition-all text-left"
+                              style={{
+                                backgroundColor: 'var(--bg-panel)',
+                                borderColor: allSkipped ? '#8b5cf6' : 'var(--border-color)',
+                                borderStyle: allSkipped ? 'dashed' : 'solid',
+                              }}
+                            >
+                              {sIdx === 0 ? (
+                                <div
+                                  className="h-full w-full flex items-center justify-center text-[10px] font-bold"
+                                  style={{ backgroundColor: color + '28', color: 'var(--text-primary)' }}
+                                >
+                                  Opening
+                                </div>
+                              ) : allSkipped ? (
+                                <div className="h-full w-full flex items-center justify-center text-[10px] font-extrabold text-purple-400 bg-purple-500/10">
+                                  ── SKIP →
+                                </div>
+                              ) : (
+                                <>
+                                  {/* Active timing window bar (shows Early+Hold or Wait+Late visually!) */}
+                                  <div
+                                    className="absolute top-0 bottom-0 rounded-md"
+                                    style={{
+                                      left: `${Math.round(avgStart * 100)}%`,
+                                      width: `${Math.max(12, Math.round((avgEnd - avgStart) * 100))}%`,
+                                      backgroundColor: color + '44',
+                                      borderLeft: `3px solid ${color}`,
+                                    }}
+                                  />
+                                  <div className="relative z-10 h-full px-1.5 flex items-center justify-between gap-1 text-[10px] font-bold">
+                                    <span className="truncate">
+                                      {someSkipped
+                                        ? `${skipCount} Skip`
+                                        : maxLegs > 1
+                                        ? `${maxLegs} Moves`
+                                        : avgEnd < 0.95
+                                        ? 'Early · Hold'
+                                        : avgStart > 0.05
+                                        ? 'Wait · Late'
+                                        : 'Full Set'}
+                                    </span>
+                                    {maxLoop > 1 && (
+                                      <span className="px-1 rounded bg-cyan-500/25 text-cyan-300 font-mono-meta text-[9px]">
+                                        ↻{maxLoop}x
+                                      </span>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Selected Set Dual-Timer & Cue Editor */}
+        {activeEditSet && (
+          <div
+            className="p-3 rounded-2xl border flex flex-wrap items-center gap-3 text-xs"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+          >
+            <input
+              type="text"
+              value={activeEditSet.name}
+              onChange={(e) => updateSet(activeEditSet.id, { name: e.target.value })}
+              className="px-2.5 py-1 rounded-xl border bg-transparent font-bold w-40 outline-none"
+              style={{ borderColor: 'var(--border-color)' }}
+            />
+
+            {selectedSetIdx > 0 && (
+              <>
+                {/* Dual Timing Mode Toggle: Counts+BPM vs Seconds */}
+                <div className="flex items-center p-0.5 rounded-full border text-[10px] font-bold" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <button
+                    onClick={() => setTimingUnit('counts')}
+                    className="px-2 py-0.5 rounded-full cursor-pointer"
+                    style={{
+                      backgroundColor: timingUnit === 'counts' ? 'var(--accent-color)' : 'transparent',
+                      color: timingUnit === 'counts' ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Counts + BPM
+                  </button>
+                  <button
+                    onClick={() => setTimingUnit('seconds')}
+                    className="px-2 py-0.5 rounded-full cursor-pointer"
+                    style={{
+                      backgroundColor: timingUnit === 'seconds' ? 'var(--accent-color)' : 'transparent',
+                      color: timingUnit === 'seconds' ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Seconds
+                  </button>
+                </div>
+
+                {timingUnit === 'counts' ? (
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 opacity-60" />
+                      <input
+                        type="number"
+                        min={1}
+                        max={256}
+                        value={activeEditSet.counts}
+                        onChange={(e) =>
+                          handleCountsOrBpmChange(Number(e.target.value), activeEditSet.bpm)
+                        }
+                        className="w-14 px-2 py-1 rounded-lg border bg-transparent font-bold text-center"
+                        style={{ borderColor: 'var(--border-color)' }}
+                      />
+                      <span style={{ color: 'var(--text-secondary)' }}>cts @</span>
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={40}
+                        max={240}
+                        value={activeEditSet.bpm}
+                        onChange={(e) =>
+                          handleCountsOrBpmChange(activeEditSet.counts, Number(e.target.value))
+                        }
+                        className="w-14 px-2 py-1 rounded-lg border bg-transparent font-bold text-center"
+                        style={{ borderColor: 'var(--border-color)' }}
+                      />
+                      <span style={{ color: 'var(--text-secondary)' }}>BPM ({activeEditSet.durationSeconds}s)</span>
+                    </label>
+                  </div>
+                ) : (
+                  <label className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 opacity-60" />
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={120}
+                      step={0.5}
+                      value={activeEditSet.durationSeconds}
+                      onChange={(e) => handleSecondsChange(Number(e.target.value))}
+                      className="w-16 px-2 py-1 rounded-lg border bg-transparent font-bold text-center"
+                      style={{ borderColor: 'var(--border-color)' }}
+                    />
+                    <span style={{ color: 'var(--text-secondary)' }}>sec ({activeEditSet.counts} cts)</span>
+                  </label>
+                )}
+
+                <select
+                  value={activeEditSet.transitionStyle}
+                  onChange={(e) =>
+                    updateSet(activeEditSet.id, {
+                      transitionStyle: e.target.value as TransitionStyle,
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-xl border text-xs font-semibold"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  {(Object.keys(STYLE_LABELS) as TransitionStyle[]).map((st) => (
+                    <option key={st} value={st}>
+                      {STYLE_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            <label className="flex items-center gap-1">
+              <span style={{ color: 'var(--text-secondary)' }}>Hold</span>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                step={0.5}
+                value={activeEditSet.holdSeconds}
+                onChange={(e) =>
+                  updateSet(activeEditSet.id, { holdSeconds: Math.max(0, Number(e.target.value)) })
+                }
+                className="w-12 px-1.5 py-1 rounded-lg border bg-transparent font-bold text-center"
+                style={{ borderColor: 'var(--border-color)' }}
+              />
+              <span style={{ color: 'var(--text-secondary)' }}>s</span>
+            </label>
+
+            <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+              <FileText className="w-3.5 h-3.5 shrink-0 opacity-60" />
+              <input
+                type="text"
+                placeholder="Director cue note for this Set..."
+                value={activeEditSet.notes}
+                onChange={(e) => updateSet(activeEditSet.id, { notes: e.target.value })}
+                className="w-full px-2.5 py-1 rounded-xl border bg-transparent text-xs outline-none"
+                style={{ borderColor: 'var(--border-color)' }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Master Director Drill Packet (PDF / Print) Modal */}
+      <DirectorPacketModal
+        open={showDirectorPacket}
+        onClose={() => setShowDirectorPacket(false)}
+      />
+    </div>
+  );
+};
