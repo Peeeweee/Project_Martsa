@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+:root {
+  --bg-app: #fafaf9;
+  --dot-color: #d6d3d1;
+  --bg-panel: #ffffff;
+  --bg-card: #f5f5f4;
+  --bg-hover: #e7e5e4;
+  --border-color: #e4e4e7;
+  --border-strong: #18181b;
+  --text-primary: #09090b;
+  --text-secondary: #71717a;
+  --accent-color: #18181b;
+  --accent-text: #ffffff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+  background-size: 20px 20px;
+  color: var(--text-primary);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.font-mono-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+/* Tactile Editorial 3D Pressable Buttons & Cards */
+.btn-tactile {
+  box-shadow: 0 3px 0 0 var(--border-strong);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-tactile:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 0 0 var(--border-strong);
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 0 var(--border-strong);
+}
+
+/* Expressive Character Micro-Animations */
+@keyframes march-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes flag-wave {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(7deg); }
+}
+
+@keyframes baton-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(1.5deg); }
+}
+
+.group:hover .anim-march {
+  animation: march-bob 0.48s ease-in-out infinite;
+}
+
+.group:hover .anim-flag {
+  transform-origin: 24px 16px;
+  animation: flag-wave 0.65s ease-in-out infinite;
+}
+
+.group:hover .anim-baton {
+  transform-origin: 48px 34px;
+  animation: baton-spin 0.85s linear infinite;
+}
+
+.anim-float-slow {
+  animation: float-slow 3.2s ease-in-out infinite;
+}
+
+@keyframes jiggy-wiggle {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-10deg) scale(1.12); }
+  55% { transform: rotate(8deg) scale(1.12); }
+  80% { transform: rotate(-4deg) scale(1.04); }
+}
+
+button:hover .jiggy-icon,
+.jiggy-hover:hover .jiggy-icon {
+  animation: jiggy-wiggle 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
