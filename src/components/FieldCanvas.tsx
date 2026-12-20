@@ -1,0 +1,1969 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Hand,
+  Magnet,
+  Compass,
+  LayoutGrid,
+  Box,
+  Users,
+  AlertTriangle,
+  CheckCircle2,
+  Spline,
+  Camera,
+  X,
+  ClipboardList,
+  Clock,
+  Undo2,
+  Redo2,
+} from 'lucide-react';
+import { useBandStore } from '../store/useBandStore';
+import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
+import { DEFAULT_VENUES, FIELD_THEMES, VENUE_LABELS } from '../data/themes';
+import {
+  drawArenaBackdrop,
+  drawCollisionRings,
+  drawHoverPreviewLine,
+  drawPerformerSprite,
+  drawProjectedVenue,
+  drawPropObject,
+  drawSelectedMovementArrows,
+  drawSnakeChainOverlay,
+  drawSnakePathOverlay,
+  drawSyncAndActionBadges,
+  drawTransitionTrails,
+  getCameraDepth,
+  projectPoint,
+  unprojectPoint,
+  type ViewportTransform,
+} from '../utils/stadiumRenderer';
+import {
+  computePerformerStride,
+  computeSnakeFormation,
+  detectCollisions,
+  resolveCollisions,
+  type PerformerStrideMetric,
+  type Point2D,
+} from '../utils/formations';
+import {
+  detectMidTransitionOverlaps,
+  interpolatePerformersBetweenSets,
+} from '../utils/transitions';
+import { ChoreoDock } from './ChoreoDock';
+import { StageSetStrip } from './StageSetStrip';
+import { NamesCodesModal } from './NamesCodesModal';
+import { PerformerContextMenu } from './PerformerContextMenu';
+import { SelectionMovementBar } from './SelectionMovementBar';
+import type {
+  CameraAngleId,
+  NodeDisplayMode,
+  Performer,
+  PropObject,
+  SectionCategory,
+} from '../types/band';
+
+interface CameraState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+const CAMERA_ANGLES: Array<{ id: CameraAngleId; label: string }> = [
+  { id: 'front-press', label: 'Front Press' },
+  { id: 'high-bleachers', label: 'High Bleachers' },
+  { id: 'back-field', label: 'Back Field' },
+  { id: 'left-sideline', label: 'Left Side' },
+  { id: 'right-sideline', label: 'Right Side' },
+  { id: 'top-down', label: 'Top-Down' },
+];
+
+/** Smooth shortest-arc angle interpolation in radians */
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+export const FieldCanvas: React.FC = () => {
+  const {
+    instruments,
+    performers,
+    props,
+    sets,
+    activeSetId,
+    customSquads,
+    selectCustomSquad,
+    deleteCustomSquad,
+    uniformColors,
+    selectedPerformerIds,
+    hoveredPreviewIds,
+    selectedPropId,
+    venue,
+    viewMode,
+    cameraAngle,
+    setCameraAngle,
+    fieldTheme,
+    nodeDisplayMode,
+    setNodeDisplayMode,
+    snapToGrid,
+    toggleSnapToGrid,
+    showFacingArrows,
+    toggleFacingArrows,
+    showPropLinks,
+    isDrawingSnake,
+    snakePath,
+    snakeChainIds,
+    snakeWidth,
+    transitionTick,
+    setSelectedPerformers,
+    selectByCategory,
+    setSelectedProp,
+    clearSelection,
+    movePerformers,
+    movePropWithCrew,
+    arrangeAllInBlock,
+    resetAllSetsToOpening,
+    addProp,
+    addNextSet,
+    setPerformersAction,
+    resetPerformersToLastSet,
+    setActiveStep,
+    setIsDrawingSnake,
+    setSnakePath,
+    pullSnakeHead,
+    clearSnakeChain,
+    applyFormation,
+    previewFormation,
+    pendingFormation,
+    commitPendingFormation,
+    commitPendingAsNewSet,
+    cancelPendingFormation,
+    pushHistorySnapshot,
+    historyPast,
+    historyFuture,
+    undo,
+    redo,
+  } = useBandStore();
+
+  const [captureToast, setCaptureToast] = useState<string | null>(null);
+  const [activeQuickSection, setActiveQuickSection] = useState<SectionCategory | 'all'>('all');
+  const [showNamesModal, setShowNamesModal] = useState(false);
+  const [showResetWarning, setShowResetWarning] = useState(false);
+
+  // Sync Remarks (Moved vs. Not Moved Yet since previous Set)
+  const [showSyncRings, setShowSyncRings] = useState(false);
+  const [showDoneMarkers, setShowDoneMarkers] = useState(true);
+  const [showSyncPopover, setShowSyncPopover] = useState(false);
+  const prevCompleteSetRef = useRef<string | null>(null);
+
+  // Right-Click Context Menu state
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    targetIds: string[];
+  } | null>(null);
+
+  // Live Set-to-Set Transition Preview state
+  const [previewingPairIdx, setPreviewingPairIdx] = useState<number | null>(null);
+  const previewRafRef = useRef<number>(0);
+  const previewOverrideRef = useRef<{
+    performers: Performer[];
+    overlaps: Array<{ x: number; y: number; t: number }>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!captureToast) return;
+    const t = setTimeout(() => setCaptureToast(null), 2400);
+    return () => clearTimeout(t);
+  }, [captureToast]);
+
+  // Active sections present in the current band for 1-tap Section Quick-Select Chips
+  const presentSections = useMemo(() => {
+    const instMapLocal = new Map(instruments.map((i) => [i.id, i]));
+    const counts = new Map<SectionCategory, number>();
+    for (const p of performers) {
+      const cat = instMapLocal.get(p.instrumentId)?.category;
+      if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [performers, instruments]);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ width: 960, height: 540 });
+  const [camera, setCamera] = useState<CameraState>({ zoom: 1, panX: 0, panY: 0 });
+  const [isPanTool, setIsPanTool] = useState(false);
+
+  const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const [avatarTick, setAvatarTick] = useState(0);
+
+  // Ref-driven 60 FPS animation state (ZERO React re-renders during smooth 750ms march!)
+  const prevSnapRef = useRef<Map<string, { x: number; y: number; facingAngle: number }>>(new Map());
+  const animRef = useRef<{
+    active: boolean;
+    startTime: number;
+    duration: number;
+    from: Map<string, { x: number; y: number; facingAngle: number }>;
+  }>({ active: false, startTime: 0, duration: 750, from: new Map() });
+
+  const [liveSnakeDraft, setLiveSnakeDraft] = useState<Point2D[]>([]);
+
+  const dragRef = useRef<{
+    mode: 'none' | 'pan' | 'performers' | 'prop' | 'marquee' | 'snake' | 'snake-head';
+    startScreenX: number;
+    startScreenY: number;
+    startFieldX: number;
+    startFieldY: number;
+    origPanX: number;
+    origPanY: number;
+    origPositions: Array<{ id: string; x: number; y: number }>;
+    waypointAutoChecked?: boolean;
+    propId?: string;
+    origPropX?: number;
+    origPropY?: number;
+  }>({
+    mode: 'none',
+    startScreenX: 0,
+    startScreenY: 0,
+    startFieldX: 0,
+    startFieldY: 0,
+    origPanX: 0,
+    origPanY: 0,
+    origPositions: [],
+  });
+
+  const [marqueeRect, setMarqueeRect] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+
+  const instMap = useMemo(
+    () => new Map(instruments.map((i) => [i.id, i])),
+    [instruments]
+  );
+
+  const collisions = useMemo(
+    () => detectCollisions(performers, props, 1.8),
+    [performers, props]
+  );
+
+  // Active Set & Previous Set reference for crystal-clear Active-Set Sync & Animated Arrows!
+  const activeSetIndex = useMemo(() => {
+    const idx = sets.findIndex((s) => s.id === activeSetId);
+    return idx >= 0 ? idx : 0;
+  }, [sets, activeSetId]);
+
+  const activeSet = sets[activeSetIndex] ?? null;
+  const previousSet = activeSetIndex > 0 ? sets[activeSetIndex - 1] : null;
+
+  // Live 8-to-5 Step-Size / Stride Realism Checker across the Active Set!
+  const strideStats = useMemo(() => {
+    const byId = new Map<string, PerformerStrideMetric>();
+    const impossibleIds: string[] = [];
+    const fastIds: string[] = [];
+
+    if (!previousSet || !activeSet) {
+      return { byId, impossibleIds, fastIds };
+    }
+    const prevMap = new Map(previousSet.performers.map((p) => [p.id, p]));
+    const setCounts = activeSet.counts || 16;
+
+    for (const p of performers) {
+      const m = computePerformerStride(p, prevMap.get(p.id), setCounts);
+      byId.set(p.id, m);
+      if (m.severity === 'impossible') impossibleIds.push(p.id);
+      else if (m.severity === 'fast') fastIds.push(p.id);
+    }
+    return { byId, impossibleIds, fastIds };
+  }, [performers, previousSet, activeSet]);
+
+  const selectedWorstStride = useMemo(() => {
+    if (selectedPerformerIds.length === 0) return null;
+    let worst: PerformerStrideMetric | null = null;
+    for (const id of selectedPerformerIds) {
+      const m = strideStats.byId.get(id);
+      if (!m || m.severity === 'hold') continue;
+      if (!worst || m.stepsPer5Yds < worst.stepsPer5Yds) {
+        worst = m;
+      }
+    }
+    return worst;
+  }, [selectedPerformerIds, strideStats.byId]);
+
+  // Compare Active Set positions vs. Previous Set to track who Moved vs. Not Moved Yet!
+  const syncStatus = useMemo(() => {
+    const movedIds = new Set<string>();
+    const unmovedIds: string[] = [];
+
+    if (!previousSet) {
+      return {
+        isOpening: true,
+        referenceName: activeSet?.name ?? 'Set 1 · Opening',
+        movedIds,
+        unmovedIds: [] as string[],
+      };
+    }
+
+    const prevMap = new Map(previousSet.performers.map((p) => [p.id, p]));
+    for (const p of performers) {
+      const prev = prevMap.get(p.id);
+      if (!prev) {
+        movedIds.add(p.id);
+        continue;
+      }
+      const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
+      const angleDiff = Math.abs(p.facingAngle - prev.facingAngle);
+      const actionChanged = (p.currentAction ?? '') !== (prev.action ?? '');
+      const hasWaypoints = (p.currentWaypoints?.length ?? 0) > 0;
+      const hasTimingOverride = Boolean(
+        p.currentTiming?.skipSet ||
+          (p.currentTiming?.loopCount ?? 1) > 1 ||
+          (p.currentTiming?.startFrac ?? 0) > 0.01 ||
+          (p.currentTiming?.endFrac ?? 1) < 0.99
+      );
+      if (dist > 0.35 || angleDiff > 0.1 || actionChanged || hasWaypoints || hasTimingOverride) {
+        movedIds.add(p.id);
+      } else {
+        unmovedIds.push(p.id);
+      }
+    }
+
+    return {
+      isOpening: false,
+      referenceName: previousSet.name,
+      movedIds,
+      unmovedIds,
+    };
+  }, [performers, previousSet, activeSet]);
+
+  // Notify user with a crisp green toast the moment ALL players in a Set are done!
+  useEffect(() => {
+    if (
+      !syncStatus.isOpening &&
+      activeSet &&
+      performers.length > 0 &&
+      syncStatus.unmovedIds.length === 0
+    ) {
+      if (prevCompleteSetRef.current !== activeSet.id) {
+        prevCompleteSetRef.current = activeSet.id;
+        setCaptureToast(`✓ ${activeSet.name} Complete — All ${performers.length} players done!`);
+      }
+    } else if (activeSet && prevCompleteSetRef.current === activeSet.id && syncStatus.unmovedIds.length > 0) {
+      prevCompleteSetRef.current = null;
+    }
+  }, [syncStatus.isOpening, syncStatus.unmovedIds.length, activeSet, performers.length]);
+
+  // Preload avatar images
+  useEffect(() => {
+    const cache = avatarCacheRef.current;
+    performers.forEach((p) => {
+      if (p.avatarUrl && !cache.has(p.avatarUrl)) {
+        const img = new Image();
+        img.onload = () => setAvatarTick((t) => t + 1);
+        img.src = p.avatarUrl;
+        cache.set(p.avatarUrl, img);
+      }
+    });
+  }, [performers]);
+
+  // Observe container resize
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setSize({ width: rect.width, height: rect.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      } else if (e.key === 'Escape') {
+        if (isDrawingSnake) setIsDrawingSnake(false);
+        else clearSelection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undo, redo, isDrawingSnake, setIsDrawingSnake, clearSelection]);
+
+  const vp: ViewportTransform = useMemo(
+    () => ({
+      width: size.width,
+      height: size.height,
+      zoom: camera.zoom,
+      panX: camera.panX,
+      panY: camera.panY,
+      viewMode,
+      cameraAngle,
+      venue,
+    }),
+    [size, camera, viewMode, cameraAngle, venue]
+  );
+
+  // Strict Snap-to-Lines Only: locks performers directly onto the actual grid/yard lines!
+  const snapToLineX = useCallback(
+    (val: number) => {
+      if (!snapToGrid) return val;
+      const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
+      const step = Math.max(2, markers.gridStep || 5);
+      const startX = venue.type === 'football' ? 10 : 0;
+      return startX + Math.round((val - startX) / step) * step;
+    },
+    [snapToGrid, venue]
+  );
+
+  const snapToLineY = useCallback(
+    (val: number) => {
+      if (!snapToGrid) return val;
+      const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
+      const step = Math.max(2, markers.gridStep || 5);
+      return Math.round(val / step) * step;
+    },
+    [snapToGrid, venue]
+  );
+
+  const lastSetPosMap = useMemo(() => {
+    if (!previousSet) return new Map<string, { x: number; y: number }>();
+    return new Map(previousSet.performers.map((p) => [p.id, { x: p.x, y: p.y }]));
+  }, [previousSet]);
+
+  // Core pure Canvas draw function (called directly by both useEffect AND 60 FPS RAF loop!)
+  const drawFrame = useCallback(
+    (progress: number, elapsedSec = 0) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const targetW = Math.floor(size.width * dpr);
+      const targetH = Math.floor(size.height * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const theme = FIELD_THEMES[fieldTheme];
+
+      // 1. Rich Stadium Spotlight Backdrop
+      drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
+
+      // 2. Projected Venue Field (respects all 6 Camera POVs!)
+      drawProjectedVenue(ctx, vp, theme);
+
+      // 3. Snake Path Guide Overlay
+      const activeSnake = liveSnakeDraft.length >= 2 ? liveSnakeDraft : snakePath;
+      if (activeSnake.length >= 2) {
+        drawSnakePathOverlay(ctx, activeSnake, vp);
+      }
+
+      // Compute smoothly interpolated performers if transitioning OR previewing a Set-to-Set Move!
+      const isAnimating = animRef.current.active && progress < 1;
+      const fromMap = animRef.current.from;
+      const previewOverride = previewOverrideRef.current;
+
+      const framePerformers: Performer[] = previewOverride
+        ? previewOverride.performers
+        : isAnimating
+          ? performers.map((p, idx) => {
+              const start = fromMap.get(p.id);
+              if (!start) return p;
+              const dist = Math.hypot(p.x - start.x, p.y - start.y);
+              const marchBob =
+                dist > 0.3 ? Math.abs(Math.sin(progress * Math.PI * 6 + idx * 0.4)) * 0.45 : 0;
+              const cx = start.x + (p.x - start.x) * progress;
+              const cy = start.y + (p.y - start.y) * progress - marchBob;
+
+              const travelAngle = dist > 0.6 ? Math.atan2(p.y - start.y, p.x - start.x) : p.facingAngle;
+              const midAngle =
+                progress < 0.72
+                  ? lerpAngle(start.facingAngle, travelAngle, Math.min(1, progress / 0.25))
+                  : lerpAngle(travelAngle, p.facingAngle, (progress - 0.72) / 0.28);
+
+              return { ...p, x: cx, y: cy, facingAngle: midAngle };
+            })
+          : performers;
+
+      // 4. Fading March Trails while animating
+      if (isAnimating) {
+        drawTransitionTrails(ctx, fromMap, framePerformers, vp, 1 - progress * 0.7);
+      }
+
+      // 4a. Live Connected Head-to-Tail Snake Chain Overlay
+      if (snakeChainIds.length >= 2) {
+        drawSnakeChainOverlay(ctx, snakeChainIds, framePerformers, snakeWidth, vp);
+      }
+
+      // 4b. Mid-Transition Overlap Hotspots when previewing a Set A -> Set B movement!
+      if (previewOverride && previewOverride.overlaps.length > 0) {
+        ctx.save();
+        for (const h of previewOverride.overlaps) {
+          const hp = projectPoint(h.x, h.y, vp);
+          ctx.beginPath();
+          ctx.arc(hp.sx, hp.sy, 8, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 5. Real-Time Collision Warning Rings
+      if (!isAnimating && collisions.collidingIds.size > 0) {
+        drawCollisionRings(ctx, framePerformers, collisions.collidingIds, vp);
+      }
+
+      // 5b. Animated Ground Movement Arrows below selected performers (Systematic 90° vs Direct)
+      if (!isAnimating && !previewOverride && selectedPerformerIds.length > 0) {
+        const selSet = new Set(selectedPerformerIds);
+        const selList = framePerformers.filter((p) => selSet.has(p.id));
+        drawSelectedMovementArrows(ctx, selList, lastSetPosMap, vp, elapsedSec);
+      }
+
+      // 6. Prop-to-Crew Link Lines
+      const performerMap = new Map(framePerformers.map((p) => [p.id, p]));
+      if (showPropLinks) {
+        ctx.save();
+        ctx.setLineDash([5, 5]);
+        ctx.lineWidth = 1.8;
+        for (const pr of props) {
+          if (pr.linkedCrewIds.length === 0) continue;
+          const propPt = projectPoint(pr.x, pr.y, vp);
+          ctx.strokeStyle = '#facc15cc';
+          for (const cid of pr.linkedCrewIds) {
+            const crew = performerMap.get(cid);
+            if (!crew) continue;
+            const crewPt = projectPoint(crew.x, crew.y, vp);
+            ctx.beginPath();
+            ctx.moveTo(propPt.sx, propPt.sy);
+            ctx.lineTo(crewPt.sx, crewPt.sy);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // 7. Accurate Camera-Space Depth Sorting (works from Back Field, Left Side, Right Side, Front!)
+      const selectedSet = new Set(selectedPerformerIds);
+      const hoveredSet = new Set(hoveredPreviewIds);
+      const isHoveringLine = hoveredSet.size > 0;
+      type RenderItem =
+        | { kind: 'performer'; depth: number; data: Performer }
+        | { kind: 'prop'; depth: number; data: PropObject };
+
+      const items: RenderItem[] = [
+        ...framePerformers.map((p) => ({
+          kind: 'performer' as const,
+          depth: getCameraDepth(p.x, p.y, vp),
+          data: p,
+        })),
+        ...props.map((pr) => ({
+          kind: 'prop' as const,
+          depth: getCameraDepth(pr.x, pr.y, vp),
+          data: pr,
+        })),
+      ];
+      items.sort((a, b) => a.depth - b.depth);
+
+      for (const item of items) {
+        if (item.kind === 'prop') {
+          ctx.save();
+          if (isHoveringLine) ctx.globalAlpha = 0.35;
+          drawPropObject(ctx, item.data, vp, selectedPropId === item.data.id);
+          ctx.restore();
+        } else {
+          const p = item.data;
+          const avatarImg = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
+          const isHovered = hoveredSet.has(p.id);
+          ctx.save();
+          // Dim non-hovered players while hovering a Select Line choice so the target line POPS!
+          if (isHoveringLine && !isHovered) {
+            ctx.globalAlpha = 0.25;
+          }
+          drawPerformerSprite(
+            ctx,
+            p,
+            instMap.get(p.instrumentId),
+            vp,
+            selectedSet.has(p.id) || isHovered,
+            nodeDisplayMode,
+            showFacingArrows,
+            avatarImg,
+            performers.length,
+            uniformColors,
+            elapsedSec
+          );
+          ctx.restore();
+        }
+      }
+
+      // 7b. Sync Status Rings, Green ✓ Done Markers (on Set 2+), & Captured Action Badges
+      drawSyncAndActionBadges(
+        ctx,
+        framePerformers,
+        syncStatus.movedIds,
+        showSyncRings,
+        vp,
+        showDoneMarkers && !syncStatus.isOpening && !previewOverride
+      );
+
+      // 7c. High-Contrast Neon Cyan Hover Preview Beam & Badge ON TOP of performers!
+      if (isHoveringLine) {
+        drawHoverPreviewLine(ctx, hoveredPreviewIds, framePerformers, vp);
+      }
+
+      // 8. Box Selection Marquee
+      if (marqueeRect) {
+        const rx = Math.min(marqueeRect.x1, marqueeRect.x2);
+        const ry = Math.min(marqueeRect.y1, marqueeRect.y2);
+        const rw = Math.abs(marqueeRect.x2 - marqueeRect.x1);
+        const rh = Math.abs(marqueeRect.y2 - marqueeRect.y1);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeRect(rx, ry, rw, rh);
+      }
+    },
+    [
+      size,
+      vp,
+      fieldTheme,
+      performers,
+      props,
+      selectedPerformerIds,
+      selectedPropId,
+      nodeDisplayMode,
+      showFacingArrows,
+      showPropLinks,
+      instMap,
+      marqueeRect,
+      collisions,
+      liveSnakeDraft,
+      snakePath,
+      snakeChainIds,
+      snakeWidth,
+      uniformColors,
+      syncStatus.movedIds,
+      syncStatus.isOpening,
+      showSyncRings,
+      showDoneMarkers,
+      lastSetPosMap,
+      hoveredPreviewIds,
+    ]
+  );
+
+  // Trigger zero-React-overhead 60 FPS march transition whenever transitionTick increments
+  useEffect(() => {
+    if (transitionTick === 0) {
+      prevSnapRef.current = new Map(
+        performers.map((p) => [p.id, { x: p.x, y: p.y, facingAngle: p.facingAngle }])
+      );
+      return;
+    }
+
+    animRef.current = {
+      active: true,
+      startTime: performance.now(),
+      duration: 750,
+      from: new Map(prevSnapRef.current),
+    };
+
+    let rafId = 0;
+    const step = (now: number) => {
+      const elapsed = now - animRef.current.startTime;
+      const rawT = Math.min(1, elapsed / animRef.current.duration);
+      // Smooth ease-in-out cubic
+      const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      drawFrame(eased);
+
+      if (rawT < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        animRef.current.active = false;
+        prevSnapRef.current = new Map(
+          performers.map((p) => [p.id, { x: p.x, y: p.y, facingAngle: p.facingAngle }])
+        );
+        drawFrame(1);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transitionTick]);
+
+  // Normal static redraw + continuous 60fps chevron flow when selected performers have moved!
+  useEffect(() => {
+    if (!animRef.current.active) {
+      prevSnapRef.current = new Map(
+        performers.map((p) => [p.id, { x: p.x, y: p.y, facingAngle: p.facingAngle }])
+      );
+    }
+
+    const hasSelectedMoved = selectedPerformerIds.some((id) => syncStatus.movedIds.has(id));
+    if (!hasSelectedMoved || animRef.current.active) {
+      if (!animRef.current.active) drawFrame(1, 0);
+      return;
+    }
+
+    let rafId = 0;
+    const t0 = performance.now();
+    const tickArrows = (now: number) => {
+      if (!animRef.current.active && !previewOverrideRef.current) {
+        drawFrame(1, (now - t0) / 1000);
+      }
+      rafId = requestAnimationFrame(tickArrows);
+    };
+    rafId = requestAnimationFrame(tickArrows);
+    return () => cancelAnimationFrame(rafId);
+  }, [drawFrame, performers, avatarTick, selectedPerformerIds, syncStatus.movedIds]);
+
+  // Hit-testing in screen space (sorted front-to-back by camera depth!)
+  const hitTestPerformer = (sx: number, sy: number): Performer | null => {
+    const sorted = [...performers].sort(
+      (a, b) => getCameraDepth(b.x, b.y, vp) - getCameraDepth(a.x, a.y, vp)
+    );
+    for (const p of sorted) {
+      const pt = projectPoint(p.x, p.y, vp);
+      const dx = sx - pt.sx;
+      const dy = sy - (pt.sy - 13);
+      if (Math.abs(dx) <= 13 && Math.abs(dy) <= 19) return p;
+    }
+    return null;
+  };
+
+  const hitTestProp = (fx: number, fy: number): PropObject | null => {
+    for (let i = props.length - 1; i >= 0; i--) {
+      const pr = props[i];
+      const dx = fx - pr.x;
+      const dy = fy - pr.y;
+      const cos = Math.cos(-pr.rotation);
+      const sin = Math.sin(-pr.rotation);
+      const localX = dx * cos - dy * sin;
+      const localY = dx * sin + dy * cos;
+      if (Math.abs(localX) <= pr.width / 2 + 1 && Math.abs(localY) <= pr.height / 2 + 2) {
+        return pr;
+      }
+    }
+    return null;
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const hitP = hitTestPerformer(sx, sy);
+
+    if (hitP) {
+      let ids: string[];
+      if (selectedPerformerIds.includes(hitP.id)) {
+        // Keep full multi-selection intact!
+        ids = selectedPerformerIds;
+      } else if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        // Shift or Ctrl + Right-Click adds this performer to the multi-selection!
+        ids = [...selectedPerformerIds, hitP.id];
+        setSelectedPerformers(ids);
+      } else {
+        ids = [hitP.id];
+        setSelectedPerformers(ids);
+      }
+      setContextMenu({ x: e.clientX, y: e.clientY, targetIds: ids });
+    } else if (selectedPerformerIds.length > 0) {
+      // Right-clicking anywhere on the turf while multiple players are selected opens Group Menu!
+      setContextMenu({ x: e.clientX, y: e.clientY, targetIds: selectedPerformerIds });
+    } else {
+      setContextMenu(null);
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) return; // handled by right-click context menu!
+    setContextMenu(null);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const { x: fx, y: fy } = unprojectPoint(sx, sy, vp);
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (isDrawingSnake) {
+      dragRef.current = {
+        mode: 'snake',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origPositions: [],
+      };
+      setLiveSnakeDraft([{ x: fx, y: fy }]);
+      return;
+    }
+
+    if (e.button === 1 || isPanTool) {
+      dragRef.current = {
+        mode: 'pan',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origPositions: [],
+      };
+      return;
+    }
+
+    const hitP = hitTestPerformer(sx, sy);
+    if (hitP) {
+      // If a Snake Chain is active and you grab the HEAD (any performer in the first rank), pull the whole snake!
+      const headRankIds = snakeChainIds.slice(0, Math.max(1, snakeWidth));
+      if (snakeChainIds.length >= 2 && headRankIds.includes(hitP.id)) {
+        pushHistorySnapshot();
+        dragRef.current = {
+          mode: 'snake-head',
+          startScreenX: sx,
+          startScreenY: sy,
+          startFieldX: fx,
+          startFieldY: fy,
+          origPanX: camera.panX,
+          origPanY: camera.panY,
+          origPositions: [],
+        };
+        return;
+      }
+
+      let nextSelected = selectedPerformerIds;
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        nextSelected = selectedPerformerIds.includes(hitP.id)
+          ? selectedPerformerIds.filter((id) => id !== hitP.id)
+          : [...selectedPerformerIds, hitP.id];
+        setSelectedPerformers(nextSelected);
+        // Pure multi-select toggle: NEVER start dragging or snapping players while Ctrl/Shift clicking!
+        dragRef.current.mode = 'none';
+        return;
+      } else if (!selectedPerformerIds.includes(hitP.id)) {
+        nextSelected = [hitP.id];
+        setSelectedPerformers(nextSelected);
+      }
+
+      pushHistorySnapshot();
+      const selectedSet = new Set(nextSelected);
+      dragRef.current = {
+        mode: 'performers',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origPositions: performers
+          .filter((p) => selectedSet.has(p.id))
+          .map((p) => ({ id: p.id, x: p.x, y: p.y })),
+        waypointAutoChecked: false,
+      };
+      return;
+    }
+
+    const hitPr = hitTestProp(fx, fy);
+    if (hitPr) {
+      setSelectedProp(hitPr.id);
+      dragRef.current = {
+        mode: 'prop',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origPositions: [],
+        propId: hitPr.id,
+        origPropX: hitPr.x,
+        origPropY: hitPr.y,
+      };
+      return;
+    }
+
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) clearSelection();
+    dragRef.current = {
+      mode: 'marquee',
+      startScreenX: sx,
+      startScreenY: sy,
+      startFieldX: fx,
+      startFieldY: fy,
+      origPanX: camera.panX,
+      origPanY: camera.panY,
+      origPositions: [],
+    };
+    setMarqueeRect({ x1: sx, y1: sy, x2: sx, y2: sy });
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (drag.mode === 'none') return;
+
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    if (drag.mode === 'pan') {
+      setCamera((c) => ({
+        ...c,
+        panX: drag.origPanX + (sx - drag.startScreenX),
+        panY: drag.origPanY + (sy - drag.startScreenY),
+      }));
+      return;
+    }
+
+    const { x: fx, y: fy } = unprojectPoint(sx, sy, vp);
+
+    if (drag.mode === 'snake') {
+      setLiveSnakeDraft((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || Math.hypot(fx - last.x, fy - last.y) >= 1.5) {
+          return [...prev, { x: fx, y: fy }];
+        }
+        return prev;
+      });
+      return;
+    }
+
+    if (drag.mode === 'snake-head') {
+      pullSnakeHead(snapToLineX(fx), snapToLineY(fy));
+      return;
+    }
+
+    if (drag.mode === 'performers') {
+      // 5px screen dead-zone so a normal click to select NEVER accidentally nudges or snaps players!
+      if (Math.hypot(sx - drag.startScreenX, sy - drag.startScreenY) < 5) {
+        return;
+      }
+      const dx = fx - drag.startFieldX;
+      const dy = fy - drag.startFieldY;
+      // Versatile Multi-Move Snap recording:
+      // 1. If a player already moved in this Set and you switched Snap ON <-> OFF,
+      //    automatically pin their previous spot as Waypoint 1 so Move 1 + Move 2 chain!
+      // 2. Then tag this new drag leg with Systematic 90° (Snap ON) or Straight (Snap OFF).
+      if (Math.hypot(dx, dy) > 0.4) {
+        const draggedIds = drag.origPositions.map((o) => o.id);
+        const desiredStyle = snapToGrid ? 'systematic' : 'straight';
+
+        if (!drag.waypointAutoChecked) {
+          drag.waypointAutoChecked = true;
+          if (lastSetPosMap.size > 0) {
+            const origMap = new Map(drag.origPositions.map((o) => [o.id, o]));
+            const autoPinIds: string[] = [];
+            for (const p of performers) {
+              if (!draggedIds.includes(p.id)) continue;
+              const orig = origMap.get(p.id);
+              const prevSetPos = lastSetPosMap.get(p.id);
+              if (!orig || !prevSetPos) continue;
+              const wps = p.currentWaypoints ?? [];
+              const anchor = wps.length > 0 ? wps[wps.length - 1] : prevSetPos;
+              const movedFromAnchor = Math.hypot(orig.x - anchor.x, orig.y - anchor.y);
+              const prevStyle = p.currentMoveStyle ?? 'straight';
+              // Player already completed a leg in the opposite Snap style -> chain a new leg!
+              if (
+                movedFromAnchor > 0.6 &&
+                (prevStyle === 'systematic' || prevStyle === 'straight') &&
+                prevStyle !== desiredStyle
+              ) {
+                autoPinIds.push(p.id);
+              }
+            }
+            if (autoPinIds.length > 0) {
+              useBandStore.getState().addWaypointForPerformers(autoPinIds);
+              setCaptureToast(
+                `Pinned Move 1 & chained ${snapToGrid ? 'Snapped 90°' : 'Abstract Diagonal'} Move!`
+              );
+            }
+          }
+        }
+
+        const latestPerformers = useBandStore.getState().performers;
+        const needsSwitch = latestPerformers.some(
+          (p) =>
+            draggedIds.includes(p.id) &&
+            (p.currentMoveStyle === undefined ||
+              p.currentMoveStyle === 'straight' ||
+              p.currentMoveStyle === 'systematic') &&
+            p.currentMoveStyle !== desiredStyle
+        );
+        if (needsSwitch) {
+          useBandStore.getState().setPerformersMoveStyle(draggedIds, desiredStyle);
+        }
+      }
+      movePerformers(
+        drag.origPositions.map((orig) => ({
+          id: orig.id,
+          x: snapToLineX(orig.x + dx),
+          y: snapToLineY(orig.y + dy),
+        }))
+      );
+      return;
+    }
+
+    if (
+      drag.mode === 'prop' &&
+      drag.propId &&
+      drag.origPropX !== undefined &&
+      drag.origPropY !== undefined
+    ) {
+      const dx = fx - drag.startFieldX;
+      const dy = fy - drag.startFieldY;
+      movePropWithCrew(
+        drag.propId,
+        snapToLineX(drag.origPropX + dx),
+        snapToLineY(drag.origPropY + dy)
+      );
+      return;
+    }
+
+    if (drag.mode === 'marquee') {
+      setMarqueeRect({ x1: drag.startScreenX, y1: drag.startScreenY, x2: sx, y2: sy });
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+
+    if (drag.mode === 'snake') {
+      if (liveSnakeDraft.length >= 2) {
+        setSnakePath(liveSnakeDraft);
+        const targets =
+          selectedPerformerIds.length > 0
+            ? performers.filter((p) => selectedPerformerIds.includes(p.id))
+            : performers;
+        const updates = computeSnakeFormation(liveSnakeDraft, targets, venue, 0);
+        // Use safe previewFormation so user can Save to Set, Save as New Set, OR Cancel & Undo!
+        previewFormation(updates, 'Custom Snake Path');
+      }
+      setLiveSnakeDraft([]);
+      setIsDrawingSnake(false);
+    }
+
+    if (drag.mode === 'marquee' && marqueeRect) {
+      const minX = Math.min(marqueeRect.x1, marqueeRect.x2);
+      const maxX = Math.max(marqueeRect.x1, marqueeRect.x2);
+      const minY = Math.min(marqueeRect.y1, marqueeRect.y2);
+      const maxY = Math.max(marqueeRect.y1, marqueeRect.y2);
+
+      const inside = performers
+        .filter((p) => {
+          const pt = projectPoint(p.x, p.y, vp);
+          return pt.sx >= minX && pt.sx <= maxX && pt.sy >= minY && pt.sy <= maxY;
+        })
+        .map((p) => p.id);
+
+      if (inside.length > 0) {
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
+          setSelectedPerformers(Array.from(new Set([...selectedPerformerIds, ...inside])));
+        } else {
+          setSelectedPerformers(inside);
+        }
+      }
+      setMarqueeRect(null);
+    }
+
+    dragRef.current.mode = 'none';
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    setCamera((c) => ({
+      ...c,
+      zoom: Math.max(0.5, Math.min(3.0, c.zoom * factor)),
+    }));
+  };
+
+  const handleAutoFixCollisions = () => {
+    const updates = resolveCollisions(performers, venue, 2.4);
+    applyFormation(updates, 'Auto-Fixed Spacing');
+  };
+
+  const handleStopTransitionPreview = useCallback(() => {
+    if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
+    previewOverrideRef.current = null;
+    setPreviewingPairIdx(null);
+    drawFrame(1);
+  }, [drawFrame]);
+
+  const handlePreviewTransition = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
+      const setA = sets[fromIdx];
+      const setB = sets[toIdx];
+      if (!setA || !setB) return;
+
+      const style = setB.transitionStyle;
+      const overlaps = detectMidTransitionOverlaps(performers, setA, setB, style);
+      setPreviewingPairIdx(fromIdx);
+
+      const start = performance.now();
+      const durationMs = 2200;
+
+      const loop = (now: number) => {
+        const t = Math.min(1, (now - start) / durationMs);
+        const frame = interpolatePerformersBetweenSets(performers, setA, setB, t, style);
+        previewOverrideRef.current = { performers: frame, overlaps };
+        drawFrame(1);
+        if (t < 1) {
+          previewRafRef.current = requestAnimationFrame(loop);
+        } else {
+          previewOverrideRef.current = null;
+          setPreviewingPairIdx(null);
+          drawFrame(1);
+        }
+      };
+      previewRafRef.current = requestAnimationFrame(loop);
+    },
+    [sets, performers, drawFrame]
+  );
+
+  const resetCamera = () => setCamera({ zoom: 1, panX: 0, panY: 0 });
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 px-4 sm:px-6 pb-4">
+      {/* Larga-Style Framed Stage Card */}
+      <div
+        className="flex-1 flex flex-col min-h-0 rounded-3xl border-2 overflow-hidden shadow-sm relative"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {/* Crisp Editorial Top Metadata, Camera POV & Display Bar */}
+        <div
+          className="px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 select-none"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2 font-mono-meta text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+              <span>02 · {VENUE_LABELS[venue.type]}</span>
+              <span>·</span>
+              <button
+                onClick={() => setActiveStep('roster')}
+                className="underline decoration-dotted underline-offset-4 hover:opacity-80 cursor-pointer flex items-center gap-1"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Users className="w-3 h-3" />
+                {performers.length} Performers
+              </button>
+            </div>
+
+            {collisions.collidingIds.size === 0 ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="w-3 h-3" />
+                Clear Spacing
+              </span>
+            ) : (
+              <button
+                onClick={handleAutoFixCollisions}
+                title="Click to gently spread overlapping performers apart"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-500 border border-red-500/30 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+              >
+                <AlertTriangle className="w-3 h-3" />
+                <span>{collisions.collidingIds.size} Spacing Alerts · Auto-Fix</span>
+              </button>
+            )}
+
+            {/* Live 8-to-5 Step-Size / Sprint Realism Alert */}
+            {strideStats.impossibleIds.length > 0 && (
+              <button
+                onClick={() => setSelectedPerformers(strideStats.impossibleIds)}
+                title="These players have a stride faster than 5.5-to-5 (impossible sprint!). Click to select them and shorten their move or increase Set counts."
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/35 hover:bg-rose-500 hover:text-white transition-colors cursor-pointer"
+              >
+                <AlertTriangle className="w-3 h-3" />
+                <span>{strideStats.impossibleIds.length} Sprint Alert{strideStats.impossibleIds.length > 1 ? 's' : ''}</span>
+              </button>
+            )}
+
+            {/* Live Active-Set Auto-Save / Sync Remarks Pill */}
+            {syncStatus.isOpening ? (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                Editing {activeSet?.name ?? 'Set 1 · Opening'} (Auto-Saved)
+              </span>
+            ) : (
+              <div className="relative">
+                <button
+                  onClick={() => setShowSyncPopover((v) => !v)}
+                  title={`Movement sync compared to ${syncStatus.referenceName}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      syncStatus.unmovedIds.length === 0
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : 'rgba(245, 158, 11, 0.14)',
+                    borderColor:
+                      syncStatus.unmovedIds.length === 0
+                        ? 'rgba(16, 185, 129, 0.35)'
+                        : 'rgba(245, 158, 11, 0.45)',
+                    color: syncStatus.unmovedIds.length === 0 ? '#059669' : '#d97706',
+                  }}
+                >
+                  {syncStatus.unmovedIds.length === 0 ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {activeSet?.name}: All {syncStatus.movedIds.size} Done!
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="w-3 h-3" />
+                      <span>
+                        {activeSet?.name}: {syncStatus.movedIds.size} Moved · {syncStatus.unmovedIds.length} Waiting
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {showSyncPopover && (
+                  <div
+                    className="absolute left-0 top-8 z-50 w-64 rounded-2xl border-2 p-3.5 shadow-xl space-y-2.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                        SYNC VS {syncStatus.referenceName}
+                      </span>
+                      <button
+                        onClick={() => setShowSyncPopover(false)}
+                        className="p-0.5 rounded-full hover:bg-black/10 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-center">
+                      <div className="p-2 rounded-xl bg-emerald-500/12 border border-emerald-500/25">
+                        <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-400">
+                          {syncStatus.movedIds.size}
+                        </div>
+                        <div className="text-[10px] font-semibold">Already Moved</div>
+                      </div>
+                      <div className="p-2 rounded-xl bg-amber-500/12 border border-amber-500/25">
+                        <div className="text-base font-extrabold text-amber-600 dark:text-amber-400">
+                          {syncStatus.unmovedIds.length}
+                        </div>
+                        <div className="text-[10px] font-semibold">Not Moved Yet</div>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between text-[11px] font-semibold cursor-pointer pt-1">
+                      <span>Show Green ✓ Done Badges</span>
+                      <input
+                        type="checkbox"
+                        checked={showDoneMarkers}
+                        onChange={(e) => setShowDoneMarkers(e.target.checked)}
+                        className="w-4 h-4 accent-[var(--accent-color)] cursor-pointer"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between text-[11px] font-semibold cursor-pointer">
+                      <span>Show Green/Amber Ground Rings</span>
+                      <input
+                        type="checkbox"
+                        checked={showSyncRings}
+                        onChange={(e) => setShowSyncRings(e.target.checked)}
+                        className="w-4 h-4 accent-[var(--accent-color)] cursor-pointer"
+                      />
+                    </label>
+
+                    {syncStatus.movedIds.size > 0 && (
+                      <button
+                        onClick={() => {
+                          resetPerformersToLastSet(Array.from(syncStatus.movedIds));
+                          setShowSyncPopover(false);
+                        }}
+                        title={`Uncheck and reset all moved players back to ${syncStatus.referenceName}`}
+                        className="w-full py-1.5 px-3 rounded-xl border text-[11px] font-bold text-red-500 border-red-500/35 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        ↺ Reset All {syncStatus.movedIds.size} Back to {syncStatus.referenceName}
+                      </button>
+                    )}
+
+                    {syncStatus.unmovedIds.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <button
+                          onClick={() => {
+                            setActiveQuickSection('all');
+                            setSelectedPerformers(syncStatus.unmovedIds);
+                            setShowSyncRings(true);
+                            setShowSyncPopover(false);
+                          }}
+                          className="btn-tactile w-full py-1.5 px-3 rounded-xl border text-[11px] font-bold cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--accent-color)',
+                            color: 'var(--accent-text)',
+                            borderColor: 'var(--border-strong)',
+                          }}
+                        >
+                          Select {syncStatus.unmovedIds.length} Waiting Players
+                        </button>
+                        <button
+                          onClick={() => {
+                            setPerformersAction(syncStatus.unmovedIds, 'Hold');
+                            setShowSyncPopover(false);
+                          }}
+                          title="Mark remaining players as intentionally holding spot so this Set is 100% Done"
+                          className="w-full py-1.5 px-3 rounded-xl border text-[11px] font-bold text-emerald-600 dark:text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/10 cursor-pointer"
+                        >
+                          ✓ Mark {syncStatus.unmovedIds.length} as Hold (Set Done)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Fast Names & Codes Manager Button */}
+            <button
+              onClick={() => setShowNamesModal(true)}
+              title="Open clean Roster Sheet to edit Student Names, Spot Codes & Avatars"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Names &amp; Codes</span>
+            </button>
+
+            {/* Camera POV Dropdown (Band keeps facing front while camera moves around stadium!) */}
+            <label
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+              title="Change Camera POV (band keeps its facing direction)"
+            >
+              <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+              <select
+                value={cameraAngle}
+                onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
+                className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {CAMERA_ANGLES.map((cam) => (
+                  <option
+                    key={cam.id}
+                    value={cam.id}
+                    style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                  >
+                    Cam: {cam.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Distinct Node Display Modes: Uniforms / Avatars / Codes / Names */}
+            <div
+              className="flex items-center p-0.5 rounded-full border text-[11px] font-medium"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              {(
+                [
+                  ['uniform', 'Uniforms'],
+                  ['avatar', 'Avatars'],
+                  ['code', 'Codes'],
+                  ['name', 'Names'],
+                ] as Array<[NodeDisplayMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  onClick={() => setNodeDisplayMode(mode)}
+                  className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      nodeDisplayMode === mode ? 'var(--accent-color)' : 'transparent',
+                    color:
+                      nodeDisplayMode === mode ? 'var(--accent-text)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Main 2.5D Stadium Canvas Area */}
+        <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onContextMenu={handleContextMenu}
+            onWheel={handleWheel}
+            className="w-full h-full block touch-none"
+            style={{
+              cursor: isDrawingSnake ? 'crosshair' : isPanTool ? 'grab' : 'default',
+            }}
+          />
+
+          {/* Floating Choreography Studio Dock (Left) */}
+          <ChoreoDock />
+
+          {/* Pending Formation Confirmation Card (Prevents accidental Set overwrites!) */}
+          {pendingFormation && (
+            <div
+              className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl border-2 shadow-2xl flex flex-wrap items-center justify-center gap-2.5 select-none max-w-[92%]"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#f59e0b',
+                boxShadow: '5px 6px 0px 0px #f59e0b',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="flex items-center gap-2 text-xs">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                <span>
+                  Previewing <strong>{pendingFormation.label}</strong> — save changes?
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    commitPendingFormation();
+                    setCaptureToast(`Saved "${pendingFormation.label}" to ${activeSet?.name ?? 'Set'}`);
+                  }}
+                  className="btn-tactile px-3 py-1 rounded-full text-[11px] font-extrabold border bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
+                  style={{ borderColor: '#065f46' }}
+                >
+                  ✓ Save to {activeSet?.name ?? 'Set'}
+                </button>
+                <button
+                  onClick={() => {
+                    const created = commitPendingAsNewSet();
+                    if (created) {
+                      setCaptureToast(`Saved as new "${created.name}" (${activeSet?.name ?? 'previous Set'} kept safe!)`);
+                    }
+                  }}
+                  className="btn-tactile px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--accent-color)',
+                    color: 'var(--accent-text)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  + Save as Set {sets.length + 1}
+                </button>
+                <button
+                  onClick={() => cancelPendingFormation()}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer whitespace-nowrap"
+                >
+                  ✕ Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Snake Drawing Banner OR Quick Delete Snake Path Pill */}
+          {isDrawingSnake ? (
+            <div
+              className="absolute top-4 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full border-2 shadow-lg flex items-center gap-2 text-xs font-bold"
+              style={{
+                backgroundColor: '#facc15',
+                borderColor: '#18181b',
+                color: '#09090b',
+              }}
+            >
+              <Spline className="w-4 h-4" />
+              <span>Drag on the turf to draw your Snake path (Esc to cancel)</span>
+            </div>
+          ) : (
+            snakeChainIds.length >= 2 ? (
+              <div
+                className={`absolute ${
+                  pendingFormation ? 'top-20' : 'top-14'
+                } left-1/2 -translate-x-1/2 z-30 p-1 pl-3 rounded-full border-2 shadow-md flex items-center gap-1.5 text-xs font-bold select-none`}
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: '#10b981',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Spline className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span className="whitespace-nowrap">
+                  Snake ({snakeChainIds.length}) · Drag Green HEAD
+                </span>
+                <button
+                  onClick={() => clearSnakeChain(false)}
+                  title="Keep the new snake positions and disconnect the chain"
+                  className="px-2.5 py-1 rounded-full bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer hover:brightness-110 whitespace-nowrap"
+                >
+                  ✓ Keep
+                </button>
+                <button
+                  onClick={() => clearSnakeChain(true)}
+                  title="Disconnect the snake AND return all players back to their original spots"
+                  className="px-2.5 py-1 rounded-full border border-amber-500/45 text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <span>↺ Disconnect &amp; Return</span>
+                </button>
+              </div>
+            ) : (
+              snakePath.length >= 2 &&
+              !pendingFormation && (
+                <div
+                  className="absolute top-14 left-1/2 -translate-x-1/2 z-30 p-1 rounded-full border-2 shadow-md flex items-center gap-1 text-xs font-bold select-none"
+                  style={{
+                    backgroundColor: 'var(--bg-panel)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <button
+                    onClick={() => {
+                      undo();
+                      setSnakePath([]);
+                    }}
+                    disabled={historyPast.length === 0}
+                    title="Undo the snake movement AND remove the drawn line"
+                    className="px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-35 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>Undo Snake</span>
+                  </button>
+                  <span className="w-px h-4" style={{ backgroundColor: 'var(--border-color)' }} />
+                  <button
+                    onClick={() => setSnakePath([])}
+                    title="Keep players where they are, just hide the golden line"
+                    className="px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:bg-red-500/15 text-red-500"
+                  >
+                    <span>Delete Line Only</span>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )
+            )
+          )}
+
+          {/* Section Quick-Select Chips Strip (Top-Right inside canvas, 1-tap section targeting!) */}
+          {presentSections.length > 0 && (
+            <div
+              className="hidden lg:flex items-center gap-1 absolute top-4 right-4 z-20 p-1 rounded-full border shadow-md backdrop-blur-md select-none"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <button
+                onClick={() => {
+                  setActiveQuickSection('all');
+                  selectByCategory('all');
+                }}
+                className="px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors"
+                style={{
+                  backgroundColor:
+                    activeQuickSection === 'all' && selectedPerformerIds.length === 0
+                      ? 'var(--accent-color)'
+                      : 'transparent',
+                  color:
+                    activeQuickSection === 'all' && selectedPerformerIds.length === 0
+                      ? 'var(--accent-text)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                All ({performers.length})
+              </button>
+              {presentSections.map(([cat, count]) => {
+                const isSelected = activeQuickSection === cat && selectedPerformerIds.length > 0;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => {
+                      setActiveQuickSection(cat);
+                      selectByCategory(cat);
+                    }}
+                    className="px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: isSelected ? SECTION_COLORS[cat] : 'transparent',
+                      color: isSelected ? '#ffffff' : 'var(--text-primary)',
+                    }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{
+                        backgroundColor: isSelected ? '#ffffff' : SECTION_COLORS[cat],
+                      }}
+                    />
+                    <span>{SECTION_LABELS[cat]}</span>
+                    <span className="opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+
+              {/* Custom Saved Named Squads (1-click select + delete) */}
+              {customSquads.length > 0 && (
+                <>
+                  <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+                  {customSquads.map((sq) => {
+                    const isSqActive =
+                      selectedPerformerIds.length === sq.performerIds.length &&
+                      sq.performerIds.every((id) => selectedPerformerIds.includes(id));
+                    return (
+                      <div
+                        key={sq.id}
+                        className="inline-flex items-center rounded-full text-[10px] font-extrabold transition-colors"
+                        style={{
+                          backgroundColor: isSqActive ? sq.color : sq.color + '22',
+                          color: isSqActive ? '#ffffff' : 'var(--text-primary)',
+                        }}
+                      >
+                        <button
+                          onClick={() => {
+                            setActiveQuickSection('all');
+                            selectCustomSquad(sq.id);
+                          }}
+                          title={`Select custom squad "${sq.name}" (${sq.performerIds.length} players)`}
+                          className="pl-2 pr-1 py-1 flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>★ {sq.name}</span>
+                          <span className="opacity-75">{sq.performerIds.length}</span>
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteCustomSquad(sq.id);
+                          }}
+                          title={`Delete squad "${sq.name}"`}
+                          className="pr-1.5 pl-0.5 py-1 opacity-60 hover:opacity-100 cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Centered Floating Minimal Action Pill (Always includes 1-click Undo/Redo!) */}
+          <div
+            className="absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1.5 rounded-full border-2 shadow-lg select-none"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            <button
+              onClick={undo}
+              disabled={historyPast.length === 0}
+              title="Undo last formation, action, Hold mark, or Set change (Ctrl+Z)"
+              className="px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-30 hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Undo</span>
+            </button>
+            <button
+              onClick={redo}
+              disabled={historyFuture.length === 0}
+              title="Redo (Ctrl+Y)"
+              className="p-1.5 rounded-full cursor-pointer disabled:opacity-30 hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+
+            <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+            <button
+              onClick={toggleSnapToGrid}
+              title="Snap to Lines Only: players can only step strictly on the grid/yard lines"
+              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: snapToGrid ? 'var(--accent-color)' : 'transparent',
+                color: snapToGrid ? 'var(--accent-text)' : 'var(--text-secondary)',
+              }}
+            >
+              <Magnet className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Snap Lines</span>
+            </button>
+
+            <button
+              onClick={toggleFacingArrows}
+              title="Facing Arrows: shows bright yellow direction arrows at each performer's feet"
+              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: showFacingArrows ? 'var(--accent-color)' : 'transparent',
+                color: showFacingArrows ? 'var(--accent-text)' : 'var(--text-secondary)',
+              }}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Facing</span>
+            </button>
+
+            <button
+              onClick={() => setShowResetWarning(true)}
+              title="Reset current Set formation or entire show (opens confirmation card)"
+              className="px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition-colors"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+
+            <button
+              onClick={() => addProp('backdrop')}
+              title="Add a standing 3D Stage Wall prop"
+              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">+ Prop</span>
+            </button>
+
+            <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+
+            <button
+              onClick={() => setIsPanTool((p) => !p)}
+              title="Pan Camera"
+              className="p-1.5 rounded-full cursor-pointer"
+              style={{
+                backgroundColor: isPanTool ? 'var(--accent-color)' : 'transparent',
+                color: isPanTool ? 'var(--accent-text)' : 'var(--text-primary)',
+              }}
+            >
+              <Hand className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.5, c.zoom / 1.18) }))}
+              title="Zoom Out"
+              className="p-1.5 rounded-full hover:opacity-70 cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="font-mono-meta text-[11px] font-semibold px-1 tabular-nums">
+              {Math.round(camera.zoom * 100)}%
+            </span>
+            <button
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(3.0, c.zoom * 1.18) }))}
+              title="Zoom In"
+              className="p-1.5 rounded-full hover:opacity-70 cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={resetCamera}
+              title="Reset Camera"
+              className="p-1.5 rounded-full hover:opacity-70 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Floating Capture Toast */}
+          {captureToast && (
+            <div
+              className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full border-2 shadow-lg flex items-center gap-2 text-xs font-bold"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#10b981',
+                boxShadow: '4px 4px 0px 0px #10b981',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              <span>{captureToast}</span>
+            </div>
+          )}
+
+          {/* Beginner-Friendly Floating Multi-Player Movement Bar (appears right when you select/drag players!) */}
+          <SelectionMovementBar
+            isPreviewingSelection={previewingPairIdx !== null}
+            hasPreviousSet={activeSetIndex > 0}
+            activeSetCounts={activeSet?.counts ?? 16}
+            selectedWorstStride={selectedWorstStride}
+            selectedMovedCount={
+              selectedPerformerIds.filter((id) => syncStatus.movedIds.has(id)).length
+            }
+            onPreviewSelectionMove={() => {
+              if (activeSetIndex > 0) {
+                handlePreviewTransition(activeSetIndex - 1, activeSetIndex);
+              }
+            }}
+            onStopPreview={handleStopTransitionPreview}
+          />
+        </div>
+
+        {/* Unified Active-Set & Movement Strip right inside 02 Stage! */}
+        <StageSetStrip
+          previewingPairIdx={previewingPairIdx}
+          onPreviewTransition={handlePreviewTransition}
+          onStopPreview={handleStopTransitionPreview}
+          onAddNextSet={() => {
+            const created = addNextSet();
+            setCaptureToast(`Created "${created.name}" — now editing & auto-saving!`);
+          }}
+        />
+      </div>
+
+      {/* Dedicated Bulk Names, Codes & Avatars Manager Modal */}
+      <NamesCodesModal open={showNamesModal} onClose={() => setShowNamesModal(false)} />
+
+      {/* Reset Confirmation Warning UI Card */}
+      {showResetWarning && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          onClick={() => setShowResetWarning(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border-2 p-6 space-y-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: '#f59e0b',
+              boxShadow: '6px 8px 0px 0px #f59e0b',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0 border border-amber-500/30">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-mono-meta text-[10px] font-bold uppercase tracking-widest text-amber-500">
+                  WARNING · CONFIRM RESET
+                </div>
+                <h3 className="font-extrabold text-lg leading-snug">
+                  Reset {activeSet?.name ?? 'Current Set'}?
+                </h3>
+              </div>
+            </div>
+
+            <div
+              className="p-3.5 rounded-2xl border text-xs leading-relaxed space-y-1.5"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <p>
+                Choose whether to reset <strong style={{ color: 'var(--text-primary)' }}>only {activeSet?.name ?? 'this Set'}</strong> back into a default block (keeping all your other Sets safe), or wipe the entire show back to Set 1.
+              </p>
+              <p className="text-[11px] opacity-80">
+                (Tip: You can always press <strong>Undo / Ctrl+Z</strong> afterwards!)
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                onClick={() => {
+                  setSnakePath([]);
+                  arrangeAllInBlock();
+                  setShowResetWarning(false);
+                  setCaptureToast(`Reset ${activeSet?.name ?? 'Set'} to default block`);
+                }}
+                className="btn-tactile w-full py-2.5 px-4 rounded-full text-xs font-bold border-2 bg-amber-500 text-black cursor-pointer"
+                style={{ borderColor: '#78350f' }}
+              >
+                Reset Only {activeSet?.name ?? 'Current Set'} (Keep Other Sets)
+              </button>
+
+              {sets.length > 1 && (
+                <button
+                  onClick={() => {
+                    setSnakePath([]);
+                    resetAllSetsToOpening();
+                    setShowResetWarning(false);
+                    setCaptureToast('Reset entire show back to Set 1 · Opening');
+                  }}
+                  className="w-full py-2 px-4 rounded-full text-xs font-bold border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                >
+                  Reset Entire Show (Clear Sets 2–{sets.length})
+                </button>
+              )}
+
+              <button
+                onClick={() => setShowResetWarning(false)}
+                className="w-full py-2 px-4 rounded-full text-xs font-semibold border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Cancel — Keep My Formation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Right-Click Performer Context Menu */}
+      {contextMenu && (
+        <PerformerContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          targetPerformers={performers.filter((p) => contextMenu.targetIds.includes(p.id))}
+          movedIds={syncStatus.movedIds}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+
+      {/* Larga-style Bottom Footer Caption Strip */}
+      <div
+        className="pt-2.5 px-1 flex items-center justify-between font-mono-meta text-[11px] shrink-0 select-none"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        <span>CLICK OR RIGHT-CLICK ANY PERFORMER FOR ACTIONS &amp; MOVE STYLE · CTRL+Z TO UNDO</span>
+        <span className="hidden md:inline">SCROLL TO ZOOM</span>
+      </div>
+    </div>
+  );
+};
