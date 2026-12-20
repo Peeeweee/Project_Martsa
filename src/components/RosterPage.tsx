@@ -1,0 +1,1736 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Plus,
+  Minus,
+  Box,
+  Trash2,
+  AlertTriangle,
+  Sparkles,
+  X,
+  Pencil,
+  Save,
+  CheckCircle2,
+} from 'lucide-react';
+import { useBandStore } from '../store/useBandStore';
+import { SECTION_COLORS, SECTION_LABELS, STARTER_TEMPLATES } from '../data/instruments';
+import {
+  detectMarkerPreset,
+  MARKER_PRESETS,
+  PURPOSE_META,
+  type MarkerPresetId,
+} from '../data/drillMeta';
+import { TiltCard3D } from './TiltCard3D';
+import { AnimatedPerformerFigure } from './AnimatedPerformerFigure';
+import { MiniParadePreview } from './MiniParadePreview';
+import { MarkerStylePicker } from './MarkerStylePicker';
+import type {
+  DrillPurpose,
+  InstrumentDefinition,
+  PropObject,
+  PropType,
+  SectionCategory,
+  VenueMarkersConfig,
+} from '../types/band';
+
+const FILTER_SECTIONS: Array<{ id: SectionCategory | 'all'; label: string }> = [
+  { id: 'all', label: 'All Sections' },
+  { id: 'brass', label: 'Brass' },
+  { id: 'woodwinds', label: 'Woodwinds' },
+  { id: 'percussion', label: 'Percussion' },
+  { id: 'colorguard', label: 'Color Guard' },
+  { id: 'majorettes', label: 'Majorettes' },
+  { id: 'props_crew', label: 'Props Crew' },
+  { id: 'leadership', label: 'Leadership' },
+  { id: 'custom', label: 'Custom' },
+];
+
+type DeleteTarget =
+  | { kind: 'instrument'; item: InstrumentDefinition; activeCount: number }
+  | { kind: 'prop'; item: PropObject };
+
+interface PendingInstrumentEdit {
+  original: InstrumentDefinition;
+  draft: {
+    name: string;
+    shortCode: string;
+    category: SectionCategory;
+    defaultColor: string;
+  };
+  activeCount: number;
+}
+
+type PendingRosterChange =
+  | {
+      kind: 'reduce-count';
+      inst: InstrumentDefinition;
+      fromCount: number;
+      toCount: number;
+      removedCodes: string[];
+    }
+  | {
+      kind: 'load-template';
+      templateId: string;
+      templateName: string;
+      templateBadge: string;
+    };
+
+export const RosterPage: React.FC = () => {
+  const {
+    showName,
+    activeDrillPurpose,
+    activeDrillVenueName,
+    activeDrillDate,
+    venue,
+    setShowName,
+    updateActiveDrillMeta,
+    instruments,
+    performers,
+    props,
+    sets,
+    saveCurrentDrillToLibrary,
+    setInstrumentCount,
+    addCustomInstrument,
+    updateInstrument,
+    removeInstrument,
+    loadTemplate,
+    addProp,
+    deleteProp,
+    setActiveStep,
+  } = useBandStore();
+
+  const [activeFilter, setActiveFilter] = useState<SectionCategory | 'all'>('all');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [pendingRosterChange, setPendingRosterChange] = useState<PendingRosterChange | null>(null);
+
+  // Edit Drill Details modal right from 01 Roster menu!
+  const [showEditDetailsModal, setShowEditDetailsModal] = useState(false);
+  const [detailName, setDetailName] = useState(showName);
+  const [detailPurpose, setDetailPurpose] = useState<DrillPurpose>(activeDrillPurpose ?? 'halftime');
+  const [detailVenue, setDetailVenue] = useState(activeDrillVenueName ?? '');
+  const [detailDate, setDetailDate] = useState(activeDrillDate ?? '');
+  const [detailNotes, setDetailNotes] = useState(sets[0]?.notes ?? '');
+  const [detailMarkerPreset, setDetailMarkerPreset] = useState<MarkerPresetId>(
+    detectMarkerPreset(venue.markers)
+  );
+  const [detailCustomMarkers, setDetailCustomMarkers] = useState<Partial<VenueMarkersConfig>>(
+    venue.markers ?? {}
+  );
+
+  const handleOpenEditDetails = () => {
+    setDetailName(showName);
+    setDetailPurpose(activeDrillPurpose ?? 'halftime');
+    setDetailVenue(activeDrillVenueName ?? '');
+    setDetailDate(activeDrillDate ?? '');
+    setDetailNotes(sets[0]?.notes ?? '');
+    setDetailMarkerPreset(detectMarkerPreset(venue.markers));
+    setDetailCustomMarkers({ ...(venue.markers ?? {}) });
+    setShowEditDetailsModal(true);
+  };
+
+  // Show Rename + Save + Confirm state
+  const [isRenamingShow, setIsRenamingShow] = useState(false);
+  const [draftShowName, setDraftShowName] = useState(showName);
+  const [pendingRename, setPendingRename] = useState<{ from: string; to: string } | null>(null);
+
+  // Edit Instrument + Save + Confirm state
+  const [editingInst, setEditingInst] = useState<InstrumentDefinition | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCode, setEditCode] = useState('');
+  const [editCategory, setEditCategory] = useState<SectionCategory>('brass');
+  const [editColor, setEditColor] = useState('#f59e0b');
+  const [pendingInstEdit, setPendingInstEdit] = useState<PendingInstrumentEdit | null>(null);
+
+  // Add New Instrument modal state
+  const [newName, setNewName] = useState('');
+  const [newCode, setNewCode] = useState('');
+  const [newCategory, setNewCategory] = useState<SectionCategory>('custom');
+  const [newColor, setNewColor] = useState('#10b981');
+  const [newInitialCount, setNewInitialCount] = useState(4);
+
+  // Saved confirmation toast
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftShowName(showName);
+  }, [showName]);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = setTimeout(() => setToastMsg(null), 2800);
+    return () => clearTimeout(t);
+  }, [toastMsg]);
+
+  const countByInstrument = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const p of performers) {
+      map[p.instrumentId] = (map[p.instrumentId] ?? 0) + 1;
+    }
+    return map;
+  }, [performers]);
+
+  const summary = useMemo(() => {
+    const instMap = new Map(instruments.map((i) => [i.id, i]));
+    let musicians = 0;
+    let visual = 0;
+    let support = 0;
+    for (const p of performers) {
+      const cat = instMap.get(p.instrumentId)?.category;
+      if (cat === 'brass' || cat === 'woodwinds' || cat === 'percussion') musicians++;
+      else if (cat === 'colorguard' || cat === 'majorettes') visual++;
+      else support++;
+    }
+    return { total: performers.length, musicians, visual, support };
+  }, [performers, instruments]);
+
+  const visibleInstruments = useMemo(() => {
+    if (activeFilter === 'all') return instruments;
+    return instruments.filter((i) => i.category === activeFilter);
+  }, [instruments, activeFilter]);
+
+  // --- Safe Roster Count & Preset Handlers (warns whenever you have active Sets!) ---
+  const handleRequestCountChange = (inst: InstrumentDefinition, rawNext: number) => {
+    const nextCount = Math.max(0, Math.min(120, Math.floor(rawNext)));
+    const existing = performers.filter((p) => p.instrumentId === inst.id);
+    if (nextCount === existing.length) return;
+
+    if (sets.length > 1 && nextCount < existing.length) {
+      const removedCodes = existing.slice(nextCount).map((p) => p.code);
+      setPendingRosterChange({
+        kind: 'reduce-count',
+        inst,
+        fromCount: existing.length,
+        toCount: nextCount,
+        removedCodes,
+      });
+      return;
+    }
+
+    setInstrumentCount(inst.id, nextCount);
+    if (sets.length > 1 && nextCount > existing.length) {
+      const diff = nextCount - existing.length;
+      setToastMsg(`Added +${diff} ${inst.name} across all ${sets.length} Sets!`);
+    }
+  };
+
+  const handleRequestTemplateLoad = (tpl: { id: string; name: string; badge: string }) => {
+    if (sets.length > 1) {
+      setPendingRosterChange({
+        kind: 'load-template',
+        templateId: tpl.id,
+        templateName: tpl.name,
+        templateBadge: tpl.badge,
+      });
+      return;
+    }
+    loadTemplate(tpl.id);
+  };
+
+  const executePendingRosterChange = (saveBackupFirst: boolean) => {
+    if (!pendingRosterChange) return;
+    if (saveBackupFirst) {
+      saveCurrentDrillToLibrary(true, `${showName} (Before Roster Change)`);
+    }
+    if (pendingRosterChange.kind === 'reduce-count') {
+      setInstrumentCount(pendingRosterChange.inst.id, pendingRosterChange.toCount);
+      setToastMsg(
+        saveBackupFirst
+          ? `Backup saved & updated ${pendingRosterChange.inst.name} to ${pendingRosterChange.toCount}`
+          : `Updated ${pendingRosterChange.inst.name} to ${pendingRosterChange.toCount} across all ${sets.length} Sets`
+      );
+    } else {
+      loadTemplate(pendingRosterChange.templateId);
+      setToastMsg(
+        saveBackupFirst
+          ? `Backup saved & loaded "${pendingRosterChange.templateName}"!`
+          : `Loaded "${pendingRosterChange.templateName}"!`
+      );
+    }
+    setPendingRosterChange(null);
+  };
+
+  // --- Show Rename Handlers ---
+
+  const handleRequestRenameSave = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = draftShowName.trim();
+    if (!trimmed) return;
+    if (trimmed === showName) {
+      setIsRenamingShow(false);
+      return;
+    }
+    setPendingRename({ from: showName, to: trimmed });
+  };
+
+  const handleConfirmRename = () => {
+    if (!pendingRename) return;
+    setShowName(pendingRename.to);
+    setIsRenamingShow(false);
+    setToastMsg(`Show renamed to "${pendingRename.to}"`);
+    setPendingRename(null);
+  };
+
+  // --- Edit Instrument Handlers ---
+  const handleOpenEditInstrument = (inst: InstrumentDefinition) => {
+    setEditingInst(inst);
+    setEditName(inst.name);
+    setEditCode(inst.shortCode);
+    setEditCategory(inst.category);
+    setEditColor(inst.defaultColor);
+  };
+
+  const handleRequestEditSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInst || !editName.trim()) return;
+    const cleanCode = (editCode.trim() || editName.trim().slice(0, 2)).toUpperCase().slice(0, 3);
+    setPendingInstEdit({
+      original: editingInst,
+      draft: {
+        name: editName.trim(),
+        shortCode: cleanCode,
+        category: editCategory,
+        defaultColor: editColor,
+      },
+      activeCount: countByInstrument[editingInst.id] ?? 0,
+    });
+  };
+
+  const handleConfirmEditSave = () => {
+    if (!pendingInstEdit) return;
+    const { original, draft } = pendingInstEdit;
+    updateInstrument(original.id, {
+      name: draft.name,
+      shortCode: draft.shortCode,
+      category: draft.category,
+      defaultColor: draft.defaultColor,
+    });
+    setToastMsg(`Saved changes to "${draft.name}"`);
+    setPendingInstEdit(null);
+    setEditingInst(null);
+  };
+
+  // --- Add New Instrument Handler ---
+  const handleCreateInstrument = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    addCustomInstrument(
+      {
+        name: newName.trim(),
+        shortCode: newCode.trim() || newName.trim().slice(0, 2),
+        category: newCategory,
+        defaultColor: newColor,
+        shape:
+          newCategory === 'brass'
+            ? 'circle'
+            : newCategory === 'woodwinds'
+              ? 'diamond'
+              : newCategory === 'percussion'
+                ? 'square'
+                : newCategory === 'colorguard'
+                  ? 'star'
+                  : newCategory === 'majorettes'
+                    ? 'triangle'
+                    : 'hexagon',
+        symbol: newName.trim()[0].toUpperCase(),
+      },
+      newInitialCount
+    );
+    setToastMsg(`Added "${newName.trim()}" to roster`);
+    setNewName('');
+    setNewCode('');
+    setNewInitialCount(4);
+    setShowAddModal(false);
+  };
+
+  // --- Delete Confirmation Handler ---
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.kind === 'instrument') {
+      removeInstrument(deleteTarget.item.id);
+      setToastMsg(`Removed "${deleteTarget.item.name}"`);
+    } else {
+      deleteProp(deleteTarget.item.id);
+      setToastMsg(`Removed prop "${deleteTarget.item.label}"`);
+    }
+    setDeleteTarget(null);
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 sm:px-8 pb-14 pt-2">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* === 1. ANIMATED LIVE PARADE HERO CARD === */}
+        <div
+          className="rounded-3xl border-2 p-4 sm:p-6 space-y-4 shadow-sm"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-strong)',
+          }}
+        >
+          {/* Live 60 FPS Marching Showcase */}
+          <MiniParadePreview />
+
+          {/* Title (with Rename + Save) + Live Stats + Launch Stage CTA */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-1">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <div
+                className="flex items-center gap-2 font-mono-meta text-[10px] uppercase tracking-widest"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <span>01 · ENSEMBLE BUILDER</span>
+                <span>·</span>
+                <span>{summary.musicians} MUSICIANS</span>
+                <span>·</span>
+                <span>{summary.visual} GUARD &amp; MAJ</span>
+                <span>·</span>
+                <span>{summary.support} PROPS &amp; LEAD</span>
+              </div>
+
+              {!isRenamingShow ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h1
+                      onClick={handleOpenEditDetails}
+                      title="Click to edit drill details"
+                      className="text-2xl sm:text-3xl font-extrabold tracking-tight truncate cursor-pointer hover:opacity-80"
+                    >
+                      {showName}
+                    </h1>
+                    {activeDrillPurpose && PURPOSE_META[activeDrillPurpose] && (
+                      <span
+                        className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider"
+                        style={{
+                          backgroundColor: PURPOSE_META[activeDrillPurpose].color + '22',
+                          color: PURPOSE_META[activeDrillPurpose].color,
+                        }}
+                      >
+                        {PURPOSE_META[activeDrillPurpose].label}
+                      </span>
+                    )}
+                    <button
+                      onClick={handleOpenEditDetails}
+                      className="px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors hover:opacity-80"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <Pencil className="w-3 h-3 text-sky-500" />
+                      <span>Edit Details</span>
+                    </button>
+                  </div>
+
+                  {/* Reflected Drill Details Strip: Venue, Date, Field Markers & Note */}
+                  <div
+                    className="flex flex-wrap items-center gap-2 text-[11px] font-semibold"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {activeDrillVenueName && (
+                      <span className="px-2.5 py-0.5 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+                        📍 {activeDrillVenueName}
+                      </span>
+                    )}
+                    {activeDrillDate && (
+                      <span className="px-2.5 py-0.5 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+                        📅 {activeDrillDate}
+                      </span>
+                    )}
+                    <span className="px-2.5 py-0.5 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+                      Markers:{' '}
+                      <strong style={{ color: 'var(--text-primary)' }}>
+                        {MARKER_PRESETS.find((m) => m.id === detectMarkerPreset(venue.markers))?.label ??
+                          'PH Dual-Color'}
+                      </strong>
+                    </span>
+                    {sets[0]?.notes && (
+                      <span className="truncate max-w-xs italic opacity-85">
+                        &ldquo;{sets[0].notes}&rdquo;
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleRequestRenameSave}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={draftShowName}
+                    onChange={(e) => setDraftShowName(e.target.value)}
+                    aria-label="Edit Show Name"
+                    autoFocus
+                    className="text-xl sm:text-2xl font-extrabold tracking-tight px-3 py-1 rounded-xl border-2 bg-transparent outline-none flex-1 min-w-[200px]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!draftShowName.trim()}
+                    className="btn-tactile px-4 py-2 rounded-full text-xs font-bold border-2 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--accent-color)',
+                      color: 'var(--accent-text)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftShowName(showName);
+                      setIsRenamingShow(false);
+                    }}
+                    className="px-3.5 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <div
+                className="px-4 py-2 rounded-2xl border-2 flex items-baseline gap-2"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <span className="text-2xl font-black tabular-nums">{summary.total}</span>
+                <span
+                  className="font-mono-meta text-[10px] uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Total Players
+                </span>
+              </div>
+
+              <button
+                onClick={() => setActiveStep('stage')}
+                className="btn-tactile px-5 py-3 rounded-full text-sm font-bold flex items-center gap-2 cursor-pointer border-2"
+                style={{
+                  backgroundColor: 'var(--accent-color)',
+                  color: 'var(--accent-text)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <span>Launch Stage</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Sleek Inline Quick-Start Preset Strip */}
+          <div
+            className="pt-3 border-t flex flex-wrap items-center justify-between gap-2"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            <span
+              className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Quick Presets:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {STARTER_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  onClick={() => handleRequestTemplateLoad(tpl)}
+                  className="btn-tactile px-3.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer flex items-center gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span>{tpl.name}</span>
+                  <span
+                    className="font-mono-meta text-[10px] px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {tpl.badge}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* === 2. SECTION FILTER PILLS + PROMINENT ADD NEW INSTRUMENT BUTTON === */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FILTER_SECTIONS.map((sec) => {
+              const active = activeFilter === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  onClick={() => setActiveFilter(sec.id)}
+                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                    color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    borderColor: active ? 'var(--border-strong)' : 'var(--border-color)',
+                  }}
+                >
+                  {sec.id !== 'all' && (
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: SECTION_COLORS[sec.id] }}
+                    />
+                  )}
+                  <span>{sec.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="btn-tactile px-4 py-2 rounded-full text-xs font-bold border-2 flex items-center gap-1.5 cursor-pointer shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Instrument</span>
+          </button>
+        </div>
+
+        {/* === 3. 3D-TILT COLLECTIBLE INSTRUMENT CARDS GRID === */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {visibleInstruments.map((inst) => {
+            const count = countByInstrument[inst.id] ?? 0;
+            const hasPlayers = count > 0;
+
+            return (
+              <TiltCard3D
+                key={inst.id}
+                accentColor={inst.defaultColor}
+                active={hasPlayers}
+                className="p-4 flex flex-col justify-between"
+              >
+                {/* Top Row: Section Tag + Edit & Delete Buttons */}
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="font-mono-meta text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full truncate"
+                    style={{
+                      backgroundColor: inst.defaultColor + '22',
+                      color: inst.defaultColor,
+                    }}
+                  >
+                    {inst.shortCode} · {SECTION_LABELS[inst.category]}
+                  </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenEditInstrument(inst);
+                      }}
+                      title={`Edit ${inst.name}`}
+                      className="p-1.5 rounded-full opacity-60 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer"
+                      aria-label={`Edit ${inst.name}`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTarget({
+                          kind: 'instrument',
+                          item: inst,
+                          activeCount: count,
+                        });
+                      }}
+                      title={`Remove ${inst.name}`}
+                      className="p-1.5 rounded-full opacity-55 hover:opacity-100 hover:bg-red-500/15 hover:text-red-500 transition-all cursor-pointer"
+                      aria-label={`Delete ${inst.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Middle: Animated 2.5D Marching Figure + Name */}
+                <div className="flex items-center gap-3 my-3">
+                  <div
+                    className="w-16 h-16 rounded-2xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: hasPlayers ? inst.defaultColor + '66' : 'var(--border-color)',
+                    }}
+                  >
+                    <AnimatedPerformerFigure
+                      instrumentId={inst.id}
+                      category={inst.category}
+                      color={inst.defaultColor}
+                      size={58}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm leading-tight truncate">{inst.name}</h3>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                      {count === 0
+                        ? 'Not in formation'
+                        : count === 1
+                          ? '1 active player'
+                          : `${count} active players`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bottom: Tactile 3D Stepper */}
+                <div
+                  className="flex items-center justify-between p-1 rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  <button
+                    onClick={() => handleRequestCountChange(inst, count - 1)}
+                    disabled={count === 0}
+                    className="w-8 h-8 rounded-full border flex items-center justify-center disabled:opacity-30 cursor-pointer transition-transform active:scale-90"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                    aria-label={`Decrease ${inst.name}`}
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={count}
+                    onChange={(e) => handleRequestCountChange(inst, Number(e.target.value))}
+                    aria-label={`${inst.name} player count`}
+                    className="w-14 text-center text-base font-extrabold tabular-nums bg-transparent outline-none"
+                  />
+
+                  <button
+                    onClick={() => handleRequestCountChange(inst, count + 1)}
+                    className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-transform active:scale-90"
+                    style={{
+                      backgroundColor: hasPlayers ? inst.defaultColor : 'var(--accent-color)',
+                      borderColor: 'var(--border-strong)',
+                      color: '#ffffff',
+                    }}
+                    aria-label={`Increase ${inst.name}`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </TiltCard3D>
+            );
+          })}
+
+          {/* Tactile "+ Add New Instrument" Tile at End of Grid */}
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center gap-2.5 text-center transition-all hover:-translate-y-1 cursor-pointer min-h-[188px]"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            <span
+              className="w-12 h-12 rounded-2xl border-2 flex items-center justify-center anim-float-slow"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <Plus className="w-6 h-6" />
+            </span>
+            <div>
+              <div className="font-bold text-sm">Add New Instrument</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                Create any custom instrument, dancer, or crew role
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* === 4. STANDING STAGE PROPS SHELF === */}
+        <div
+          className="rounded-3xl border-2 p-5 space-y-4"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-strong)',
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div
+                className="font-mono-meta text-[10px] uppercase tracking-widest"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                3D STAGE ELEMENTS
+              </div>
+              <h3 className="font-extrabold text-base flex items-center gap-2">
+                <Box className="w-4 h-4" />
+                Standing Stage Props ({props.length})
+              </h3>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['backdrop', '+ Stage Wall'],
+                  ['podium', '+ DM Podium'],
+                  ['arch', '+ Archway'],
+                  ['banner', '+ Banner'],
+                  ['cart', '+ Prop Cart'],
+                ] as Array<[PropType, string]>
+              ).map(([type, label]) => (
+                <button
+                  key={type}
+                  onClick={() => addProp(type)}
+                  className="btn-tactile px-3.5 py-1.5 rounded-full text-xs font-semibold border cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {props.length > 0 && (
+            <div className="flex flex-wrap gap-2.5">
+              {props.map((pr) => (
+                <div
+                  key={pr.id}
+                  className="pl-3.5 pr-2 py-1.5 rounded-full border-2 flex items-center gap-2 text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  <span className="w-3 h-3 rounded-full" style={{ backgroundColor: pr.color }} />
+                  <span>{pr.label}</span>
+                  <button
+                    onClick={() => setDeleteTarget({ kind: 'prop', item: pr })}
+                    className="p-1 rounded-full hover:bg-red-500/15 text-red-500 cursor-pointer"
+                    title={`Delete ${pr.label}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* === CONFIRMATION CARD 1: CONFIRM SHOW RENAME === */}
+      {pendingRename && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setPendingRename(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border-2 p-6 space-y-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '6px 8px 0px 0px var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border-2"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <Save className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <div
+                  className="font-mono-meta text-[10px] font-bold uppercase tracking-widest"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  CONFIRM RENAME
+                </div>
+                <h3 className="font-extrabold text-lg leading-snug">Save new show name?</h3>
+              </div>
+            </div>
+
+            <div
+              className="p-3.5 rounded-2xl border space-y-2 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div>
+                <div className="font-mono-meta text-[10px] uppercase" style={{ color: 'var(--text-secondary)' }}>
+                  Previous Name
+                </div>
+                <div className="line-through opacity-70 truncate">{pendingRename.from}</div>
+              </div>
+              <div>
+                <div className="font-mono-meta text-[10px] uppercase" style={{ color: 'var(--text-secondary)' }}>
+                  New Name
+                </div>
+                <div className="font-extrabold text-sm truncate">{pendingRename.to}</div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                onClick={() => setPendingRename(null)}
+                className="px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Go Back
+              </button>
+              <button
+                onClick={handleConfirmRename}
+                className="btn-tactile px-5 py-2 rounded-full text-xs font-bold border-2 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent-color)',
+                  color: 'var(--accent-text)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                Confirm &amp; Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL 2: EDIT INSTRUMENT STUDIO === */}
+      {editingInst && !pendingInstEdit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setEditingInst(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '6px 8px 0px 0px var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-6 py-4 border-b flex items-center justify-between"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <div>
+                <div
+                  className="font-mono-meta text-[10px] uppercase tracking-widest"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  EDIT INSTRUMENT · {editingInst.shortCode}
+                </div>
+                <h2 className="font-extrabold text-base">Customize Instrument</h2>
+              </div>
+              <button
+                onClick={() => setEditingInst(null)}
+                className="p-1.5 rounded-full border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRequestEditSave} className="p-6 space-y-4">
+              {/* Live 3D Character Preview */}
+              <div
+                className="group p-4 rounded-2xl border-2 flex items-center gap-4"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: editColor,
+                }}
+              >
+                <AnimatedPerformerFigure
+                  instrumentId={editingInst.id}
+                  category={editCategory}
+                  color={editColor}
+                  size={68}
+                />
+                <div className="min-w-0">
+                  <span
+                    className="font-mono-meta text-[10px] font-bold px-2 py-0.5 rounded-full uppercase"
+                    style={{ backgroundColor: editColor + '22', color: editColor }}
+                  >
+                    {(editCode || 'ID').toUpperCase()} · {SECTION_LABELS[editCategory]}
+                  </span>
+                  <div className="font-extrabold text-base mt-1 truncate">
+                    {editName.trim() || 'Instrument Name'}
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {countByInstrument[editingInst.id] ?? 0} active players on stage
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <label className="col-span-2 text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Instrument / Role Name
+                  </span>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-sm outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                    required
+                    autoFocus
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Short Code
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={3}
+                    value={editCode}
+                    onChange={(e) => setEditCode(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-sm uppercase outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <label className="col-span-2 text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Section Style
+                  </span>
+                  <select
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as SectionCategory)}
+                    className="w-full px-3 py-2 rounded-xl border text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  >
+                    {(Object.keys(SECTION_LABELS) as SectionCategory[]).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {SECTION_LABELS[cat]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Color
+                  </span>
+                  <input
+                    type="color"
+                    value={editColor}
+                    onChange={(e) => setEditColor(e.target.value)}
+                    className="w-full h-9 rounded-xl cursor-pointer bg-transparent"
+                  />
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingInst(null)}
+                  className="px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-tactile px-5 py-2 rounded-full text-xs font-bold border-2 flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-color)',
+                    color: 'var(--accent-text)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* === CONFIRMATION CARD 2: CONFIRM INSTRUMENT EDIT === */}
+      {pendingInstEdit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          onClick={() => setPendingInstEdit(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border-2 p-6 space-y-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: pendingInstEdit.draft.defaultColor,
+              boxShadow: `6px 8px 0px 0px ${pendingInstEdit.draft.defaultColor}`,
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border-2"
+                style={{
+                  backgroundColor: pendingInstEdit.draft.defaultColor + '22',
+                  borderColor: pendingInstEdit.draft.defaultColor,
+                  color: pendingInstEdit.draft.defaultColor,
+                }}
+              >
+                <Save className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <div
+                  className="font-mono-meta text-[10px] font-bold uppercase tracking-widest"
+                  style={{ color: pendingInstEdit.draft.defaultColor }}
+                >
+                  CONFIRM UPDATE
+                </div>
+                <h3 className="font-extrabold text-lg leading-snug">
+                  Save changes to {pendingInstEdit.original.name}?
+                </h3>
+              </div>
+            </div>
+
+            <div
+              className="p-3.5 rounded-2xl border space-y-2 text-xs"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span style={{ color: 'var(--text-secondary)' }}>Name</span>
+                <span className="font-bold truncate">{pendingInstEdit.draft.name}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span style={{ color: 'var(--text-secondary)' }}>Code</span>
+                <span className="font-mono-meta font-bold">{pendingInstEdit.draft.shortCode}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span style={{ color: 'var(--text-secondary)' }}>Section</span>
+                <span className="font-semibold">{SECTION_LABELS[pendingInstEdit.draft.category]}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span style={{ color: 'var(--text-secondary)' }}>Accent Color</span>
+                <span className="flex items-center gap-1.5 font-mono-meta">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border"
+                    style={{ backgroundColor: pendingInstEdit.draft.defaultColor }}
+                  />
+                  {pendingInstEdit.draft.defaultColor}
+                </span>
+              </div>
+              {pendingInstEdit.activeCount > 0 && (
+                <div
+                  className="pt-2 border-t text-[11px]"
+                  style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+                >
+                  This will automatically update{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    {pendingInstEdit.activeCount} active player{pendingInstEdit.activeCount === 1 ? '' : 's'}
+                  </strong>{' '}
+                  on the stage.
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                onClick={() => setPendingInstEdit(null)}
+                className="px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Go Back
+              </button>
+              <button
+                onClick={handleConfirmEditSave}
+                className="btn-tactile px-5 py-2 rounded-full text-xs font-bold border-2 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent-color)',
+                  color: 'var(--accent-text)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                Confirm &amp; Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL 3: ADD NEW INSTRUMENT STUDIO === */}
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '6px 8px 0px 0px var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-6 py-4 border-b flex items-center justify-between"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <div>
+                <div
+                  className="font-mono-meta text-[10px] uppercase tracking-widest"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  CUSTOM ENSEMBLE ROLE
+                </div>
+                <h2 className="font-extrabold text-base">Add New Instrument</h2>
+              </div>
+              <button
+                onClick={() => setShowAddModal(false)}
+                className="p-1.5 rounded-full border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateInstrument} className="p-6 space-y-4">
+              {/* Live 3D Character Preview */}
+              <div
+                className="group p-4 rounded-2xl border-2 flex items-center gap-4"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: newColor,
+                }}
+              >
+                <AnimatedPerformerFigure
+                  instrumentId="custom_preview"
+                  category={newCategory}
+                  color={newColor}
+                  size={68}
+                />
+                <div>
+                  <span
+                    className="font-mono-meta text-[10px] font-bold px-2 py-0.5 rounded-full uppercase"
+                    style={{ backgroundColor: newColor + '22', color: newColor }}
+                  >
+                    {(newCode || newName.slice(0, 2) || 'NEW').toUpperCase()} · {SECTION_LABELS[newCategory]}
+                  </span>
+                  <div className="font-extrabold text-base mt-1">
+                    {newName.trim() || 'Your Instrument Name'}
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Starting with {newInitialCount} player{newInitialCount === 1 ? '' : 's'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <label className="col-span-2 text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Instrument / Role Name
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="e.g., Lyre, Banduria, Soloist"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-sm outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                    required
+                    autoFocus
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Short Code
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="LY"
+                    maxLength={3}
+                    value={newCode}
+                    onChange={(e) => setNewCode(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-sm uppercase outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <label className="col-span-2 text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Section Style
+                  </span>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => {
+                      const cat = e.target.value as SectionCategory;
+                      setNewCategory(cat);
+                      setNewColor(SECTION_COLORS[cat]);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  >
+                    {(Object.keys(SECTION_LABELS) as SectionCategory[]).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {SECTION_LABELS[cat]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-xs">
+                  <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Color
+                  </span>
+                  <input
+                    type="color"
+                    value={newColor}
+                    onChange={(e) => setNewColor(e.target.value)}
+                    className="w-full h-9 rounded-xl cursor-pointer bg-transparent"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs">
+                <span className="block mb-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Initial Players to Add ({newInitialCount})
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  value={newInitialCount}
+                  onChange={(e) => setNewInitialCount(Number(e.target.value))}
+                  className="w-full accent-[var(--accent-color)]"
+                />
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-tactile px-5 py-2 rounded-full text-xs font-bold border-2 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-color)',
+                    color: 'var(--accent-text)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  Create Instrument
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL 4: DELETE CONFIRMATION WARNING CARD === */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border-2 p-6 space-y-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: '#ef4444',
+              boxShadow: '6px 8px 0px 0px #ef4444',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-red-500/15 text-red-500 flex items-center justify-center shrink-0 border border-red-500/30">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-mono-meta text-[10px] font-bold uppercase tracking-widest text-red-500">
+                  WARNING · CONFIRM DELETE
+                </div>
+                <h3 className="font-extrabold text-lg leading-snug">
+                  {deleteTarget.kind === 'instrument'
+                    ? `Delete ${deleteTarget.item.name}?`
+                    : `Delete ${deleteTarget.item.label}?`}
+                </h3>
+              </div>
+            </div>
+
+            <div
+              className="p-3.5 rounded-2xl border text-xs leading-relaxed"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {deleteTarget.kind === 'instrument' ? (
+                deleteTarget.activeCount > 0 ? (
+                  <span>
+                    This will remove <strong style={{ color: 'var(--text-primary)' }}>{deleteTarget.item.name}</strong> from your roster and permanently remove{' '}
+                    <strong className="text-red-500">
+                      {deleteTarget.activeCount} active player{deleteTarget.activeCount === 1 ? '' : 's'}
+                    </strong>{' '}
+                    from your formation.
+                  </span>
+                ) : (
+                  <span>
+                    This will remove <strong style={{ color: 'var(--text-primary)' }}>{deleteTarget.item.name}</strong> from your instrument list. (0 players are currently assigned.)
+                  </span>
+                )
+              ) : (
+                <span>
+                  This will remove the <strong style={{ color: 'var(--text-primary)' }}>{deleteTarget.item.label}</strong> prop from the stage and unlink any assigned crew.
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Keep It
+              </button>
+              <button
+                onClick={confirmDelete}
+                className="btn-tactile px-5 py-2 rounded-full text-xs font-bold border-2 bg-red-600 text-white cursor-pointer"
+                style={{ borderColor: '#7f1d1d' }}
+              >
+                Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === ROSTER SAFETY WARNING UI CARD (Protects Active Sets from Accidental Player Removal!) === */}
+      {pendingRosterChange && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setPendingRosterChange(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 p-6 shadow-2xl space-y-4"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor:
+                pendingRosterChange.kind === 'load-template' ? '#ef4444' : '#f59e0b',
+              boxShadow:
+                pendingRosterChange.kind === 'load-template'
+                  ? '6px 6px 0px 0px #ef4444'
+                  : '6px 6px 0px 0px #f59e0b',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor:
+                    pendingRosterChange.kind === 'load-template'
+                      ? 'rgba(239, 68, 68, 0.16)'
+                      : 'rgba(245, 158, 11, 0.16)',
+                  color:
+                    pendingRosterChange.kind === 'load-template' ? '#ef4444' : '#f59e0b',
+                }}
+              >
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold">
+                  {pendingRosterChange.kind === 'reduce-count'
+                    ? `Remove Players from ${sets.length} Active Sets?`
+                    : `Replace Roster & Reset ${sets.length} Sets?`}
+                </h3>
+                <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {pendingRosterChange.kind === 'reduce-count' ? (
+                    <>
+                      Your current drill <strong>&ldquo;{showName}&rdquo;</strong> has{' '}
+                      <strong>{sets.length} choreographed Sets</strong>. Changing{' '}
+                      <strong>{pendingRosterChange.inst.name}</strong> from{' '}
+                      <strong>{pendingRosterChange.fromCount} → {pendingRosterChange.toCount}</strong>{' '}
+                      will remove{' '}
+                      <strong className="text-amber-500">
+                        {pendingRosterChange.removedCodes.slice(0, 6).join(', ')}
+                        {pendingRosterChange.removedCodes.length > 6
+                          ? ` +${pendingRosterChange.removedCodes.length - 6} more`
+                          : ''}
+                      </strong>{' '}
+                      from all {sets.length} Sets (all other players keep their exact spots).
+                    </>
+                  ) : (
+                    <>
+                      Loading preset <strong>&ldquo;{pendingRosterChange.templateName}&rdquo;</strong> (
+                      {pendingRosterChange.templateBadge}) will{' '}
+                      <strong className="text-rose-500">
+                        replace your current roster and reset all {sets.length} Sets
+                      </strong>{' '}
+                      in <strong>&ldquo;{showName}&rdquo;</strong>!
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                onClick={() => executePendingRosterChange(true)}
+                className="btn-tactile w-full py-2.5 px-4 rounded-2xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: '#10b981',
+                  borderColor: '#065f46',
+                  color: '#ffffff',
+                }}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Drill Backup to Library &amp; Apply</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setPendingRosterChange(null)}
+                  className="py-2 px-3 rounded-2xl border text-xs font-bold cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  Cancel (Keep Safe)
+                </button>
+                <button
+                  onClick={() => executePendingRosterChange(false)}
+                  className="py-2 px-3 rounded-2xl border text-xs font-extrabold cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      pendingRosterChange.kind === 'load-template' ? '#ef4444' : '#f59e0b',
+                    borderColor:
+                      pendingRosterChange.kind === 'load-template' ? '#991b1b' : '#b45309',
+                    color: pendingRosterChange.kind === 'load-template' ? '#ffffff' : '#09090b',
+                  }}
+                >
+                  {pendingRosterChange.kind === 'reduce-count'
+                    ? 'Apply Without Backup'
+                    : 'Replace & Reset Sets'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === EDIT DRILL DETAILS MODAL (Right from 01 Roster menu!) === */}
+      {showEditDetailsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+          onClick={() => setShowEditDetailsModal(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border-2 p-6 shadow-2xl space-y-4"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '6px 6px 0px 0px rgba(0,0,0,0.16)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
+                  <Pencil className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold">Edit Band Drill Details</h3>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Updates your title, purpose, venue, target date &amp; field markers.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowEditDetailsModal(false)}
+                className="p-1.5 rounded-full border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-bold">Drill Title</span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={detailName}
+                  onChange={(e) => setDetailName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border bg-transparent text-sm font-bold outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold">What is this drill for?</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(Object.keys(PURPOSE_META) as DrillPurpose[]).map((pKey) => {
+                    const meta = PURPOSE_META[pKey];
+                    const active = detailPurpose === pKey;
+                    return (
+                      <button
+                        key={pKey}
+                        type="button"
+                        onClick={() => setDetailPurpose(pKey)}
+                        className="p-2 rounded-xl border text-left text-xs font-bold cursor-pointer"
+                        style={{
+                          backgroundColor: active ? meta.color + '20' : 'var(--bg-card)',
+                          borderColor: active ? meta.color : 'var(--border-color)',
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: meta.color }} />
+                          <span className="truncate">{meta.label}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-bold">Venue / Location (Optional)</span>
+                <input
+                  type="text"
+                  value={detailVenue}
+                  onChange={(e) => setDetailVenue(e.target.value)}
+                  placeholder="e.g., Cebu City Sports Center, School Quadrangle"
+                  className="w-full px-3 py-2 rounded-xl border bg-transparent text-xs font-semibold outline-none"
+                  style={{ borderColor: 'var(--border-color)' }}
+                />
+              </label>
+
+              <MarkerStylePicker
+                preset={detailMarkerPreset}
+                onPresetChange={setDetailMarkerPreset}
+                customMarkers={detailCustomMarkers}
+                onCustomMarkersChange={setDetailCustomMarkers}
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-xs font-bold">Target Date</span>
+                  <input
+                    type="date"
+                    value={detailDate}
+                    onChange={(e) => setDetailDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl border bg-transparent text-xs outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-bold">Goal / Note</span>
+                  <input
+                    type="text"
+                    value={detailNotes}
+                    onChange={(e) => setDetailNotes(e.target.value)}
+                    placeholder="e.g., Clean 8-to-5 turns"
+                    className="w-full px-3 py-1.5 rounded-xl border bg-transparent text-xs outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() => setShowEditDetailsModal(false)}
+                className="px-4 py-2 rounded-full border text-xs font-bold cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  updateActiveDrillMeta({
+                    name: detailName || showName,
+                    purpose: detailPurpose,
+                    venueName: detailVenue,
+                    eventDate: detailDate,
+                    notes: detailNotes,
+                    markerPreset: detailMarkerPreset,
+                    customMarkers: detailCustomMarkers,
+                  });
+                  setShowEditDetailsModal(false);
+                  setToastMsg(`Saved details for "${detailName || showName}"!`);
+                }}
+                className="btn-tactile px-4 py-2 rounded-full border text-xs font-extrabold cursor-pointer"
+                style={{
+                  backgroundColor: '#0284c7',
+                  borderColor: '#0369a1',
+                  color: '#ffffff',
+                }}
+              >
+                Save Drill Details
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === FLOATING SAVED TOAST === */}
+      {toastMsg && (
+        <div
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full border-2 shadow-lg flex items-center gap-2 text-xs font-bold"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: '#10b981',
+            boxShadow: '4px 4px 0px 0px #10b981',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+    </div>
+  );
+};
