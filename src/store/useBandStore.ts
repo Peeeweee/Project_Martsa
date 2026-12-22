@@ -8,6 +8,8 @@ import {
   pullSnakeChain,
   snapPositionsToLines,
 } from '../utils/formations';
+import { autoSolveCrossingsBetweenSets } from '../utils/transitions';
+import type { SharedShowPayload } from '../utils/shareDrill';
 import type {
   CameraAngleId,
   CustomChoreo,
@@ -28,6 +30,7 @@ import type {
   UIThemeId,
   UniformColors,
   VenueConfig,
+  VenueExtraSpace,
   VenueMarkersConfig,
   VenueType,
   ViewMode,
@@ -93,6 +96,7 @@ interface BandState {
   snapToGrid: boolean;
   showFacingArrows: boolean;
   showPropLinks: boolean;
+  showGhostOnionSkin: boolean;
 
   // Actions
   setShowName: (name: string) => void;
@@ -130,6 +134,9 @@ interface BandState {
   selectCustomSquad: (id: string) => void;
   captureSetToTimeline: (name?: string) => DrillSet;
   addNextSet: (name?: string) => DrillSet;
+  duplicateSet: (setId: string) => DrillSet | null;
+  insertSetAfter: (setId: string) => DrillSet | null;
+  moveSetOrder: (setId: string, direction: 'left' | 'right') => void;
   selectActiveSet: (setId: string) => void;
   updateSet: (setId: string, patch: Partial<Omit<DrillSet, 'id'>>) => void;
   updateSetSnapshot: (setId: string) => void;
@@ -138,6 +145,7 @@ interface BandState {
   resetAllSetsToOpening: () => void;
   setUniformColors: (patch: Partial<UniformColors>) => void;
   updateVenueMarkers: (patch: Partial<VenueMarkersConfig>) => void;
+  updateVenueExtraSpace: (patch: Partial<VenueExtraSpace>) => void;
   selectByCategory: (category: SectionCategory | 'all') => void;
   selectSmartGroup: (mode: 'front-row' | 'back-row' | 'left-half' | 'right-half' | 'odd-col' | 'even-col') => void;
   copySelectedSpots: () => number;
@@ -160,6 +168,15 @@ interface BandState {
   setPerformersAction: (ids: string[], action: string | undefined) => void;
   setPerformersMoveStyle: (ids: string[], moveStyle: DrillSet['transitionStyle'] | undefined) => void;
   setPerformersTiming: (ids: string[], patch: Partial<MoveTimingConfig> | undefined) => void;
+  togglePerformersAbsent: (ids: string[]) => void;
+  togglePerformersStationary: (ids: string[]) => void;
+  placeStationaryPerformersInZone: (ids: string[], zone: 'front' | 'back' | 'left' | 'right') => void;
+  arrangePitSectionLayout: (
+    layout: '1-row' | '2-row' | 'arc' | '2-row-arc' | 'split-aisle',
+    zone?: 'front' | 'back',
+    spacing?: 'tight' | 'normal' | 'wide'
+  ) => number;
+  autoFixActiveSetCrossings: () => number;
   addWaypointForPerformers: (ids: string[]) => void;
   popLastWaypointForPerformers: (ids: string[]) => void;
   resetPerformersToLastSet: (ids: string[]) => void;
@@ -211,6 +228,8 @@ interface BandState {
   toggleSnapToGrid: () => void;
   toggleFacingArrows: () => void;
   togglePropLinks: () => void;
+  toggleGhostOnionSkin: () => void;
+  loadSharedShowPayload: (payload: SharedShowPayload) => void;
 }
 
 const uid = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -459,6 +478,7 @@ export const useBandStore = create<BandState>()(
       snapToGrid: true,
       showFacingArrows: false,
       showPropLinks: true,
+      showGhostOnionSkin: false,
 
       setShowName: (name) =>
         set((state) => ({
@@ -964,6 +984,91 @@ export const useBandStore = create<BandState>()(
           };
         });
       },
+
+      duplicateSet: (setId) => {
+        const { sets } = get();
+        const idx = sets.findIndex((s) => s.id === setId);
+        if (idx < 0) return null;
+        get().pushHistorySnapshot();
+        const src = sets[idx];
+        const copy: DrillSet = {
+          ...JSON.parse(JSON.stringify(src)),
+          id: uid('set'),
+          name: `${src.name.replace(' · Opening', '')} (Copy)`,
+        };
+        const nextSets = [...sets.slice(0, idx + 1), copy, ...sets.slice(idx + 1)];
+        set({
+          sets: nextSets,
+          activeSetId: copy.id,
+          lastChoreoLabel: `Duplicated ${src.name}`,
+        });
+        get().selectActiveSet(copy.id);
+        return copy;
+      },
+
+      insertSetAfter: (setId) => {
+        const { sets } = get();
+        const idx = sets.findIndex((s) => s.id === setId);
+        if (idx < 0) return null;
+        get().pushHistorySnapshot();
+        const prev = sets[idx];
+        const next = sets[idx + 1];
+        const nextMap = next ? new Map(next.performers.map((p) => [p.id, p])) : null;
+
+        // If inserting between two Sets, place performers cleanly at the 50% midpoint!
+        const midPerformers = prev.performers.map((p) => {
+          const n = nextMap?.get(p.id);
+          return {
+            id: p.id,
+            x: n ? Number(((p.x + n.x) / 2).toFixed(2)) : p.x,
+            y: n ? Number(((p.y + n.y) / 2).toFixed(2)) : p.y,
+            facingAngle: p.facingAngle,
+            action: undefined,
+            moveStyle: undefined,
+            waypoints: undefined,
+            timing: undefined,
+          };
+        });
+
+        const inserted: DrillSet = {
+          id: uid('set'),
+          name: `Set ${idx + 1}.5`,
+          durationSeconds: 8,
+          counts: 16,
+          bpm: prev.bpm || 120,
+          holdSeconds: 2,
+          transitionStyle: 'straight',
+          notes: '',
+          performers: midPerformers,
+          props: prev.props.map((pr) => ({ ...pr })),
+        };
+
+        const nextSets = [...sets.slice(0, idx + 1), inserted, ...sets.slice(idx + 1)];
+        set({
+          sets: nextSets,
+          activeSetId: inserted.id,
+          lastChoreoLabel: `Inserted ${inserted.name}`,
+        });
+        get().selectActiveSet(inserted.id);
+        return inserted;
+      },
+
+      moveSetOrder: (setId, direction) => {
+        const { sets } = get();
+        const idx = sets.findIndex((s) => s.id === setId);
+        // Set 1 · Opening (index 0) stays anchored at the start!
+        if (idx <= 0) return;
+        const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
+        if (targetIdx <= 0 || targetIdx >= sets.length) return;
+        get().pushHistorySnapshot();
+        const nextSets = [...sets];
+        const [moved] = nextSets.splice(idx, 1);
+        nextSets.splice(targetIdx, 0, moved);
+        set({
+          sets: nextSets,
+          lastChoreoLabel: `Moved ${moved.name} ${direction}`,
+        });
+      },
       setUniformColors: (patch) =>
         set((state) => ({
           uniformColors: { ...state.uniformColors, ...patch },
@@ -1152,14 +1257,59 @@ export const useBandStore = create<BandState>()(
         } else {
           get().pushHistorySnapshot();
           const toAdd = count - existingOfInst.length;
+          const isStationaryInst = Boolean(inst.isStationary);
+          const isMidShow = get().sets.length > 1;
+          const defaultZone = inst.defaultStationaryZone ?? 'front';
+          const curExtra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+          // Auto-open Front Pit / Back Stage space for stationary instruments, OR Back Staging when adding players mid-show!
+          const nextExtra = isStationaryInst
+            ? {
+                front: defaultZone === 'front' ? Math.max(12, curExtra.front) : curExtra.front,
+                back: defaultZone === 'back' ? Math.max(12, curExtra.back) : curExtra.back,
+                left: defaultZone === 'left' ? Math.max(10, curExtra.left) : curExtra.left,
+                right: defaultZone === 'right' ? Math.max(10, curExtra.right) : curExtra.right,
+              }
+            : isMidShow
+            ? { ...curExtra, back: Math.max(10, curExtra.back) }
+            : curExtra;
+          const nextVenue = isStationaryInst || isMidShow ? { ...venue, extraSpace: nextExtra } : venue;
+
           const newPerformers: Performer[] = [];
           const baseIndex = existingOfInst.length;
+          const existingZoneCount = performers.filter(
+            (p) => p.isStationary && (p.stationaryZone ?? 'front') === defaultZone
+          ).length;
           for (let i = 0; i < toAdd; i++) {
             const num = baseIndex + i + 1;
-            const spreadCol = (performers.length + i) % 14;
-            const spreadRow = Math.floor((performers.length + i) / 14);
-            const x = Math.min(venue.width - 5, Math.max(5, venue.width * 0.22 + spreadCol * 4));
-            const y = Math.min(venue.height - 5, Math.max(5, venue.height * 0.24 + spreadRow * 4));
+            let x: number;
+            let y: number;
+            if (isStationaryInst) {
+              const pitIdx = existingZoneCount + i;
+              const offset = (pitIdx % 2 === 0 ? 1 : -1) * Math.ceil(pitIdx / 2) * 5.5;
+              if (defaultZone === 'back') {
+                x = Math.min(venue.width - 6, Math.max(6, venue.width / 2 + offset));
+                y = -Math.max(5, nextExtra.back * 0.52);
+              } else if (defaultZone === 'left') {
+                x = -Math.max(4.5, nextExtra.left * 0.52);
+                y = Math.min(venue.height - 6, Math.max(6, venue.height / 2 + offset));
+              } else if (defaultZone === 'right') {
+                x = venue.width + Math.max(4.5, nextExtra.right * 0.52);
+                y = Math.min(venue.height - 6, Math.max(6, venue.height / 2 + offset));
+              } else {
+                x = Math.min(venue.width - 6, Math.max(6, venue.width / 2 + offset));
+                y = venue.height + Math.max(5, nextExtra.front * 0.52);
+              }
+            } else if (isMidShow) {
+              // Industry-standard mid-show add: stage newly added players neatly in the Back Staging Area so they NEVER collide with existing formations!
+              const offset = (i - (toAdd - 1) / 2) * 4.5;
+              x = Math.min(venue.width - 5, Math.max(5, venue.width / 2 + offset));
+              y = -Math.max(4.5, nextExtra.back * 0.5);
+            } else {
+              const spreadCol = (performers.length + i) % 14;
+              const spreadRow = Math.floor((performers.length + i) / 14);
+              x = Math.min(venue.width - 5, Math.max(5, venue.width * 0.22 + spreadCol * 4));
+              y = Math.min(venue.height - 5, Math.max(5, venue.height * 0.24 + spreadRow * 4));
+            }
             newPerformers.push({
               id: uid('p'),
               code: `${inst.shortCode}-${num}`,
@@ -1167,8 +1317,11 @@ export const useBandStore = create<BandState>()(
               instrumentId,
               x: Number(x.toFixed(2)),
               y: Number(y.toFixed(2)),
-              facingAngle: Math.PI / 2,
+              facingAngle:
+                isStationaryInst && defaultZone === 'front' ? -Math.PI / 2 : Math.PI / 2,
               elevation: 0,
+              isStationary: isStationaryInst ? true : undefined,
+              stationaryZone: isStationaryInst ? defaultZone : undefined,
             });
           }
           const newSnaps = newPerformers.map((p) => ({
@@ -1178,6 +1331,7 @@ export const useBandStore = create<BandState>()(
             facingAngle: p.facingAngle,
           }));
           set((state) => ({
+            venue: nextVenue,
             performers: [...others, ...existingOfInst, ...newPerformers],
             sets: state.sets.map((s) => ({
               ...s,
@@ -1346,7 +1500,8 @@ export const useBandStore = create<BandState>()(
               (merged.endFrac ?? 1) >= 0.999 &&
               (merged.loopCount ?? 1) <= 1 &&
               !merged.skipSet &&
-              !merged.lockHornFacing;
+              !merged.lockHornFacing &&
+              !merged.systematicOrder;
             return { ...p, currentTiming: isDefault ? undefined : merged };
           });
           return {
@@ -1372,6 +1527,292 @@ export const useBandStore = create<BandState>()(
         });
       },
 
+      togglePerformersAbsent: (ids) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const selected = state.performers.filter((p) => setIds.has(p.id));
+          const allCurrentlyAbsent = selected.length > 0 && selected.every((p) => p.isAbsent);
+          const nextAbsent = !allCurrentlyAbsent;
+          return {
+            performers: state.performers.map((p) =>
+              setIds.has(p.id) ? { ...p, isAbsent: nextAbsent ? true : undefined } : p
+            ),
+          };
+        });
+      },
+
+      togglePerformersStationary: (ids) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const selected = state.performers.filter((p) => setIds.has(p.id));
+          const allCurrentlyStationary =
+            selected.length > 0 && selected.every((p) => p.isStationary);
+          const nextStationary = !allCurrentlyStationary;
+          return {
+            performers: state.performers.map((p) =>
+              setIds.has(p.id) ? { ...p, isStationary: nextStationary ? true : undefined } : p
+            ),
+          };
+        });
+      },
+
+      placeStationaryPerformersInZone: (ids, zone) => {
+        if (ids.length === 0) return;
+        get().pushHistorySnapshot();
+        const setIds = new Set(ids);
+        set((state) => {
+          const { venue } = state;
+          const curExtra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+          const nextExtra = {
+            front: zone === 'front' ? Math.max(12, curExtra.front) : curExtra.front,
+            back: zone === 'back' ? Math.max(12, curExtra.back) : curExtra.back,
+            left: zone === 'left' ? Math.max(10, curExtra.left) : curExtra.left,
+            right: zone === 'right' ? Math.max(10, curExtra.right) : curExtra.right,
+          };
+          const targets = state.performers.filter((p) => setIds.has(p.id));
+          const posMap = new Map<string, { x: number; y: number; facingAngle: number }>();
+          const spacing = 5.8;
+          targets.forEach((p, idx) => {
+            const centered = (idx - (targets.length - 1) / 2) * spacing;
+            if (zone === 'front') {
+              posMap.set(p.id, {
+                x: Number(Math.max(5, Math.min(venue.width - 5, venue.width / 2 + centered)).toFixed(2)),
+                y: Number((venue.height + Math.max(5, nextExtra.front * 0.52)).toFixed(2)),
+                facingAngle: -Math.PI / 2,
+              });
+            } else if (zone === 'back') {
+              posMap.set(p.id, {
+                x: Number(Math.max(5, Math.min(venue.width - 5, venue.width / 2 + centered)).toFixed(2)),
+                y: Number((-Math.max(5, nextExtra.back * 0.52)).toFixed(2)),
+                facingAngle: Math.PI / 2,
+              });
+            } else if (zone === 'left') {
+              posMap.set(p.id, {
+                x: Number((-Math.max(4.5, nextExtra.left * 0.52)).toFixed(2)),
+                y: Number(Math.max(5, Math.min(venue.height - 5, venue.height / 2 + centered)).toFixed(2)),
+                facingAngle: 0,
+              });
+            } else {
+              posMap.set(p.id, {
+                x: Number((venue.width + Math.max(4.5, nextExtra.right * 0.52)).toFixed(2)),
+                y: Number(Math.max(5, Math.min(venue.height - 5, venue.height / 2 + centered)).toFixed(2)),
+                facingAngle: Math.PI,
+              });
+            }
+          });
+
+          const nextPerformers = state.performers.map((p) => {
+            const np = posMap.get(p.id);
+            if (!np) return p;
+            return {
+              ...p,
+              x: np.x,
+              y: np.y,
+              facingAngle: np.facingAngle,
+              isStationary: true,
+              stationaryZone: zone,
+            };
+          });
+
+          return {
+            venue: { ...venue, extraSpace: nextExtra },
+            performers: nextPerformers,
+            sets: state.sets.map((s) => ({
+              ...s,
+              performers: s.performers.map((sp) => {
+                const np = posMap.get(sp.id);
+                return np ? { ...sp, x: np.x, y: np.y, facingAngle: np.facingAngle } : sp;
+              }),
+            })),
+          };
+        });
+      },
+
+      arrangePitSectionLayout: (layout, zone = 'front', spacing = 'normal') => {
+        const { performers, venue } = get();
+        // Arrange all stationary players in the chosen zone (or all stationary players if none tagged to that zone yet)
+        const stationaryAll = performers.filter((p) => p.isStationary);
+        if (stationaryAll.length === 0) return 0;
+        const zoneFiltered = stationaryAll.filter(
+          (p) => (p.stationaryZone ?? 'front') === zone
+        );
+        const targets = zoneFiltered.length > 0 ? zoneFiltered : stationaryAll;
+
+        get().pushHistorySnapshot();
+
+        // Sort so Marimbas & Table Lyres sit front-center, Synths/Glockenspiels/Timpani/Drumsets neatly grouped!
+        const priority = (instId: string) => {
+          if (instId === 'marimba') return 0;
+          if (instId === 'table_lyre') return 1;
+          if (instId === 'concert_glock') return 2;
+          if (instId === 'synth_amp') return 3;
+          if (instId === 'timpani') return 4;
+          if (instId === 'drumset') return 5;
+          return 6;
+        };
+        const ordered = [...targets].sort((a, b) => priority(a.instrumentId) - priority(b.instrumentId));
+
+        const isTwoRow = layout === '2-row' || layout === '2-row-arc';
+        const stepX = spacing === 'tight' ? 4.8 : spacing === 'wide' ? 7.6 : 6.0;
+        const rowGap = spacing === 'tight' ? 4.4 : spacing === 'wide' ? 6.2 : 5.2;
+        const neededApron = isTwoRow ? 16 : 12;
+
+        const curExtra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+        const nextExtra = {
+          ...curExtra,
+          front: zone === 'front' ? Math.max(neededApron, curExtra.front) : curExtra.front,
+          back: zone === 'back' ? Math.max(neededApron, curExtra.back) : curExtra.back,
+        };
+
+        const cx = venue.width / 2;
+        const isFront = zone === 'front';
+        const baseY = isFront
+          ? venue.height + (isTwoRow ? 4.2 : Math.max(5.2, nextExtra.front * 0.5))
+          : -(isTwoRow ? 4.2 : Math.max(5.2, nextExtra.back * 0.5));
+        const dirY = isFront ? 1 : -1;
+        const baseFacing = isFront ? -Math.PI / 2 : Math.PI / 2;
+
+        const posMap = new Map<string, { x: number; y: number; facingAngle: number }>();
+
+        if (layout === '1-row') {
+          ordered.forEach((p, i) => {
+            const offset = (i - (ordered.length - 1) / 2) * stepX;
+            posMap.set(p.id, {
+              x: Number(Math.max(4, Math.min(venue.width - 4, cx + offset)).toFixed(2)),
+              y: Number(baseY.toFixed(2)),
+              facingAngle: baseFacing,
+            });
+          });
+        } else if (layout === '2-row') {
+          const frontCount = Math.ceil(ordered.length / 2);
+          const backCount = ordered.length - frontCount;
+          ordered.forEach((p, i) => {
+            const inRow0 = i < frontCount;
+            const rowIdx = inRow0 ? 0 : 1;
+            const idxInRow = inRow0 ? i : i - frontCount;
+            const countInRow = inRow0 ? frontCount : backCount;
+            const offset = (idxInRow - (countInRow - 1) / 2) * stepX;
+            posMap.set(p.id, {
+              x: Number(Math.max(4, Math.min(venue.width - 4, cx + offset)).toFixed(2)),
+              y: Number((baseY + dirY * rowIdx * rowGap).toFixed(2)),
+              facingAngle: baseFacing,
+            });
+          });
+        } else if (layout === 'arc') {
+          const arcDepth = Math.min(5.5, Math.max(2.5, ordered.length * 0.45));
+          ordered.forEach((p, i) => {
+            const t = ordered.length <= 1 ? 0 : (i / (ordered.length - 1)) * 2 - 1; // -1..1
+            const x = cx + t * ((ordered.length - 1) * stepX * 0.52);
+            const curveY = (1 - t * t) * arcDepth; // bows slightly outward at center
+            const angle = baseFacing + t * (isFront ? 0.35 : -0.35);
+            posMap.set(p.id, {
+              x: Number(Math.max(4, Math.min(venue.width - 4, x)).toFixed(2)),
+              y: Number((baseY + dirY * (arcDepth - curveY) * 0.65).toFixed(2)),
+              facingAngle: Number(angle.toFixed(3)),
+            });
+          });
+        } else if (layout === '2-row-arc') {
+          const frontCount = Math.ceil(ordered.length / 2);
+          const backCount = ordered.length - frontCount;
+          const arcDepth = 3.8;
+          ordered.forEach((p, i) => {
+            const inRow0 = i < frontCount;
+            const rowIdx = inRow0 ? 0 : 1;
+            const idxInRow = inRow0 ? i : i - frontCount;
+            const countInRow = inRow0 ? frontCount : backCount;
+            const t = countInRow <= 1 ? 0 : (idxInRow / (countInRow - 1)) * 2 - 1;
+            const span = Math.max(1, countInRow - 1) * stepX * 0.54;
+            const x = cx + t * span;
+            const curveOffset = t * t * arcDepth;
+            const y = baseY + dirY * (rowIdx * rowGap + curveOffset);
+            const angle = baseFacing + t * (isFront ? 0.32 : -0.32);
+            posMap.set(p.id, {
+              x: Number(Math.max(4, Math.min(venue.width - 4, x)).toFixed(2)),
+              y: Number(y.toFixed(2)),
+              facingAngle: Number(angle.toFixed(3)),
+            });
+          });
+        } else {
+          // 'split-aisle': Left & Right angled wings with a clean open center aisle!
+          const half = Math.ceil(ordered.length / 2);
+          const aisleGap = stepX * 0.9;
+          ordered.forEach((p, i) => {
+            const isLeft = i < half;
+            const sideIdx = isLeft ? half - 1 - i : i - half;
+            const x = isLeft
+              ? cx - aisleGap - sideIdx * stepX
+              : cx + aisleGap + sideIdx * stepX;
+            const y = baseY + dirY * (sideIdx * 1.15);
+            const angle = baseFacing + (isLeft ? -0.22 : 0.22) * (isFront ? 1 : -1);
+            posMap.set(p.id, {
+              x: Number(Math.max(4, Math.min(venue.width - 4, x)).toFixed(2)),
+              y: Number(y.toFixed(2)),
+              facingAngle: Number(angle.toFixed(3)),
+            });
+          });
+        }
+
+        set((state) => ({
+          venue: { ...state.venue, extraSpace: nextExtra },
+          transitionTick: state.transitionTick + 1,
+          performers: state.performers.map((p) => {
+            const np = posMap.get(p.id);
+            return np
+              ? { ...p, x: np.x, y: np.y, facingAngle: np.facingAngle, isStationary: true, stationaryZone: zone }
+              : p;
+          }),
+          sets: state.sets.map((s) => ({
+            ...s,
+            performers: s.performers.map((sp) => {
+              const np = posMap.get(sp.id);
+              return np ? { ...sp, x: np.x, y: np.y, facingAngle: np.facingAngle } : sp;
+            }),
+          })),
+        }));
+        return ordered.length;
+      },
+
+      autoFixActiveSetCrossings: () => {
+        const { sets, activeSetId, performers } = get();
+        const idx = sets.findIndex((s) => s.id === activeSetId);
+        if (idx <= 0) return 0;
+        const prevSet = sets[idx - 1];
+        const curSet = sets[idx];
+        const { updatedSetBPerformers, fixedCount } = autoSolveCrossingsBetweenSets(
+          performers,
+          prevSet,
+          curSet
+        );
+        if (fixedCount === 0) return 0;
+        get().pushHistorySnapshot();
+        const updatedMap = new Map(updatedSetBPerformers.map((sp) => [sp.id, sp]));
+        set((state) => ({
+          transitionTick: state.transitionTick + 1,
+          lastChoreoLabel: `Auto-Fixed ${fixedCount} Crossing${fixedCount > 1 ? 's' : ''}`,
+          performers: state.performers.map((p) => {
+            const u = updatedMap.get(p.id);
+            return u
+              ? {
+                  ...p,
+                  x: u.x,
+                  y: u.y,
+                  facingAngle: u.facingAngle,
+                  currentMoveStyle: u.moveStyle,
+                  currentTiming: u.timing,
+                }
+              : p;
+          }),
+          sets: state.sets.map((s) =>
+            s.id === state.activeSetId ? { ...s, performers: updatedSetBPerformers } : s
+          ),
+        }));
+        return fixedCount;
+      },
+
       addWaypointForPerformers: (ids) => {
         if (ids.length === 0) return;
         get().pushHistorySnapshot();
@@ -1389,7 +1830,15 @@ export const useBandStore = create<BandState>()(
               p.currentMoveStyle ?? (state.snapToGrid ? 'systematic' : 'straight');
             return {
               ...p,
-              currentWaypoints: [...existing, { x: p.x, y: p.y, moveStyle: legStyle }],
+              currentWaypoints: [
+                ...existing,
+                {
+                  x: p.x,
+                  y: p.y,
+                  moveStyle: legStyle,
+                  systematicOrder: p.currentTiming?.systematicOrder,
+                },
+              ],
             };
           });
           return {
@@ -1508,35 +1957,53 @@ export const useBandStore = create<BandState>()(
       movePerformers: (updates) => {
         const map = new Map(updates.map((u) => [u.id, u]));
         const { venue } = get();
+        const extra = venue.extraSpace;
+        const minX = -(extra?.left ?? 0) + 1.5;
+        const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+        const minY = -(extra?.back ?? 0) + 1.5;
+        const maxY = venue.height + (extra?.front ?? 0) - 1.5;
         set((state) => {
+          const stationaryMoved = new Map<string, { x: number; y: number }>();
           const performers = state.performers.map((p) => {
             const u = map.get(p.id);
             if (!u) return p;
-            return {
-              ...p,
-              x: Math.max(2, Math.min(venue.width - 2, Number(u.x.toFixed(2)))),
-              y: Math.max(2, Math.min(venue.height - 2, Number(u.y.toFixed(2)))),
-            };
+            const nx = Math.max(minX, Math.min(maxX, Number(u.x.toFixed(2))));
+            const ny = Math.max(minY, Math.min(maxY, Number(u.y.toFixed(2))));
+            if (p.isStationary) {
+              stationaryMoved.set(p.id, { x: nx, y: ny });
+            }
+            return { ...p, x: nx, y: ny };
           });
           return {
             performers,
-            sets: state.sets.map((s) =>
-              s.id === state.activeSetId
-                ? {
-                    ...s,
-                    performers: performers.map((p) => ({
-                      id: p.id,
-                      x: p.x,
-                      y: p.y,
-                      facingAngle: p.facingAngle,
-                      action: p.currentAction,
-                      moveStyle: p.currentMoveStyle,
-                      waypoints: p.currentWaypoints,
-                      timing: p.currentTiming,
-                    })),
-                  }
-                : s
-            ),
+            sets: state.sets.map((s) => {
+              if (s.id === state.activeSetId) {
+                return {
+                  ...s,
+                  performers: performers.map((p) => ({
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    facingAngle: p.facingAngle,
+                    action: p.currentAction,
+                    moveStyle: p.currentMoveStyle,
+                    waypoints: p.currentWaypoints,
+                    timing: p.currentTiming,
+                  })),
+                };
+              }
+              // Stationary Pit players stay synced at their assigned fixed Pit spot across ALL Sets!
+              if (stationaryMoved.size > 0) {
+                return {
+                  ...s,
+                  performers: s.performers.map((sp) => {
+                    const sm = stationaryMoved.get(sp.id);
+                    return sm ? { ...sp, x: sm.x, y: sm.y } : sp;
+                  }),
+                };
+              }
+              return s;
+            }),
           };
         });
       },
@@ -1562,6 +2029,11 @@ export const useBandStore = create<BandState>()(
       applyFormation: (updates, label) => {
         get().pushHistorySnapshot();
         const { venue, snapToGrid } = get();
+        const extra = venue.extraSpace;
+        const minX = -(extra?.left ?? 0) + 1.5;
+        const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+        const minY = -(extra?.back ?? 0) + 1.5;
+        const maxY = venue.height + (extra?.front ?? 0) - 1.5;
         const map = new Map(updates.map((u) => [u.id, u]));
         set((state) => {
           const desiredStyle = snapToGrid ? 'systematic' : 'straight';
@@ -1574,18 +2046,24 @@ export const useBandStore = create<BandState>()(
               p.currentMoveStyle !== 'systematic';
             return {
               ...p,
-              x: Math.max(2, Math.min(venue.width - 2, Number(u.x.toFixed(2)))),
-              y: Math.max(2, Math.min(venue.height - 2, Number(u.y.toFixed(2)))),
+              x: Math.max(minX, Math.min(maxX, Number(u.x.toFixed(2)))),
+              y: Math.max(minY, Math.min(maxY, Number(u.y.toFixed(2)))),
               facingAngle: u.facingAngle ?? p.facingAngle,
               currentMoveStyle: keepSpecial ? p.currentMoveStyle : desiredStyle,
             };
           });
           if (snapToGrid) {
-            // Only snap the players being moved right now; leave previously placed abstract players untouched!
-            const snappedMoved = snapPositionsToLines(
-              nextPerformers.filter((p) => map.has(p.id)),
-              venue
+            // Only snap players who are INSIDE the marked field; keep off-field Pit / Staging players untouched!
+            const toSnap = nextPerformers.filter(
+              (p) =>
+                map.has(p.id) &&
+                !p.isStationary &&
+                p.x >= 0 &&
+                p.x <= venue.width &&
+                p.y >= 0 &&
+                p.y <= venue.height
             );
+            const snappedMoved = snapPositionsToLines(toSnap, venue);
             const snappedMap = new Map(snappedMoved.map((p) => [p.id, p]));
             nextPerformers = nextPerformers.map((p) => snappedMap.get(p.id) ?? p);
           }
@@ -2048,8 +2526,14 @@ export const useBandStore = create<BandState>()(
         const target = props.find((pr) => pr.id === id);
         if (!target) return;
 
-        const clampedX = Math.max(3, Math.min(venue.width - 3, Number(newX.toFixed(2))));
-        const clampedY = Math.max(3, Math.min(venue.height - 3, Number(newY.toFixed(2))));
+        const extra = venue.extraSpace;
+        const minX = -(extra?.left ?? 0) + 2;
+        const maxX = venue.width + (extra?.right ?? 0) - 2;
+        const minY = -(extra?.back ?? 0) + 2;
+        const maxY = venue.height + (extra?.front ?? 0) - 2;
+
+        const clampedX = Math.max(minX, Math.min(maxX, Number(newX.toFixed(2))));
+        const clampedY = Math.max(minY, Math.min(maxY, Number(newY.toFixed(2))));
         const dx = clampedX - target.x;
         const dy = clampedY - target.y;
         const linkedSet = new Set(target.linkedCrewIds);
@@ -2065,8 +2549,8 @@ export const useBandStore = create<BandState>()(
                   linkedSet.has(p.id)
                     ? {
                         ...p,
-                        x: Math.max(2, Math.min(venue.width - 2, Number((p.x + dx).toFixed(2)))),
-                        y: Math.max(2, Math.min(venue.height - 2, Number((p.y + dy).toFixed(2)))),
+                        x: Math.max(minX, Math.min(maxX, Number((p.x + dx).toFixed(2)))),
+                        y: Math.max(minY, Math.min(maxY, Number((p.y + dy).toFixed(2)))),
                       }
                     : p
                 ),
@@ -2096,6 +2580,22 @@ export const useBandStore = create<BandState>()(
       },
 
       setSelectedProp: (id) => set({ selectedPropId: id, selectedPerformerIds: [] }),
+
+      updateVenueExtraSpace: (patch) =>
+        set((state) => {
+          const cur = state.venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+          return {
+            venue: {
+              ...state.venue,
+              extraSpace: {
+                front: Math.max(0, Math.min(30, patch.front ?? cur.front)),
+                back: Math.max(0, Math.min(30, patch.back ?? cur.back)),
+                left: Math.max(0, Math.min(30, patch.left ?? cur.left)),
+                right: Math.max(0, Math.min(30, patch.right ?? cur.right)),
+              },
+            },
+          };
+        }),
 
       setVenueType: (type) => {
         const oldVenue = get().venue;
@@ -2235,16 +2735,42 @@ export const useBandStore = create<BandState>()(
       },
       toggleFacingArrows: () => set((state) => ({ showFacingArrows: !state.showFacingArrows })),
       togglePropLinks: () => set((state) => ({ showPropLinks: !state.showPropLinks })),
+      toggleGhostOnionSkin: () =>
+        set((state) => ({ showGhostOnionSkin: !state.showGhostOnionSkin })),
+
+      loadSharedShowPayload: (payload) =>
+        set({
+          showName: payload.showName,
+          venue: payload.venue,
+          fieldTheme: payload.fieldTheme,
+          uniformColors: payload.uniformColors,
+          instruments: payload.instruments,
+          performers: payload.performers,
+          props: payload.props,
+          sets: payload.sets,
+          activeSetId: payload.sets[0]?.id ?? null,
+          activeStep: 'pov',
+          selectedPerformerIds: [],
+          selectedPropId: null,
+        }),
     }),
     {
       name: 'project-banda-v2-storage',
       onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        // Auto-merge any newly added built-in instruments (Marimba, Table Lyre, Drumset, Glockenspiel, etc.)
+        // into existing saved rosters so users immediately see them without losing their saved drills!
+        const existingIds = new Set(state.instruments.map((i) => i.id));
+        const missingDefaults = DEFAULT_INSTRUMENTS.filter((d) => !existingIds.has(d.id));
+        if (missingDefaults.length > 0) {
+          state.instruments = [...state.instruments, ...missingDefaults];
+        }
         // Ensure existing saved shows always have Set 1 · Opening and a valid activeSetId!
-        if (state && (!state.sets || state.sets.length === 0)) {
+        if (!state.sets || state.sets.length === 0) {
           const opening = createOpeningSet(state.performers, state.props);
           state.sets = [opening];
           state.activeSetId = opening.id;
-        } else if (state && !state.sets.some((s) => s.id === state.activeSetId)) {
+        } else if (!state.sets.some((s) => s.id === state.activeSetId)) {
           state.activeSetId = state.sets[0].id;
         }
       },
