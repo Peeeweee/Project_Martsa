@@ -18,25 +18,32 @@ import {
   Clock,
   Undo2,
   Redo2,
+  Ghost,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
 import { DEFAULT_VENUES, FIELD_THEMES, VENUE_LABELS } from '../data/themes';
 import {
+  computeSelectionTransformBox,
   drawArenaBackdrop,
   drawCollisionRings,
+  drawGhostOnionSkin,
   drawHoverPreviewLine,
   drawPerformerSprite,
   drawProjectedVenue,
   drawPropObject,
+  drawInspectedMarkerLine,
   drawSelectedMovementArrows,
+  drawSelectionTransformBox,
   drawSnakeChainOverlay,
   drawSnakePathOverlay,
   drawSyncAndActionBadges,
   drawTransitionTrails,
   getCameraDepth,
+  getInteractiveFieldMarkers,
   projectPoint,
   unprojectPoint,
+  type InteractiveFieldMarker,
   type ViewportTransform,
 } from '../utils/stadiumRenderer';
 import {
@@ -68,6 +75,8 @@ interface CameraState {
   zoom: number;
   panX: number;
   panY: number;
+  orbitYawDeg: number;
+  orbitTilt: number;
 }
 
 const CAMERA_ANGLES: Array<{ id: CameraAngleId; label: string }> = [
@@ -112,6 +121,8 @@ export const FieldCanvas: React.FC = () => {
     showFacingArrows,
     toggleFacingArrows,
     showPropLinks,
+    showGhostOnionSkin,
+    toggleGhostOnionSkin,
     isDrawingSnake,
     snakePath,
     snakeChainIds,
@@ -193,7 +204,13 @@ export const FieldCanvas: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 960, height: 540 });
-  const [camera, setCamera] = useState<CameraState>({ zoom: 1, panX: 0, panY: 0 });
+  const [camera, setCamera] = useState<CameraState>({
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    orbitYawDeg: 0,
+    orbitTilt: 1,
+  });
   const [isPanTool, setIsPanTool] = useState(false);
 
   const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -209,17 +226,48 @@ export const FieldCanvas: React.FC = () => {
   }>({ active: false, startTime: 0, duration: 750, from: new Map() });
 
   const [liveSnakeDraft, setLiveSnakeDraft] = useState<Point2D[]>([]);
+  const [transformReadout, setTransformReadout] = useState<string | null>(null);
+  const [inspectedMarker, setInspectedMarker] = useState<InteractiveFieldMarker | null>(null);
+
+  // Multi-touch tracking for Tablet / Mobile Pinch-to-Zoom & Two-Finger Pan
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startMidX: number;
+    startMidY: number;
+    origZoom: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
 
   const dragRef = useRef<{
-    mode: 'none' | 'pan' | 'performers' | 'prop' | 'marquee' | 'snake' | 'snake-head';
+    mode:
+      | 'none'
+      | 'pan'
+      | 'orbit'
+      | 'performers'
+      | 'prop'
+      | 'marquee'
+      | 'snake'
+      | 'snake-head'
+      | 'transform-rotate'
+      | 'transform-scale';
     startScreenX: number;
     startScreenY: number;
     startFieldX: number;
     startFieldY: number;
     origPanX: number;
     origPanY: number;
+    origOrbitYaw?: number;
+    origOrbitTilt?: number;
     origPositions: Array<{ id: string; x: number; y: number }>;
     waypointAutoChecked?: boolean;
+    transformCenterX?: number;
+    transformCenterY?: number;
+    transformScreenCenterX?: number;
+    transformScreenCenterY?: number;
+    transformStartAngle?: number;
+    transformStartDist?: number;
     propId?: string;
     origPropX?: number;
     origPropY?: number;
@@ -259,6 +307,7 @@ export const FieldCanvas: React.FC = () => {
 
   const activeSet = sets[activeSetIndex] ?? null;
   const previousSet = activeSetIndex > 0 ? sets[activeSetIndex - 1] : null;
+  const nextSet = activeSetIndex < sets.length - 1 ? sets[activeSetIndex + 1] : null;
 
   // Live 8-to-5 Step-Size / Stride Realism Checker across the Active Set!
   const strideStats = useMemo(() => {
@@ -325,7 +374,14 @@ export const FieldCanvas: React.FC = () => {
           (p.currentTiming?.startFrac ?? 0) > 0.01 ||
           (p.currentTiming?.endFrac ?? 1) < 0.99
       );
-      if (dist > 0.35 || angleDiff > 0.1 || actionChanged || hasWaypoints || hasTimingOverride) {
+      if (
+        p.isStationary ||
+        dist > 0.35 ||
+        angleDiff > 0.1 ||
+        actionChanged ||
+        hasWaypoints ||
+        hasTimingOverride
+      ) {
         movedIds.add(p.id);
       } else {
         unmovedIds.push(p.id);
@@ -411,6 +467,8 @@ export const FieldCanvas: React.FC = () => {
       zoom: camera.zoom,
       panX: camera.panX,
       panY: camera.panY,
+      orbitYawDeg: camera.orbitYawDeg,
+      orbitTilt: camera.orbitTilt,
       viewMode,
       cameraAngle,
       venue,
@@ -418,10 +476,11 @@ export const FieldCanvas: React.FC = () => {
     [size, camera, viewMode, cameraAngle, venue]
   );
 
-  // Strict Snap-to-Lines Only: locks performers directly onto the actual grid/yard lines!
+  // Strict Snap-to-Lines Only: locks performers onto grid/yard lines inside the marked arena,
+  // while allowing free placement in Extra Space (Front Pit, Back Backdrop, Side Wings)!
   const snapToLineX = useCallback(
     (val: number) => {
-      if (!snapToGrid) return val;
+      if (!snapToGrid || val < 0 || val > venue.width) return val;
       const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
       const step = Math.max(2, markers.gridStep || 5);
       const startX = venue.type === 'football' ? 10 : 0;
@@ -432,7 +491,7 @@ export const FieldCanvas: React.FC = () => {
 
   const snapToLineY = useCallback(
     (val: number) => {
-      if (!snapToGrid) return val;
+      if (!snapToGrid || val < 0 || val > venue.height) return val;
       const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
       const step = Math.max(2, markers.gridStep || 5);
       return Math.round(val / step) * step;
@@ -469,6 +528,11 @@ export const FieldCanvas: React.FC = () => {
 
       // 2. Projected Venue Field (respects all 6 Camera POVs!)
       drawProjectedVenue(ctx, vp, theme);
+
+      // 2b. Click-to-Inspect Marker Alignment Line & On-Line / Off-Line Badges!
+      if (inspectedMarker) {
+        drawInspectedMarkerLine(ctx, inspectedMarker, performers, vp);
+      }
 
       // 3. Snake Path Guide Overlay
       const activeSnake = liveSnakeDraft.length >= 2 ? liveSnakeDraft : snakePath;
@@ -532,6 +596,16 @@ export const FieldCanvas: React.FC = () => {
       // 5. Real-Time Collision Warning Rings
       if (!isAnimating && collisions.collidingIds.size > 0) {
         drawCollisionRings(ctx, framePerformers, collisions.collidingIds, vp);
+      }
+
+      // 5a. Ghost Onion-Skinning (Previous Set in Cyan + Next Set in Violet!)
+      if (showGhostOnionSkin && !isAnimating && !previewOverride) {
+        if (previousSet) {
+          drawGhostOnionSkin(ctx, previousSet.performers, framePerformers, '#38bdf8', vp);
+        }
+        if (nextSet) {
+          drawGhostOnionSkin(ctx, nextSet.performers, framePerformers, '#c084fc', vp);
+        }
       }
 
       // 5b. Animated Ground Movement Arrows below selected performers (Systematic 90° vs Direct)
@@ -633,6 +707,22 @@ export const FieldCanvas: React.FC = () => {
         drawHoverPreviewLine(ctx, hoveredPreviewIds, framePerformers, vp);
       }
 
+      // 7d. Interactive On-Canvas Transform Box (Drag-Rotate & Corner Resize Handles for 2+ selected!)
+      if (
+        !isAnimating &&
+        !previewOverride &&
+        !isDrawingSnake &&
+        snakeChainIds.length < 2 &&
+        selectedPerformerIds.length >= 2
+      ) {
+        const selSetBox = new Set(selectedPerformerIds);
+        const selPerfs = framePerformers.filter((p) => selSetBox.has(p.id));
+        const tBox = computeSelectionTransformBox(selPerfs, vp);
+        if (tBox) {
+          drawSelectionTransformBox(ctx, tBox, transformReadout);
+        }
+      }
+
       // 8. Box Selection Marquee
       if (marqueeRect) {
         const rx = Math.min(marqueeRect.x1, marqueeRect.x2);
@@ -657,6 +747,10 @@ export const FieldCanvas: React.FC = () => {
       nodeDisplayMode,
       showFacingArrows,
       showPropLinks,
+      showGhostOnionSkin,
+      previousSet,
+      nextSet,
+      transformReadout,
       instMap,
       marqueeRect,
       collisions,
@@ -671,6 +765,7 @@ export const FieldCanvas: React.FC = () => {
       showDoneMarkers,
       lastSetPosMap,
       hoveredPreviewIds,
+      inspectedMarker,
     ]
   );
 
@@ -739,16 +834,19 @@ export const FieldCanvas: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [drawFrame, performers, avatarTick, selectedPerformerIds, syncStatus.movedIds]);
 
-  // Hit-testing in screen space (sorted front-to-back by camera depth!)
-  const hitTestPerformer = (sx: number, sy: number): Performer | null => {
+  // Hit-testing in screen space (scales cleanly with zoom so zoomed-in players are easy to grab!)
+  const hitTestPerformer = (sx: number, sy: number, touchPad = 0): Performer | null => {
+    const zoomScale = Math.max(1, Math.min(2.6, camera.zoom * 0.9));
+    const hitW = 13 * zoomScale + touchPad;
+    const hitH = 19 * zoomScale + touchPad;
     const sorted = [...performers].sort(
       (a, b) => getCameraDepth(b.x, b.y, vp) - getCameraDepth(a.x, a.y, vp)
     );
     for (const p of sorted) {
       const pt = projectPoint(p.x, p.y, vp);
       const dx = sx - pt.sx;
-      const dy = sy - (pt.sy - 13);
-      if (Math.abs(dx) <= 13 && Math.abs(dy) <= 19) return p;
+      const dy = sy - (pt.sy - 13 * zoomScale);
+      if (Math.abs(dx) <= hitW && Math.abs(dy) <= hitH) return p;
     }
     return null;
   };
@@ -810,6 +908,29 @@ export const FieldCanvas: React.FC = () => {
 
     e.currentTarget.setPointerCapture(e.pointerId);
 
+    // Track touch pointers for two-finger Pinch-to-Zoom & Pan on iPads / Tablets / Phones
+    activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      pinchRef.current = {
+        startDist: dist,
+        startMidX: midX,
+        startMidY: midY,
+        origZoom: camera.zoom,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+      };
+      dragRef.current.mode = 'none';
+      setMarqueeRect(null);
+      setTransformReadout(null);
+      return;
+    }
+
+    const touchPad = e.pointerType === 'touch' ? 7 : 0;
+
     if (isDrawingSnake) {
       dragRef.current = {
         mode: 'snake',
@@ -839,7 +960,62 @@ export const FieldCanvas: React.FC = () => {
       return;
     }
 
-    const hitP = hitTestPerformer(sx, sy);
+    // Hit-test On-Canvas Transform Box Handles (Rotate ↻ & 4 Corner Stretch Handles) for 2+ selected!
+    if (
+      !isDrawingSnake &&
+      snakeChainIds.length < 2 &&
+      selectedPerformerIds.length >= 2
+    ) {
+      const selSetBox = new Set(selectedPerformerIds);
+      const selPerfs = performers.filter((p) => selSetBox.has(p.id));
+      const tBox = computeSelectionTransformBox(selPerfs, vp);
+      if (tBox) {
+        const distRot = Math.hypot(sx - tBox.rotateHandle.x, sy - tBox.rotateHandle.y);
+        if (distRot <= 14 + touchPad) {
+          pushHistorySnapshot();
+          dragRef.current = {
+            mode: 'transform-rotate',
+            startScreenX: sx,
+            startScreenY: sy,
+            startFieldX: fx,
+            startFieldY: fy,
+            origPanX: camera.panX,
+            origPanY: camera.panY,
+            origPositions: selPerfs.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+            transformCenterX: tBox.fieldCenterX,
+            transformCenterY: tBox.fieldCenterY,
+            transformScreenCenterX: tBox.centerX,
+            transformScreenCenterY: tBox.centerY,
+            transformStartAngle: Math.atan2(sy - tBox.centerY, sx - tBox.centerX),
+          };
+          setTransformReadout('0°');
+          return;
+        }
+        const hitCorner = tBox.corners.find((c) => Math.hypot(sx - c.x, sy - c.y) <= 11 + touchPad);
+        if (hitCorner) {
+          pushHistorySnapshot();
+          dragRef.current = {
+            mode: 'transform-scale',
+            startScreenX: sx,
+            startScreenY: sy,
+            startFieldX: fx,
+            startFieldY: fy,
+            origPanX: camera.panX,
+            origPanY: camera.panY,
+            origPositions: selPerfs.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+            transformCenterX: tBox.fieldCenterX,
+            transformCenterY: tBox.fieldCenterY,
+            transformScreenCenterX: tBox.centerX,
+            transformScreenCenterY: tBox.centerY,
+            transformStartDist: Math.max(12, Math.hypot(sx - tBox.centerX, sy - tBox.centerY)),
+          };
+          setTransformReadout('1.00×');
+          return;
+        }
+      }
+    }
+
+    const hitP = hitTestPerformer(sx, sy, touchPad);
     if (hitP) {
       // If a Snake Chain is active and you grab the HEAD (any performer in the first rank), pull the whole snake!
       const headRankIds = snakeChainIds.slice(0, Math.max(1, snakeWidth));
@@ -874,6 +1050,11 @@ export const FieldCanvas: React.FC = () => {
 
       pushHistorySnapshot();
       const selectedSet = new Set(nextSelected);
+      // Users can freely drag Pit / Stationary players to assign their fixed Pit position
+      // (movePerformers automatically syncs their fixed spot across ALL Sets so they never march between Sets!)
+      const movablePositions = performers
+        .filter((p) => selectedSet.has(p.id))
+        .map((p) => ({ id: p.id, x: p.x, y: p.y }));
       dragRef.current = {
         mode: 'performers',
         startScreenX: sx,
@@ -882,9 +1063,7 @@ export const FieldCanvas: React.FC = () => {
         startFieldY: fy,
         origPanX: camera.panX,
         origPanY: camera.panY,
-        origPositions: performers
-          .filter((p) => selectedSet.has(p.id))
-          .map((p) => ({ id: p.id, x: p.x, y: p.y })),
+        origPositions: movablePositions,
         waypointAutoChecked: false,
       };
       return;
@@ -909,6 +1088,41 @@ export const FieldCanvas: React.FC = () => {
       return;
     }
 
+    // Click any Front or Side Field Marker (10, 20, 30, 40, 50, 15..45, Side 0..45) to inspect its alignment line!
+    const fieldMarkers = getInteractiveFieldMarkers(venue);
+    const hitMarker = fieldMarkers.find((m) => {
+      const mp = projectPoint(m.x, m.y, vp);
+      return Math.hypot(sx - mp.sx, sy - mp.sy) <= 18 + touchPad;
+    });
+    if (hitMarker) {
+      setInspectedMarker((cur) => (cur?.id === hitMarker.id ? null : hitMarker));
+      dragRef.current.mode = 'none';
+      return;
+    }
+
+    // Dragging OUTSIDE the court automatically pans/glides the whole stadium map freely (no Hand tool needed!)
+    const ext = venue.extraSpace;
+    const isOutsideCourt =
+      fx < -(ext?.left ?? 0) - 1.5 ||
+      fx > venue.width + (ext?.right ?? 0) + 1.5 ||
+      fy < -(ext?.back ?? 0) - 1.5 ||
+      fy > venue.height + (ext?.front ?? 0) + 1.5;
+
+    if (isOutsideCourt) {
+      // Dragging outside the court smoothly glides/pans the entire map freely (no Hand tool needed!)
+      dragRef.current = {
+        mode: 'pan',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origPositions: [],
+      };
+      return;
+    }
+
     if (!e.shiftKey && !e.ctrlKey && !e.metaKey) clearSelection();
     dragRef.current = {
       mode: 'marquee',
@@ -924,13 +1138,46 @@ export const FieldCanvas: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (drag.mode === 'none') return;
-
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+
+    // Two-finger Pinch-to-Zoom & Pan on touchscreens
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+      if (activePointersRef.current.size === 2 && pinchRef.current) {
+        const pts = Array.from(activePointersRef.current.values());
+        const curDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const curMidX = (pts[0].x + pts[1].x) / 2;
+        const curMidY = (pts[0].y + pts[1].y) / 2;
+        const p0 = pinchRef.current;
+        const nextZoom = Math.max(0.45, Math.min(3.5, p0.origZoom * (curDist / p0.startDist)));
+        setCamera((c) => ({
+          ...c,
+          zoom: nextZoom,
+          panX: p0.origPanX + (curMidX - p0.startMidX),
+          panY: p0.origPanY + (curMidY - p0.startMidY),
+        }));
+        return;
+      }
+    }
+
+    const drag = dragRef.current;
+    if (drag.mode === 'none') return;
+
+    if (drag.mode === 'orbit') {
+      const dx = sx - drag.startScreenX;
+      const dy = sy - drag.startScreenY;
+      const nextYaw = (((drag.origOrbitYaw ?? 0) + dx * 0.38) % 360 + 360) % 360;
+      const nextTilt = Math.max(0, Math.min(1, (drag.origOrbitTilt ?? 1) + dy * 0.0038));
+      setCamera((c) => ({
+        ...c,
+        orbitYawDeg: nextYaw,
+        orbitTilt: nextTilt,
+      }));
+      return;
+    }
 
     if (drag.mode === 'pan') {
       setCamera((c) => ({
@@ -956,6 +1203,62 @@ export const FieldCanvas: React.FC = () => {
 
     if (drag.mode === 'snake-head') {
       pullSnakeHead(snapToLineX(fx), snapToLineY(fy));
+      return;
+    }
+
+    if (
+      drag.mode === 'transform-rotate' &&
+      drag.transformCenterX !== undefined &&
+      drag.transformCenterY !== undefined &&
+      drag.transformScreenCenterX !== undefined &&
+      drag.transformScreenCenterY !== undefined &&
+      drag.transformStartAngle !== undefined
+    ) {
+      const curAngle = Math.atan2(
+        sy - drag.transformScreenCenterY,
+        sx - drag.transformScreenCenterX
+      );
+      const deltaRad = curAngle - drag.transformStartAngle;
+      const deg = Math.round((deltaRad * 180) / Math.PI);
+      setTransformReadout(`${deg >= 0 ? `+${deg}` : deg}°`);
+      const cos = Math.cos(deltaRad);
+      const sin = Math.sin(deltaRad);
+      const cx = drag.transformCenterX;
+      const cy = drag.transformCenterY;
+      movePerformers(
+        drag.origPositions.map((orig) => {
+          const rx = orig.x - cx;
+          const ry = orig.y - cy;
+          return {
+            id: orig.id,
+            x: cx + rx * cos - ry * sin,
+            y: cy + rx * sin + ry * cos,
+          };
+        })
+      );
+      return;
+    }
+
+    if (
+      drag.mode === 'transform-scale' &&
+      drag.transformCenterX !== undefined &&
+      drag.transformCenterY !== undefined &&
+      drag.transformScreenCenterX !== undefined &&
+      drag.transformScreenCenterY !== undefined &&
+      drag.transformStartDist !== undefined
+    ) {
+      const curDist = Math.max(8, Math.hypot(sx - drag.transformScreenCenterX, sy - drag.transformScreenCenterY));
+      const factor = Math.max(0.35, Math.min(2.6, curDist / drag.transformStartDist));
+      setTransformReadout(`${factor.toFixed(2)}×`);
+      const cx = drag.transformCenterX;
+      const cy = drag.transformCenterY;
+      movePerformers(
+        drag.origPositions.map((orig) => ({
+          id: orig.id,
+          x: cx + (orig.x - cx) * factor,
+          y: cy + (orig.y - cy) * factor,
+        }))
+      );
       return;
     }
 
@@ -1051,6 +1354,11 @@ export const FieldCanvas: React.FC = () => {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+
     const drag = dragRef.current;
 
     if (drag.mode === 'snake') {
@@ -1092,6 +1400,7 @@ export const FieldCanvas: React.FC = () => {
     }
 
     dragRef.current.mode = 'none';
+    setTransformReadout(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -1099,10 +1408,10 @@ export const FieldCanvas: React.FC = () => {
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    const factor = e.deltaY < 0 ? 1.14 : 0.88;
     setCamera((c) => ({
       ...c,
-      zoom: Math.max(0.5, Math.min(3.0, c.zoom * factor)),
+      zoom: Math.max(0.45, Math.min(3.5, c.zoom * factor)),
     }));
   };
 
@@ -1150,7 +1459,8 @@ export const FieldCanvas: React.FC = () => {
     [sets, performers, drawFrame]
   );
 
-  const resetCamera = () => setCamera({ zoom: 1, panX: 0, panY: 0 });
+  const resetCamera = () =>
+    setCamera({ zoom: 1, panX: 0, panY: 0, orbitYawDeg: 0, orbitTilt: 1 });
 
   return (
     <div className="flex-1 flex flex-col min-h-0 px-4 sm:px-6 pb-4">
@@ -1211,6 +1521,21 @@ export const FieldCanvas: React.FC = () => {
                 <span>{strideStats.impossibleIds.length} Sprint Alert{strideStats.impossibleIds.length > 1 ? 's' : ''}</span>
               </button>
             )}
+
+            {/* Rehearsal Absent-Hole Indicator Pill */}
+            {(() => {
+              const absentIds = performers.filter((p) => p.isAbsent).map((p) => p.id);
+              if (absentIds.length === 0) return null;
+              return (
+                <button
+                  onClick={() => setSelectedPerformers(absentIds)}
+                  title="Students marked Absent today (shown as dashed HOLE markers). Click to select them."
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/40 hover:bg-amber-500 hover:text-black transition-colors cursor-pointer"
+                >
+                  <span>{absentIds.length} Absent Hole{absentIds.length > 1 ? 's' : ''}</span>
+                </button>
+              );
+            })()}
 
             {/* Live Active-Set Auto-Save / Sync Remarks Pill */}
             {syncStatus.isOpening ? (
@@ -1450,6 +1775,7 @@ export const FieldCanvas: React.FC = () => {
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
             onContextMenu={handleContextMenu}
             onWheel={handleWheel}
             className="w-full h-full block touch-none"
@@ -1460,6 +1786,66 @@ export const FieldCanvas: React.FC = () => {
 
           {/* Floating Choreography Studio Dock (Left) */}
           <ChoreoDock />
+
+          {/* Clicked Marker Alignment Inspector Pill (shows who is On Line ✓ vs Slightly Off + 1-Click Snap!) */}
+          {inspectedMarker && (() => {
+            const near = performers.filter(
+              (p) =>
+                Math.abs((inspectedMarker.axis === 'x' ? p.x : p.y) - inspectedMarker.coord) <= 4.0
+            );
+            const onLineCount = near.filter(
+              (p) =>
+                Math.abs((inspectedMarker.axis === 'x' ? p.x : p.y) - inspectedMarker.coord) <= 0.65
+            ).length;
+            const offLineList = near.filter(
+              (p) =>
+                Math.abs((inspectedMarker.axis === 'x' ? p.x : p.y) - inspectedMarker.coord) > 0.65 &&
+                !p.isStationary
+            );
+            return (
+              <div
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-35 px-3.5 py-1.5 rounded-full border-2 shadow-xl flex items-center gap-2.5 text-xs font-bold select-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: '#06b6d4',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span className="text-cyan-500 font-extrabold">📏 {inspectedMarker.label}</span>
+                <span className="text-emerald-500">{onLineCount} On Line ✓</span>
+                {offLineList.length > 0 && (
+                  <>
+                    <span className="text-amber-500">{offLineList.length} Slightly Off</span>
+                    <button
+                      onClick={() => {
+                        pushHistorySnapshot();
+                        movePerformers(
+                          offLineList.map((p) => ({
+                            id: p.id,
+                            x: inspectedMarker.axis === 'x' ? inspectedMarker.coord : p.x,
+                            y: inspectedMarker.axis === 'y' ? inspectedMarker.coord : p.y,
+                          }))
+                        );
+                        setCaptureToast(
+                          `Aligned ${offLineList.length} player(s) directly onto ${inspectedMarker.label}!`
+                        );
+                      }}
+                      className="px-2.5 py-0.5 rounded-full bg-cyan-500 text-black text-[11px] font-extrabold cursor-pointer hover:opacity-90"
+                    >
+                      Snap Near to Line
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={() => setInspectedMarker(null)}
+                  className="px-1.5 py-0.5 rounded-full border text-[10px] cursor-pointer hover:opacity-80"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })()}
 
           {/* Pending Formation Confirmation Card (Prevents accidental Set overwrites!) */}
           {pendingFormation && (
@@ -1753,6 +2139,19 @@ export const FieldCanvas: React.FC = () => {
             </button>
 
             <button
+              onClick={toggleGhostOnionSkin}
+              title="Ghost Onion-Skin: shows translucent silhouettes of Previous Set (cyan) & Next Set (violet) for easy alignment!"
+              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: showGhostOnionSkin ? '#0284c7' : 'transparent',
+                color: showGhostOnionSkin ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <Ghost className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ghost</span>
+            </button>
+
+            <button
               onClick={() => setShowResetWarning(true)}
               title="Reset current Set formation or entire show (opens confirmation card)"
               className="px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition-colors"
@@ -1795,8 +2194,8 @@ export const FieldCanvas: React.FC = () => {
               {Math.round(camera.zoom * 100)}%
             </span>
             <button
-              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(3.0, c.zoom * 1.18) }))}
-              title="Zoom In"
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(3.5, c.zoom * 1.2) }))}
+              title="Zoom In (enlarges players, lines & names!)"
               className="p-1.5 rounded-full hover:opacity-70 cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
