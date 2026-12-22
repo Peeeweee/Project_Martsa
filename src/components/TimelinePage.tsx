@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -29,7 +29,10 @@ import {
   type ViewportTransform,
 } from '../utils/stadiumRenderer';
 import { interpolatePerformersAcrossShow } from '../utils/transitions';
-import { DirectorPacketModal } from './DirectorPacketModal';
+
+const DirectorPacketModal = lazy(() =>
+  import('./DirectorPacketModal').then((m) => ({ default: m.DirectorPacketModal }))
+);
 import type {
   CameraAngleId,
   Performer,
@@ -112,6 +115,10 @@ export const TimelinePage: React.FC = () => {
   const audioInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const recordDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const mediaSrcMapRef = useRef<WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>>(
+    new WeakMap()
+  );
   const lastBeatRef = useRef<number>(-1);
 
   // Video recording (.webm)
@@ -205,6 +212,9 @@ export const TimelinePage: React.FC = () => {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.055);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      if (recordDestRef.current) {
+        gain.connect(recordDestRef.current);
+      }
       osc.start();
       osc.stop(ctx.currentTime + 0.06);
     } catch {
@@ -438,7 +448,7 @@ export const TimelinePage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, speed, loop, totalDuration, metronomeOn, isRecording]);
 
-  // Video Recording (.webm) via MediaRecorder API
+  // Video Recording (.webm) via MediaRecorder API — WITH Uploaded Music & Metronome Audio Mix!
   const handleToggleRecord = () => {
     if (isRecording) {
       recorderRef.current?.stop();
@@ -449,17 +459,54 @@ export const TimelinePage: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') return;
 
-    const stream = canvas.captureStream(30);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType });
+    const videoStream = canvas.captureStream(30);
+    const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+
+    // Mix uploaded MP3/WAV song & built-in BPM Metronome directly into the exported .webm!
+    if (audioRef.current || metronomeOn) {
+      try {
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioContext();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        const dest = ctx.createMediaStreamDestination();
+        recordDestRef.current = dest;
+
+        if (audioRef.current) {
+          let srcNode = mediaSrcMapRef.current.get(audioRef.current);
+          if (!srcNode) {
+            srcNode = ctx.createMediaElementSource(audioRef.current);
+            mediaSrcMapRef.current.set(audioRef.current, srcNode);
+            srcNode.connect(ctx.destination);
+          }
+          srcNode.connect(dest);
+        }
+        tracks.push(...dest.stream.getAudioTracks());
+      } catch {
+        recordDestRef.current = null;
+      }
+    }
+
+    const combinedStream = new MediaStream(tracks);
+    const hasAudio = combinedStream.getAudioTracks().length > 0;
+    const mimeType =
+      hasAudio && MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+        ? 'video/webm;codecs=vp9,opus'
+        : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+
+    const recorder = new MediaRecorder(combinedStream, { mimeType });
     recordedChunksRef.current = [];
 
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) recordedChunksRef.current.push(e.data);
     };
     recorder.onstop = () => {
+      recordDestRef.current = null;
       const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1298,10 +1345,14 @@ export const TimelinePage: React.FC = () => {
       </div>
 
       {/* Master Director Drill Packet (PDF / Print) Modal */}
-      <DirectorPacketModal
-        open={showDirectorPacket}
-        onClose={() => setShowDirectorPacket(false)}
-      />
+      {showDirectorPacket && (
+        <Suspense fallback={null}>
+          <DirectorPacketModal
+            open={showDirectorPacket}
+            onClose={() => setShowDirectorPacket(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
