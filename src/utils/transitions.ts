@@ -49,7 +49,8 @@ function evaluateLegPoint(
   legT: number,
   style: TransitionStyle,
   cx: number,
-  cy: number
+  cy: number,
+  systematicOrder: 'y-first' | 'x-first' = 'y-first'
 ): { x: number; y: number; travelAngle: number | null } {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -60,20 +61,35 @@ function evaluateLegPoint(
   let travelAngle: number | null = dist > 0.3 ? Math.atan2(dy, dx) : null;
 
   if (style === 'systematic' && dist > 0.3) {
-    // Systematic 90° L-step march: move strictly along Y first, then crisp 90° turn along X!
+    // Systematic 90° L-step march: either Y-first (Back/Front -> Side) or X-first (Side -> Back/Front)!
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
-    const split = absY / Math.max(0.0001, absX + absY);
-    if (legT <= split) {
-      const subT = split > 0.001 ? legT / split : 1;
-      x = x1;
-      y = y1 + dy * subT;
-      travelAngle = Math.abs(dy) > 0.2 ? Math.atan2(dy, 0) : travelAngle;
+    if (systematicOrder === 'x-first') {
+      const split = absX / Math.max(0.0001, absX + absY);
+      if (legT <= split) {
+        const subT = split > 0.001 ? legT / split : 1;
+        x = x1 + dx * subT;
+        y = y1;
+        travelAngle = Math.abs(dx) > 0.2 ? Math.atan2(0, dx) : travelAngle;
+      } else {
+        const subT = 1 - split > 0.001 ? (legT - split) / (1 - split) : 1;
+        x = x2;
+        y = y1 + dy * subT;
+        travelAngle = Math.abs(dy) > 0.2 ? Math.atan2(dy, 0) : travelAngle;
+      }
     } else {
-      const subT = 1 - split > 0.001 ? (legT - split) / (1 - split) : 1;
-      x = x1 + dx * subT;
-      y = y2;
-      travelAngle = Math.abs(dx) > 0.2 ? Math.atan2(0, dx) : travelAngle;
+      const split = absY / Math.max(0.0001, absX + absY);
+      if (legT <= split) {
+        const subT = split > 0.001 ? legT / split : 1;
+        x = x1;
+        y = y1 + dy * subT;
+        travelAngle = Math.abs(dy) > 0.2 ? Math.atan2(dy, 0) : travelAngle;
+      } else {
+        const subT = 1 - split > 0.001 ? (legT - split) / (1 - split) : 1;
+        x = x1 + dx * subT;
+        y = y2;
+        travelAngle = Math.abs(dx) > 0.2 ? Math.atan2(0, dx) : travelAngle;
+      }
     }
   } else if (style === 'arc' && dist > 0.5) {
     const nx = -dy / dist;
@@ -175,6 +191,7 @@ function interpolateSinglePerformer(
     x2: number;
     y2: number;
     style: TransitionStyle;
+    systematicOrder?: 'y-first' | 'x-first';
     len: number;
   }> = [];
 
@@ -183,14 +200,30 @@ function interpolateSinglePerformer(
   for (const wp of waypoints) {
     const len = legLength(curX, curY, wp.x, wp.y, wp.moveStyle);
     if (len > 0.25) {
-      legs.push({ x1: curX, y1: curY, x2: wp.x, y2: wp.y, style: wp.moveStyle, len });
+      legs.push({
+        x1: curX,
+        y1: curY,
+        x2: wp.x,
+        y2: wp.y,
+        style: wp.moveStyle,
+        systematicOrder: wp.systematicOrder,
+        len,
+      });
       curX = wp.x;
       curY = wp.y;
     }
   }
   const finalLen = legLength(curX, curY, b.x, b.y, effectiveStyle);
   if (finalLen > 0.25 || legs.length === 0) {
-    legs.push({ x1: curX, y1: curY, x2: b.x, y2: b.y, style: effectiveStyle, len: finalLen });
+    legs.push({
+      x1: curX,
+      y1: curY,
+      x2: b.x,
+      y2: b.y,
+      style: effectiveStyle,
+      systematicOrder: b.timing?.systematicOrder,
+      len: finalLen,
+    });
   }
 
   const totalLen = legs.reduce((s, l) => s + l.len, 0);
@@ -223,7 +256,8 @@ function interpolateSinglePerformer(
       legT,
       chosen.style,
       cx,
-      cy
+      cy,
+      chosen.systematicOrder ?? 'y-first'
     );
     x = res.x;
     y = res.y;
@@ -469,4 +503,80 @@ export function detectMidTransitionOverlaps(
     }
   }
   return hotspots;
+}
+
+/**
+ * 1-Click Crossing Auto-Solver:
+ * Finds pairs of performers whose paths between Set A -> Set B cross too closely
+ * (< minSpacing) mid-transition, and cleanly resolves them by:
+ * 1. Swapping target destinations if both players play the same instrument (instant uncross!).
+ * 2. Setting one player to Curved Arc + gentle stagger if different instruments!
+ */
+export function autoSolveCrossingsBetweenSets(
+  basePerformers: Performer[],
+  setA: DrillSet,
+  setB: DrillSet,
+  minSpacing = 1.75
+): {
+  updatedSetBPerformers: DrillSet['performers'];
+  fixedCount: number;
+} {
+  const perfMeta = new Map(basePerformers.map((p) => [p.id, p]));
+  const workingB = setB.performers.map((sp) => ({
+    ...sp,
+    timing: sp.timing ? { ...sp.timing } : undefined,
+  }));
+  const mapB = new Map(workingB.map((sp) => [sp.id, sp]));
+  const touched = new Set<string>();
+  let fixedCount = 0;
+
+  const samples = [0.25, 0.4, 0.5, 0.6, 0.75];
+  const tempSetB: DrillSet = { ...setB, performers: workingB };
+
+  for (const t of samples) {
+    const frame = interpolatePerformersBetweenSets(
+      basePerformers,
+      setA,
+      tempSetB,
+      t,
+      setB.transitionStyle
+    );
+    for (let i = 0; i < frame.length; i++) {
+      for (let j = i + 1; j < frame.length; j++) {
+        const pA = frame[i];
+        const pB = frame[j];
+        if (touched.has(pA.id) || touched.has(pB.id)) continue;
+        const d = Math.hypot(pA.x - pB.x, pA.y - pB.y);
+        if (d < minSpacing) {
+          const snapA = mapB.get(pA.id);
+          const snapB = mapB.get(pB.id);
+          const metaA = perfMeta.get(pA.id);
+          const metaB = perfMeta.get(pB.id);
+          if (!snapA || !snapB || !metaA || !metaB) continue;
+
+          if (metaA.instrumentId === metaB.instrumentId) {
+            // Same instrument: cleanly swap target spots to untangle the X-crossing!
+            const tmpX = snapA.x;
+            const tmpY = snapA.y;
+            const tmpAng = snapA.facingAngle;
+            snapA.x = snapB.x;
+            snapA.y = snapB.y;
+            snapA.facingAngle = snapB.facingAngle;
+            snapB.x = tmpX;
+            snapB.y = tmpY;
+            snapB.facingAngle = tmpAng;
+          } else {
+            // Different instruments: curve one around on an Arc + gently stagger timing!
+            snapA.moveStyle = 'arc';
+            snapB.timing = { ...(snapB.timing ?? {}), startFrac: 0.15, endFrac: 1 };
+          }
+          touched.add(pA.id);
+          touched.add(pB.id);
+          fixedCount++;
+        }
+      }
+    }
+  }
+
+  return { updatedSetBPerformers: workingB, fixedCount };
 }
