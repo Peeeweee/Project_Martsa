@@ -11,6 +11,8 @@ import {
   Repeat,
   FastForward,
   Star,
+  UserX,
+  Pin,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import type { TransitionStyle } from '../types/band';
@@ -71,6 +73,10 @@ export const SelectionMovementBar: React.FC<Props> = ({
     setPerformersMoveStyle,
     setPerformersAction,
     setPerformersTiming,
+    togglePerformersAbsent,
+    togglePerformersStationary,
+    placeStationaryPerformersInZone,
+    arrangePitSectionLayout,
     createCustomSquad,
     addWaypointForPerformers,
     popLastWaypointForPerformers,
@@ -125,6 +131,9 @@ export const SelectionMovementBar: React.FC<Props> = ({
     : isSlideLocked
     ? 'Slide / Crab Lock'
     : 'Timing / Loop / Skip';
+
+  const allAbsent = selectedList.every((p) => p.isAbsent);
+  const allStationary = selectedList.every((p) => p.isStationary);
 
   return (
     <div
@@ -213,6 +222,29 @@ export const SelectionMovementBar: React.FC<Props> = ({
           );
         })}
       </div>
+
+      {/* 1-Click Flip L-Turn Order when Systematic 90° is active (Back/Front First vs Left/Right First!) */}
+      {firstStyle === 'systematic' && (() => {
+        const isXFirst = selectedList[0]?.currentTiming?.systematicOrder === 'x-first';
+        return (
+          <button
+            onClick={() =>
+              setPerformersTiming(selectedPerformerIds, {
+                systematicOrder: isXFirst ? undefined : 'x-first',
+              })
+            }
+            title="Flip the 90° L-turn corner: switch between Back/Front first or Left/Right first!"
+            className="px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: isXFirst ? 'rgba(14, 165, 233, 0.16)' : 'var(--bg-card)',
+              borderColor: isXFirst ? '#0284c7' : 'var(--border-strong)',
+              color: isXFirst ? '#0284c7' : 'var(--text-primary)',
+            }}
+          >
+            {isXFirst ? '↔ Side → ↕ Back/Front' : '↕ Back/Front → ↔ Side'}
+          </button>
+        );
+      })()}
 
       {/* Quick Action / Cue Selector */}
       <label
@@ -612,6 +644,101 @@ export const SelectionMovementBar: React.FC<Props> = ({
           <span>Save Squad</span>
         </button>
       )}
+
+      {/* Stationary Front Pit Lock (keeps Marimba / Table Lyre / Drumset fixed during whole-band shapes!) */}
+      <button
+        onClick={() => togglePerformersStationary(selectedPerformerIds)}
+        title="Stationary Lock: keeps these players fixed in place so they cannot be accidentally dragged or moved by whole-band shapes!"
+        className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+        style={{
+          backgroundColor: allStationary ? '#06b6d4' : 'transparent',
+          borderColor: allStationary ? '#0e7490' : 'var(--border-color)',
+          color: allStationary ? '#09090b' : 'var(--text-secondary)',
+        }}
+      >
+        <Pin className="w-3 h-3" />
+        <span>{allStationary ? '🔒 Locked ✓' : 'Lock / Pit'}</span>
+      </button>
+
+      {/* Quick Stationary Zone Placement (Front Pit / Back Stage / Left / Right) when locked! */}
+      {allStationary && (
+        <div
+          className="flex items-center gap-0.5 p-0.5 rounded-full border text-[10px] font-bold"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: '#06b6d4' }}
+          title="Move these stationary instruments to Front Pit, Back Stage, Left Wing, or Right Wing"
+        >
+          {(
+            [
+              ['front', 'Front Pit'],
+              ['back', 'Back'],
+              ['left', 'L'],
+              ['right', 'R'],
+            ] as const
+          ).map(([z, lbl]) => {
+            const active = (selectedList[0]?.stationaryZone ?? 'front') === z;
+            return (
+              <button
+                key={z}
+                onClick={() => placeStationaryPerformersInZone(selectedPerformerIds, z)}
+                className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? '#06b6d4' : 'transparent',
+                  color: active ? '#09090b' : 'var(--text-secondary)',
+                }}
+              >
+                {lbl}
+              </button>
+            );
+          })}
+          <span className="w-px h-3 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const val = e.target.value as '1-row' | '2-row' | 'arc' | '2-row-arc' | 'split-aisle' | '';
+              if (!val) return;
+              const z = selectedList[0]?.stationaryZone === 'back' ? 'back' : 'front';
+              arrangePitSectionLayout(val, z, 'normal');
+              e.target.value = '';
+            }}
+            className="bg-transparent outline-none cursor-pointer px-1 text-[10px] font-extrabold text-cyan-500"
+            title="Apply a 1-click Pit Section arrangement to all stationary Pit instruments!"
+          >
+            <option value="" disabled style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              Pit Layout ▾
+            </option>
+            <option value="1-row" style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              1-Row Straight
+            </option>
+            <option value="2-row" style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              2-Row Parallel
+            </option>
+            <option value="arc" style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              Curved Arc
+            </option>
+            <option value="2-row-arc" style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              2-Row Arc (DLC)
+            </option>
+            <option value="split-aisle" style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              Split Center Aisle
+            </option>
+          </select>
+        </div>
+      )}
+
+      {/* Rehearsal Attendance: Mark Absent (Hole) / Present Toggle */}
+      <button
+        onClick={() => togglePerformersAbsent(selectedPerformerIds)}
+        title="Rehearsal Attendance: mark absent today so they show as a dashed HOLE on stage without deleting their drill!"
+        className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+        style={{
+          backgroundColor: allAbsent ? '#f59e0b' : 'transparent',
+          borderColor: allAbsent ? '#b45309' : 'var(--border-color)',
+          color: allAbsent ? '#09090b' : 'var(--text-secondary)',
+        }}
+      >
+        <UserX className="w-3 h-3" />
+        <span>{allAbsent ? 'Absent Hole ✓' : 'Absent'}</span>
+      </button>
 
       {/* Deselect */}
       <button
