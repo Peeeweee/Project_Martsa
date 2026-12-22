@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Play,
   Square,
@@ -8,9 +8,15 @@ import {
   Plus,
   ArrowRight,
   AlertTriangle,
+  Copy,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { detectMidTransitionOverlaps } from '../utils/transitions';
+import type { DrillSet } from '../types/band';
 
 interface Props {
   previewingPairIdx: number | null;
@@ -30,7 +36,99 @@ export const StageSetStrip: React.FC<Props> = ({
   onStopPreview,
   onAddNextSet,
 }) => {
-  const { sets, activeSetId, performers, selectActiveSet, deleteSet } = useBandStore();
+  const {
+    sets,
+    activeSetId,
+    performers,
+    selectActiveSet,
+    updateSet,
+    deleteSet,
+    duplicateSet,
+    insertSetAfter,
+    moveSetOrder,
+    autoFixActiveSetCrossings,
+  } = useBandStore();
+
+  // Edit Set Warning Notifier -> Single-Surface Edit Form OR Full Formation Edit Mode on Stage!
+  const [editModal, setEditModal] = useState<{
+    set: DrillSet;
+    index: number;
+    step: 'confirm' | 'form';
+    name: string;
+    counts: number;
+    bpm: number;
+    holdSeconds: number;
+    notes: string;
+  } | null>(null);
+
+  // Live "Editing Set Formation" backup so users can freely edit the ENTIRE formation,
+  // then click "✓ Save Changes" OR "↩ Discard & Revert" back to the exact original Set!
+  const [formationEditSession, setFormationEditSession] = useState<{
+    setId: string;
+    setName: string;
+    backup: DrillSet;
+  } | null>(null);
+
+  const openEditNotifier = (s: DrillSet, index: number) => {
+    setEditModal({
+      set: s,
+      index,
+      step: 'confirm',
+      name: s.name,
+      counts: s.counts,
+      bpm: s.bpm,
+      holdSeconds: s.holdSeconds,
+      notes: s.notes ?? '',
+    });
+  };
+
+  const handleStartFullFormationEdit = () => {
+    if (!editModal) return;
+    const backupCopy: DrillSet = JSON.parse(JSON.stringify(editModal.set));
+    selectActiveSet(editModal.set.id);
+    setFormationEditSession({
+      setId: editModal.set.id,
+      setName: editModal.set.name,
+      backup: backupCopy,
+    });
+    setEditModal(null);
+  };
+
+  const handleDiscardFormationEdit = () => {
+    if (!formationEditSession) return;
+    const { setId, backup } = formationEditSession;
+    updateSet(setId, {
+      name: backup.name,
+      counts: backup.counts,
+      bpm: backup.bpm,
+      durationSeconds: backup.durationSeconds,
+      holdSeconds: backup.holdSeconds,
+      notes: backup.notes,
+      performers: backup.performers,
+      props: backup.props,
+    });
+    selectActiveSet(setId);
+    setFormationEditSession(null);
+  };
+
+  const handleSaveEditedSet = () => {
+    if (!editModal) return;
+    const cleanName = editModal.name.trim() || editModal.set.name;
+    const safeBpm = Math.max(40, Math.min(240, Number(editModal.bpm) || 120));
+    const safeCounts = Math.max(1, Math.min(128, Number(editModal.counts) || 8));
+    const safeHold = Math.max(0, Math.min(30, Number(editModal.holdSeconds) || 0));
+    const durationSeconds = Number(((safeCounts * 60) / safeBpm).toFixed(2));
+    updateSet(editModal.set.id, {
+      name: cleanName,
+      counts: safeCounts,
+      bpm: safeBpm,
+      durationSeconds,
+      holdSeconds: safeHold,
+      notes: editModal.notes.trim(),
+    });
+    selectActiveSet(editModal.set.id);
+    setEditModal(null);
+  };
 
   const activeIdx = useMemo(() => {
     const idx = sets.findIndex((s) => s.id === activeSetId);
@@ -97,10 +195,14 @@ export const StageSetStrip: React.FC<Props> = ({
           return (
             <React.Fragment key={s.id}>
               {idx > 0 && (
-                <ArrowRight
-                  className="w-3.5 h-3.5 shrink-0 opacity-40"
-                  style={{ color: 'var(--text-secondary)' }}
-                />
+                <button
+                  onClick={() => insertSetAfter(sets[idx - 1].id)}
+                  title={`Insert a new transition Set between ${sets[idx - 1].name} and ${s.name}`}
+                  className="group flex items-center justify-center w-5 h-5 rounded-full hover:bg-emerald-500/20 text-emerald-500 transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5 opacity-45 group-hover:hidden" style={{ color: 'var(--text-secondary)' }} />
+                  <Plus className="w-3.5 h-3.5 hidden group-hover:block" />
+                </button>
               )}
 
               <div
@@ -129,6 +231,44 @@ export const StageSetStrip: React.FC<Props> = ({
                   <span title={`All players done for ${s.name}`}>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   </span>
+                )}
+                {/* Edit Button on EVERY Set (opens Warning Notifier Card first!) */}
+                <button
+                  onClick={() => openEditNotifier(s, idx)}
+                  title={`Edit ${s.name} (Name, Counts, BPM, Notes & Formation)`}
+                  className="p-0.5 rounded hover:bg-amber-500/20 text-amber-500 cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+                {/* Quick Set Actions on the Active Set: Reorder ←/→ & Duplicate */}
+                {isActive && (
+                  <div className="flex items-center gap-0.5 pl-0.5 border-l border-current/20">
+                    {!isOpening && idx > 1 && (
+                      <button
+                        onClick={() => moveSetOrder(s.id, 'left')}
+                        title="Move Set earlier in the show"
+                        className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3 h-3" />
+                      </button>
+                    )}
+                    {!isOpening && idx < sets.length - 1 && (
+                      <button
+                        onClick={() => moveSetOrder(s.id, 'right')}
+                        title="Move Set later in the show"
+                        className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                      >
+                        <ChevronRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => duplicateSet(s.id)}
+                      title={`Duplicate ${s.name}`}
+                      className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  </div>
                 )}
                 {!isOpening && (
                   <button
@@ -162,13 +302,14 @@ export const StageSetStrip: React.FC<Props> = ({
       {activeIdx > 0 && (
         <div className="flex items-center gap-2 shrink-0">
           {activeTransitionOverlaps > 0 && (
-            <span
-              title={`${activeTransitionOverlaps} spots where players cross paths while walking into ${sets[activeIdx].name}`}
-              className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/12 text-red-500 border border-red-500/30"
+            <button
+              onClick={() => autoFixActiveSetCrossings()}
+              title={`${activeTransitionOverlaps} path crossings detected into ${sets[activeIdx].name}. Click to auto-untangle by swapping same-instrument paths or curving around!`}
+              className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
             >
               <AlertTriangle className="w-3 h-3" />
-              {activeTransitionOverlaps} Crossings
-            </span>
+              <span>{activeTransitionOverlaps} Crossings · Auto-Fix</span>
+            </button>
           )}
           <button
             onClick={() =>
@@ -199,6 +340,299 @@ export const StageSetStrip: React.FC<Props> = ({
           </button>
         </div>
       )}
+      {/* Edit Set Warning Notifier & Editor UI Card (Single-Surface, Airy Frosted Backdrop) */}
+      {editModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+          onClick={() => setEditModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 p-6 shadow-2xl space-y-4"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: editModal.step === 'confirm' ? '#f59e0b' : 'var(--border-strong)',
+              boxShadow:
+                editModal.step === 'confirm'
+                  ? '6px 6px 0px 0px #f59e0b'
+                  : '6px 6px 0px 0px rgba(0,0,0,0.22)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {editModal.step === 'confirm' ? (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-500 shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
+                        EDIT SET WARNING
+                      </div>
+                      <h3 className="text-base font-extrabold">
+                        Edit &ldquo;{editModal.set.name}&rdquo;?
+                      </h3>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setEditModal(null)}
+                    className="p-1.5 rounded-full border cursor-pointer"
+                    style={{ borderColor: 'var(--border-color)' }}
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div
+                  className="p-3.5 rounded-2xl border text-xs leading-relaxed space-y-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <p>
+                    You are about to edit <strong style={{ color: 'var(--text-primary)' }}>{editModal.set.name}</strong>{' '}
+                    (Set {editModal.index + 1} of {sets.length}).
+                  </p>
+                  <p>
+                    Changing this Set&apos;s formation, counts, or BPM may also change how players march into{' '}
+                    {editModal.index < sets.length - 1 ? (
+                      <strong style={{ color: 'var(--text-primary)' }}>{sets[editModal.index + 1].name}</strong>
+                    ) : (
+                      'this ending spot'
+                    )}
+                    . Are you sure you want to edit it?
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-2 pt-1">
+                  <button
+                    onClick={handleStartFullFormationEdit}
+                    className="btn-tactile w-full px-4 py-2.5 rounded-2xl text-xs font-extrabold border-2 bg-emerald-500 text-white cursor-pointer flex items-center justify-center gap-1.5"
+                    style={{ borderColor: '#065f46' }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Entire Formation on Stage (Drag, Shapes &amp; Moves)</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => setEditModal(null)}
+                      className="px-3 py-2 rounded-2xl border text-xs font-bold cursor-pointer hover:opacity-80"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-strong)',
+                      }}
+                    >
+                      Cancel · Keep Safe
+                    </button>
+                    <button
+                      onClick={() => setEditModal({ ...editModal, step: 'form' })}
+                      className="btn-tactile px-3 py-2 rounded-2xl text-xs font-extrabold border bg-amber-500 text-black cursor-pointer"
+                      style={{ borderColor: '#b45309' }}
+                    >
+                      Edit Name / BPM / Notes
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-sky-500">
+                      EDITING SET {editModal.index + 1} OF {sets.length}
+                    </div>
+                    <h3 className="text-base font-extrabold">{editModal.set.name}</h3>
+                  </div>
+                  <button
+                    onClick={() => setEditModal(null)}
+                    className="p-1.5 rounded-full border cursor-pointer"
+                    style={{ borderColor: 'var(--border-color)' }}
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-left">
+                  <label className="block space-y-1">
+                    <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                      Set Name
+                    </span>
+                    <input
+                      type="text"
+                      value={editModal.name}
+                      onChange={(e) => setEditModal({ ...editModal, name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border text-xs font-bold outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-strong)',
+                      }}
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block space-y-1">
+                      <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                        Counts
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={128}
+                        value={editModal.counts}
+                        onChange={(e) =>
+                          setEditModal({ ...editModal, counts: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border text-xs font-bold outline-none"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                        }}
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                        BPM
+                      </span>
+                      <input
+                        type="number"
+                        min={40}
+                        max={240}
+                        value={editModal.bpm}
+                        onChange={(e) =>
+                          setEditModal({ ...editModal, bpm: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border text-xs font-bold outline-none"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                        }}
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                        Hold (sec)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        step={0.5}
+                        value={editModal.holdSeconds}
+                        onChange={(e) =>
+                          setEditModal({ ...editModal, holdSeconds: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border text-xs font-bold outline-none"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                      Director Cue / Note
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="e.g. Horns snap up on count 8..."
+                      value={editModal.notes}
+                      onChange={(e) => setEditModal({ ...editModal, notes: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-color)',
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    onClick={() => setEditModal(null)}
+                    className="px-4 py-2 rounded-full border text-xs font-bold cursor-pointer hover:opacity-80"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveEditedSet}
+                    className="btn-tactile px-4 py-2 rounded-full text-xs font-extrabold border bg-emerald-500 text-white cursor-pointer"
+                    style={{ borderColor: '#065f46' }}
+                  >
+                    Save &amp; Edit on Stage
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {/* Active Full-Formation Edit Mode Floating Banner (Save Changes OR Discard & Revert!) */}
+      {formationEditSession && (() => {
+        const curSet = sets.find((s) => s.id === formationEditSession.setId);
+        const curIdx = sets.findIndex((s) => s.id === formationEditSession.setId);
+        return (
+          <div
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full border-2 shadow-2xl flex flex-wrap items-center justify-center gap-2 text-xs font-bold select-none"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: '#f59e0b',
+              boxShadow: '4px 5px 0px 0px #f59e0b',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span>
+              Editing <strong>{curSet?.name ?? formationEditSession.setName}</strong> — move players, apply shapes, or change styles freely!
+            </span>
+            {curSet && (
+              <button
+                onClick={() =>
+                  setEditModal({
+                    set: curSet,
+                    index: Math.max(0, curIdx),
+                    step: 'form',
+                    name: curSet.name,
+                    counts: curSet.counts,
+                    bpm: curSet.bpm,
+                    holdSeconds: curSet.holdSeconds,
+                    notes: curSet.notes ?? '',
+                  })
+                }
+                className="px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-80"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+              >
+                ⚙ Name / BPM / Notes
+              </button>
+            )}
+            <button
+              onClick={() => setFormationEditSession(null)}
+              className="btn-tactile px-3 py-1 rounded-full bg-emerald-500 text-white border text-[11px] font-extrabold cursor-pointer"
+              style={{ borderColor: '#065f46' }}
+            >
+              ✓ Save Updates
+            </button>
+            <button
+              onClick={handleDiscardFormationEdit}
+              className="px-3 py-1 rounded-full border text-[11px] font-bold text-rose-500 border-rose-500/40 hover:bg-rose-500/15 cursor-pointer"
+            >
+              ↩ Discard &amp; Revert
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 };
