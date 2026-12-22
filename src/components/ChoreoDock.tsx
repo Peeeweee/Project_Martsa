@@ -135,7 +135,8 @@ export const ChoreoDock: React.FC = () => {
   });
 
   const targetPerformers = useMemo(() => {
-    if (selectedPerformerIds.length === 0) return performers;
+    // Whole-band shapes automatically protect Stationary Front Pit players (Marimba / Table Lyre)!
+    if (selectedPerformerIds.length === 0) return performers.filter((p) => !p.isStationary);
     const selSet = new Set(selectedPerformerIds);
     return performers.filter((p) => selSet.has(p.id));
   }, [performers, selectedPerformerIds]);
