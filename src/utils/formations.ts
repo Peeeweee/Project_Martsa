@@ -653,14 +653,26 @@ export function detectCollisions(
 }
 
 /**
- * One-click Auto-Fix Collisions: gently nudges overlapping performers apart so everyone has safe marching room.
+ * One-click Auto-Fix Collisions: gently nudges overlapping marching performers apart
+ * while NEVER touching Stationary Pit instruments (Marimba, Table Lyre, Drumset)
+ * and respecting Extra Space (Front Pit, Back Backdrop & Side Wings)!
  */
 export function resolveCollisions(
   performers: Performer[],
   venue: VenueConfig,
   minSpacing = 2.2
 ): Array<{ id: string; x: number; y: number }> {
-  const pts = performers.map((p) => ({ id: p.id, x: p.x, y: p.y }));
+  const extra = venue.extraSpace;
+  const minX = -(extra?.left ?? 0) + 2;
+  const maxX = venue.width + (extra?.right ?? 0) - 2;
+  const minY = -(extra?.back ?? 0) + 2;
+  const maxY = venue.height + (extra?.front ?? 0) - 2;
+
+  // Only resolve overlaps among non-stationary marching performers (leave Stationary Pit untouched!)
+  const pts = performers
+    .filter((p) => !p.isStationary)
+    .map((p) => ({ id: p.id, x: p.x, y: p.y, moved: false }));
+
   for (let iter = 0; iter < 6; iter++) {
     for (let i = 0; i < pts.length; i++) {
       for (let j = i + 1; j < pts.length; j++) {
@@ -674,14 +686,19 @@ export function resolveCollisions(
           pts[i].y -= Math.sin(angle) * push;
           pts[j].x += Math.cos(angle) * push;
           pts[j].y += Math.sin(angle) * push;
+          pts[i].moved = true;
+          pts[j].moved = true;
         }
       }
     }
   }
-  return pts.map((p) => {
-    const c = clampToVenue(p.x, p.y, venue);
-    return { id: p.id, x: c.x, y: c.y };
-  });
+  return pts
+    .filter((p) => p.moved)
+    .map((p) => ({
+      id: p.id,
+      x: Number(clamp(p.x, minX, maxX).toFixed(2)),
+      y: Number(clamp(p.y, minY, maxY).toFixed(2)),
+    }));
 }
 
 /**
