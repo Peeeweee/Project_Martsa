@@ -27,12 +27,16 @@ export interface InstrumentDefinition {
   shape: NodeShape;
   symbol: string;
   isCustom?: boolean;
+  /** Stationary Front/Back Ensemble instruments (Marimba, Table Lyre, Drumset, Glockenspiel) stay fixed during whole-band shapes! */
+  isStationary?: boolean;
+  defaultStationaryZone?: 'front' | 'back' | 'left' | 'right';
 }
 
 export interface PathWaypoint {
   x: number;
   y: number;
   moveStyle: TransitionStyle;
+  systematicOrder?: 'y-first' | 'x-first';
 }
 
 export interface MoveTimingConfig {
@@ -48,6 +52,8 @@ export interface MoveTimingConfig {
   skipSet?: boolean;
   /** Lock Horn Facing (Slide / Crab Step): legs march along the path while upper body & horn stay locked to facingAngle (e.g., Front Press Box)! */
   lockHornFacing?: boolean;
+  /** Systematic 90° L-turn order: 'y-first' = Back/Front first then Left/Right (default); 'x-first' = Left/Right first then Back/Front! */
+  systematicOrder?: 'y-first' | 'x-first';
 }
 
 export interface Performer {
@@ -64,6 +70,9 @@ export interface Performer {
   currentMoveStyle?: TransitionStyle; // optional per-player transition override
   currentWaypoints?: PathWaypoint[]; // multi-leg chained moves inside a single Set
   currentTiming?: MoveTimingConfig; // per-player start/end timing, loop, or skip-to-rejoin
+  isAbsent?: boolean; // Rehearsal Attendance: dims player into a dashed "ABSENT HOLE" without deleting their drill!
+  isStationary?: boolean; // Stationary Front Pit / Fixed Spot (e.g., Marimba, Table Lyre, Drumset) — stays locked during whole-band shapes!
+  stationaryZone?: 'front' | 'back' | 'left' | 'right';
 }
 
 export type PropType = 'backdrop' | 'podium' | 'arch' | 'banner' | 'cart' | 'custom';
@@ -98,6 +107,21 @@ export interface VenueMarkersConfig {
   sideMarkerStep: number;
   showHashes: boolean;
   showCenterMark: boolean;
+  /** Physical 2.5D marker element style at each sideline marker (Painted, Yard Tent like 10/20/30, Sports Disc Cone, or Pylon) */
+  markerStyle?: 'painted' | 'tent' | 'cone' | 'pylon';
+  /** Custom color for Tent / Cone / Pylon marker elements */
+  markerElementColor?: string;
+  /** Distinct Center (50 / middle) marker style (e.g. Tall Traffic Cone so everyone spots the exact center!) */
+  centerMarkerStyle?: 'same' | 'tall-cone' | 'tent' | 'cone' | 'pylon';
+  /** Custom color for the Center marker (e.g., High-Vis Orange, Neon Green, Yellow, Pink) */
+  centerMarkerColor?: string;
+}
+
+export interface VenueExtraSpace {
+  front: number; // Front Pit space outside the 0 sideline (Marimba / Table Lyre)
+  back: number;  // Back Backdrop & Staging space behind the back sideline
+  left: number;  // Left Wing staging / prop entry space
+  right: number; // Right Wing staging / prop entry space
 }
 
 export interface VenueConfig {
@@ -106,6 +130,7 @@ export interface VenueConfig {
   height: number;
   unitLabel: string;
   markers: VenueMarkersConfig;
+  extraSpace?: VenueExtraSpace;
 }
 
 export interface UniformColors {
