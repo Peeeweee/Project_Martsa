@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
-import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen } from 'lucide-react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
-import { DrillsManagerModal } from './DrillsManagerModal';
 import { JiggyMartsaDrumIcon } from './JiggyIcons';
+
+const DrillsManagerModal = lazy(() =>
+  import('./DrillsManagerModal').then((m) => ({ default: m.DrillsManagerModal }))
+);
 import { MiniFieldPreview } from './MiniFieldPreview';
 import { MiniUniformPreview } from './MiniUniformPreview';
 import {
@@ -25,14 +28,19 @@ export const TopBar: React.FC = () => {
   const {
     activeStep,
     setActiveStep,
+    showName,
+    activeDrillId,
+    activeDrillPurpose,
     performers,
     props,
     sets,
     savedDrills,
+    saveCurrentDrillToLibrary,
     venue,
     setVenueType,
     setCustomVenueSize,
     updateVenueMarkers,
+    updateVenueExtraSpace,
     uniformColors,
     setUniformColors,
     uiTheme,
@@ -47,8 +55,45 @@ export const TopBar: React.FC = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDrillsModal, setShowDrillsModal] = useState(false);
+  const [showSaveConfirm, setShowSaveConfirm] = useState(false);
+  const [showLeaveStageWarn, setShowLeaveStageWarn] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [saveCopyName, setSaveCopyName] = useState('');
+  const [installPromptEvent, setInstallPromptEvent] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
   const isDark = UI_THEMES[uiTheme]?.isDark ?? false;
   const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
+
+  // Listen for browser's PWA "Install App" prompt (Android, Chrome, Edge, Desktop)
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        }
+      );
+    };
+    const installedHandler = () => setInstallPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', handler);
+    window.addEventListener('appinstalled', installedHandler);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+      window.removeEventListener('appinstalled', installedHandler);
+    };
+  }, []);
+
+  const handleInstallPWA = async () => {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+    }
+  };
 
   return (
     <>
@@ -89,6 +134,27 @@ export const TopBar: React.FC = () => {
             )}
           </button>
 
+          <button
+            onClick={() => {
+              setSaveCopyName(`${showName} (Copy)`);
+              setShowSaveConfirm(true);
+            }}
+            title={`Secure Save — verify target drill file ("${showName}") before saving`}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer hover:opacity-90 shrink-0 transition-colors"
+            style={{
+              backgroundColor: saveToast ? '#10b981' : 'var(--bg-panel)',
+              borderColor: saveToast ? '#065f46' : 'var(--border-strong)',
+              color: saveToast ? '#ffffff' : 'var(--text-primary)',
+            }}
+          >
+            {saveToast ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <Save className="w-3.5 h-3.5 text-emerald-500" />
+            )}
+            <span>{saveToast ? 'Saved!' : 'Save'}</span>
+          </button>
+
           <span
             className="hidden xl:inline-block font-mono-meta text-[11px] tracking-wider uppercase"
             style={{ color: 'var(--text-secondary)' }}
@@ -104,7 +170,13 @@ export const TopBar: React.FC = () => {
             return (
               <button
                 key={step.id}
-                onClick={() => setActiveStep(step.id)}
+                onClick={() => {
+                  if (activeStep === 'stage' && step.id === 'roster') {
+                    setShowLeaveStageWarn(true);
+                    return;
+                  }
+                  setActiveStep(step.id);
+                }}
                 className="px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap border"
                 style={{
                   backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
@@ -129,8 +201,24 @@ export const TopBar: React.FC = () => {
           })}
         </nav>
 
-        {/* Right: Quick Guide (?) + Dark/Light Pill + Venue & Themes Pill */}
+        {/* Right: Install PWA + Quick Guide (?) + Dark/Light Pill + Venue & Themes Pill */}
         <div className="flex items-center gap-2 shrink-0">
+          {installPromptEvent && (
+            <button
+              onClick={handleInstallPWA}
+              title="Install Martsa! as an Offline App on your phone, tablet, or computer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer transition-colors"
+              style={{
+                backgroundColor: '#10b981',
+                borderColor: '#065f46',
+                color: '#ffffff',
+              }}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Install App</span>
+            </button>
+          )}
+
           <button
             onClick={() => setShowGuide(true)}
             title="15-Second Quick Guide"
@@ -341,6 +429,129 @@ export const TopBar: React.FC = () => {
                     </label>
                   </div>
                 )}
+
+                {/* Extra Competition Stage Space (Front Pit, Back Backdrop & Side Wings!) */}
+                {(() => {
+                  const extra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+                  return (
+                    <div
+                      className="mt-3 p-3.5 rounded-2xl border space-y-2.5"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div>
+                          <div className="text-xs font-extrabold">
+                            Extra Competition Space (Front Pit, Backdrops &amp; Wings)
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            Extend the floor outside the markers for stationary Marimba/Table Lyre, large Backdrops, or prop entry.
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => updateVenueExtraSpace({ front: 0, back: 0, left: 0, right: 0 })}
+                            className="px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer hover:opacity-80"
+                            style={{ borderColor: 'var(--border-color)' }}
+                          >
+                            None
+                          </button>
+                          <button
+                            onClick={() => updateVenueExtraSpace({ front: 12, back: 12, left: 0, right: 0 })}
+                            className="px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35"
+                          >
+                            Pit + Backdrop
+                          </button>
+                          <button
+                            onClick={() => updateVenueExtraSpace({ front: 14, back: 16, left: 10, right: 10 })}
+                            className="px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/35"
+                          >
+                            Full Arena
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                        {/* Front Pit Space */}
+                        <div className="space-y-1">
+                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                            Front Pit (Outside 0)
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[0, 8, 14, 20].map((val) => {
+                              const active = extra.front === val;
+                              return (
+                                <button
+                                  key={val}
+                                  onClick={() => updateVenueExtraSpace({ front: val })}
+                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  style={{
+                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
+                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                  }}
+                                >
+                                  {val === 0 ? 'Off' : `+${val}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Back Backdrop Space */}
+                        <div className="space-y-1">
+                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                            Back Backdrop Space
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[0, 8, 16, 24].map((val) => {
+                              const active = extra.back === val;
+                              return (
+                                <button
+                                  key={val}
+                                  onClick={() => updateVenueExtraSpace({ back: val })}
+                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  style={{
+                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
+                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                  }}
+                                >
+                                  {val === 0 ? 'Off' : `+${val}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Left & Right Wings */}
+                        <div className="space-y-1">
+                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                            Side Wings (L &amp; R)
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[0, 8, 14, 20].map((val) => {
+                              const active = extra.left === val && extra.right === val;
+                              return (
+                                <button
+                                  key={val}
+                                  onClick={() => updateVenueExtraSpace({ left: val, right: val })}
+                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  style={{
+                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
+                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                  }}
+                                >
+                                  {val === 0 ? 'Off' : `+${val}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
                 </div>
               </div>
 
@@ -569,6 +780,170 @@ export const TopBar: React.FC = () => {
                       />
                     </label>
                   )}
+
+                  {/* 5. Physical 2.5D Field Marker Element Style & Color (Yard Tent, Disc Cone, Pylon, or Painted!) */}
+                  <div className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--border-color)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                        Sideline Marker Element (Click any marker on Stage to inspect alignment!)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'painted', label: 'Painted' },
+                          { id: 'tent', label: 'Yard Tent' },
+                          { id: 'cone', label: 'Disc Cone' },
+                          { id: 'pylon', label: 'Pylon' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (markers.markerStyle ?? 'painted') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            onClick={() =>
+                              updateVenueMarkers({
+                                markerStyle: opt.id,
+                                markerElementColor:
+                                  markers.markerElementColor ||
+                                  (opt.id === 'tent'
+                                    ? '#111827'
+                                    : opt.id === 'cone'
+                                      ? '#facc15'
+                                      : '#f97316'),
+                              })
+                            }
+                            className="px-2 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                              color: active ? 'var(--accent-text)' : 'var(--text-primary)',
+                              borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(markers.markerStyle ?? 'painted') !== 'painted' && (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                          Marker Color
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {[
+                            { c: '#111827', name: 'Classic Black' },
+                            { c: '#facc15', name: 'Yellow' },
+                            { c: '#f97316', name: 'Orange' },
+                            { c: '#2563eb', name: 'Blue' },
+                            { c: '#ec4899', name: 'Pink' },
+                            { c: '#ffffff', name: 'White' },
+                          ].map((sw) => (
+                            <button
+                              key={sw.c}
+                              title={sw.name}
+                              onClick={() => updateVenueMarkers({ markerElementColor: sw.c })}
+                              className="w-5 h-5 rounded-full border-2 cursor-pointer"
+                              style={{
+                                backgroundColor: sw.c,
+                                borderColor:
+                                  (markers.markerElementColor || '#111827').toLowerCase() === sw.c
+                                    ? '#10b981'
+                                    : 'rgba(128,128,128,0.45)',
+                              }}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={markers.markerElementColor || '#111827'}
+                            onChange={(e) =>
+                              updateVenueMarkers({ markerElementColor: e.target.value })
+                            }
+                            className="w-7 h-5 rounded cursor-pointer bg-transparent border p-0.5"
+                            style={{ borderColor: 'var(--border-color)' }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 6. Distinct Center Marker (50 / Midline Tall Traffic Cone!) */}
+                    <div className="pt-2.5 mt-1 border-t space-y-2" style={{ borderColor: 'var(--border-color)' }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                          Center Marker (50 / Midline — Distinguish Band Center!)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {(
+                          [
+                            { id: 'tall-cone', label: 'Tall Cone' },
+                            { id: 'tent', label: 'Tent' },
+                            { id: 'cone', label: 'Disc Cone' },
+                            { id: 'pylon', label: 'Pylon' },
+                            { id: 'same', label: 'Same' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (markers.centerMarkerStyle ?? 'tall-cone') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              onClick={() => updateVenueMarkers({ centerMarkerStyle: opt.id })}
+                              className="px-1.5 py-1.5 rounded-xl text-[10px] font-bold border cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active ? '#f97316' : 'var(--bg-panel)',
+                                color: active ? '#ffffff' : 'var(--text-primary)',
+                                borderColor: active ? '#ea580c' : 'var(--border-color)',
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {(markers.centerMarkerStyle ?? 'tall-cone') !== 'same' && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                            Center Cone Color
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {[
+                              { c: '#f97316', name: 'High-Vis Orange' },
+                              { c: '#16a34a', name: 'Neon Green' },
+                              { c: '#facc15', name: 'Bright Yellow' },
+                              { c: '#d946ef', name: 'Magenta Pink' },
+                              { c: '#ef4444', name: 'Red' },
+                              { c: '#06b6d4', name: 'Cyan' },
+                            ].map((sw) => (
+                              <button
+                                key={sw.c}
+                                title={sw.name}
+                                onClick={() => updateVenueMarkers({ centerMarkerColor: sw.c })}
+                                className="w-5 h-5 rounded-full border-2 cursor-pointer"
+                                style={{
+                                  backgroundColor: sw.c,
+                                  borderColor:
+                                    (markers.centerMarkerColor || '#f97316').toLowerCase() === sw.c
+                                      ? '#ffffff'
+                                      : 'rgba(128,128,128,0.45)',
+                                }}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={markers.centerMarkerColor || '#f97316'}
+                              onChange={(e) =>
+                                updateVenueMarkers({ centerMarkerColor: e.target.value })
+                              }
+                              className="w-7 h-5 rounded cursor-pointer bg-transparent border p-0.5"
+                              style={{ borderColor: 'var(--border-color)' }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -742,11 +1117,246 @@ export const TopBar: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Leaving 02 Stage -> 01 Roster Warning UI Card Notifier */}
+      {showLeaveStageWarn && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+          onClick={() => setShowLeaveStageWarn(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 p-6 shadow-2xl space-y-4"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: '#f59e0b',
+              boxShadow: '6px 6px 0px 0px #f59e0b',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-500 shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
+                    BEFORE GOING TO 01 ROSTER
+                  </div>
+                  <h3 className="text-base font-extrabold">
+                    Save Your Stage Progress First?
+                  </h3>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowLeaveStageWarn(false)}
+                className="p-1.5 rounded-full border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              className="p-3.5 rounded-2xl border text-xs leading-relaxed space-y-1.5"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <p>
+                You are leaving <strong style={{ color: 'var(--text-primary)' }}>02 Stage</strong> for{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>&ldquo;{showName}&rdquo;</strong> ({performers.length} Players · {sets.length} Sets).
+              </p>
+              <p>
+                Any unsaved stage updates should be saved to your Drills Library before editing your Roster, since adding or removing instruments can affect your Sets.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                onClick={() => {
+                  saveCurrentDrillToLibrary(false);
+                  setShowLeaveStageWarn(false);
+                  setSaveToast('Saved!');
+                  setTimeout(() => setSaveToast(null), 1800);
+                  setActiveStep('roster');
+                }}
+                className="btn-tactile w-full py-2.5 px-4 rounded-2xl border-2 bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{ borderColor: '#065f46' }}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save &ldquo;{showName}&rdquo; &amp; Go to 01 Roster</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setShowLeaveStageWarn(false)}
+                  className="py-2 px-3 rounded-2xl border text-xs font-bold cursor-pointer hover:opacity-80"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  Stay on 02 Stage
+                </button>
+                <button
+                  onClick={() => {
+                    setShowLeaveStageWarn(false);
+                    setActiveStep('roster');
+                  }}
+                  className="py-2 px-3 rounded-2xl border text-xs font-bold text-amber-600 dark:text-amber-400 border-amber-500/40 hover:bg-amber-500/10 cursor-pointer"
+                >
+                  Go Without Saving
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Secured Save Confirmation UI Card (Prevents accidentally overwriting the wrong Drill file!) */}
+      {showSaveConfirm && (() => {
+        const existingTarget = savedDrills.find((d) => d.id === activeDrillId);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+            onClick={() => setShowSaveConfirm(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-3xl border-2 p-6 shadow-2xl space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#f59e0b',
+                boxShadow: '6px 6px 0px 0px #f59e0b',
+                color: 'var(--text-primary)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-500 shrink-0">
+                    <ShieldAlert className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
+                      SECURED SAVE CONFIRMATION
+                    </div>
+                    <h3 className="text-base font-extrabold">
+                      Verify Drill File Before Saving
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowSaveConfirm(false)}
+                  className="p-1.5 rounded-full border cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Exact File Summary so user cannot possibly mistake which drill is being saved */}
+              <div
+                className="p-3.5 rounded-2xl border space-y-1.5 text-xs"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: 'var(--text-secondary)' }}>Target File:</span>
+                  <strong className="text-sm truncate">{showName}</strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: 'var(--text-secondary)' }}>Purpose / Venue:</span>
+                  <span className="font-bold capitalize">
+                    {activeDrillPurpose} · {VENUE_LABELS[venue.type]}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: 'var(--text-secondary)' }}>Contents:</span>
+                  <span className="font-mono-meta font-bold">
+                    {performers.length} Players · {sets.length} Sets · {props.length} Props
+                  </span>
+                </div>
+                {existingTarget && (
+                  <p className="pt-1.5 mt-1 border-t text-[11px] font-semibold text-amber-600 dark:text-amber-400" style={{ borderColor: 'var(--border-color)' }}>
+                    ⚠ This will overwrite the saved version of &ldquo;{existingTarget.name}&rdquo;. If you want to keep the old version safe, save as a New Copy below.
+                  </p>
+                )}
+              </div>
+
+              {/* Option B: Save as New Backup Copy */}
+              <div className="space-y-1.5">
+                <span className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                  Or Save as a Separate New Copy:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={saveCopyName}
+                    onChange={(e) => setSaveCopyName(e.target.value)}
+                    placeholder="New drill copy name..."
+                    className="flex-1 px-3 py-1.5 rounded-xl border text-xs font-bold outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  />
+                  <button
+                    onClick={() => {
+                      saveCurrentDrillToLibrary(true, saveCopyName.trim() || `${showName} (Copy)`);
+                      setShowSaveConfirm(false);
+                      setSaveToast('Saved Copy!');
+                      setTimeout(() => setSaveToast(null), 2000);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer hover:opacity-85 shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    Save Copy
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  onClick={() => setShowSaveConfirm(false)}
+                  className="px-4 py-2 rounded-full border text-xs font-bold cursor-pointer hover:opacity-80"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    saveCurrentDrillToLibrary(false);
+                    setShowSaveConfirm(false);
+                    setSaveToast('Saved!');
+                    setTimeout(() => setSaveToast(null), 2000);
+                  }}
+                  className="btn-tactile px-4 py-2 rounded-full text-xs font-extrabold border bg-emerald-500 text-white cursor-pointer flex items-center gap-1.5"
+                  style={{ borderColor: '#065f46' }}
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Confirm Save to &ldquo;{showName}&rdquo;</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Band Drills Library Manager (New / Load / Archive / Delete with Warning Cards) */}
-      <DrillsManagerModal
-        open={showDrillsModal}
-        onClose={() => setShowDrillsModal(false)}
-      />
+      {showDrillsModal && (
+        <Suspense fallback={null}>
+          <DrillsManagerModal
+            open={showDrillsModal}
+            onClose={() => setShowDrillsModal(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 };
