@@ -14,6 +14,8 @@ import {
   QrCode,
   Copy,
   Check,
+  CloudUpload,
+  Link2,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
@@ -30,6 +32,12 @@ import {
 import { interpolatePerformersBetweenSets } from '../utils/transitions';
 import { formatMarchingCoordinate } from '../utils/coordinates';
 import { drawFirstPerson3DPOV } from '../utils/firstPerson3D';
+import {
+  buildSharedShowPayload,
+  encodeShowToToken,
+  isSupabaseConfigured,
+  publishShowToSupabase,
+} from '../utils/shareDrill';
 import type { DrillSet, Performer, VenueConfig } from '../types/band';
 
 /** Translates logical (x, y) into authentic 8-to-5 marching band yard-line & hash coordinates */
@@ -73,6 +81,11 @@ export const PlayerPOVPage: React.FC = () => {
   const [showDotBook, setShowDotBook] = useState(false);
   const [showShareQR, setShowShareQR] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [shareScope, setShareScope] = useState<'student' | 'band'>('student');
+  const [instantToken, setInstantToken] = useState<string>('');
+  const [cloudShareId, setCloudShareId] = useState<string | null>(null);
+  const [isPublishingCloud, setIsPublishingCloud] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [povCameraMode, setPovCameraMode] = useState<'25d' | '3d-eye'>('25d');
   const [lookYawDeg, setLookYawDeg] = useState(0);
 
@@ -90,12 +103,43 @@ export const PlayerPOVPage: React.FC = () => {
     [instruments]
   );
 
-  // Keep selectedId valid if roster changes
+  // Keep selectedId valid if roster changes (and re-match ?pov=CODE after cloud/shared show hydrates)
   useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('pov');
+    if (code) {
+      const match = performers.find((p) => p.code.toLowerCase() === code.toLowerCase());
+      if (match && match.id !== selectedId) {
+        setSelectedId(match.id);
+        return;
+      }
+    }
     if (performers.length > 0 && !performers.some((p) => p.id === selectedId)) {
       setSelectedId(performers[0].id);
     }
   }, [performers, selectedId]);
+
+  // Build compressed instant share token whenever the Share / QR modal opens
+  useEffect(() => {
+    if (!showShareQR) return;
+    let cancelled = false;
+    setCloudError(null);
+    const payload = buildSharedShowPayload({
+      showName,
+      venue,
+      fieldTheme,
+      uniformColors,
+      instruments,
+      performers,
+      props,
+      sets,
+    });
+    encodeShowToToken(payload).then((tok) => {
+      if (!cancelled) setInstantToken(tok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showShareQR, showName, venue, fieldTheme, uniformColors, instruments, performers, props, sets]);
 
   useEffect(() => {
     const cache = avatarCacheRef.current;
@@ -772,32 +816,66 @@ export const PlayerPOVPage: React.FC = () => {
         </div>
       )}
 
-      {/* Student Field Share Link & QR Code Modal */}
+      {/* Student Field Share Link & QR Code Modal (Instant Compressed + Optional Supabase Cloud) */}
       {showShareQR && myPerformer && (() => {
-        const shareUrl = `${window.location.origin}${window.location.pathname}?pov=${encodeURIComponent(myPerformer.code)}`;
-        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(shareUrl)}`;
+        const base = `${window.location.origin}${window.location.pathname}`;
+        const povParam = shareScope === 'student' ? `pov=${encodeURIComponent(myPerformer.code)}` : '';
+        const shareUrl = cloudShareId
+          ? `${base}?cloud=${encodeURIComponent(cloudShareId)}${povParam ? `&${povParam}` : ''}`
+          : `${base}${povParam ? `?${povParam}` : ''}#show=${encodeURIComponent(instantToken)}`;
+        // QR codes work best under ~2200 chars; if instant link is huge, keep QR pointing to base POV or encourage Cloud Publish
+        const qrData = shareUrl.length <= 2200 ? shareUrl : `${base}${povParam ? `?${povParam}` : ''}`;
+        const qrTooLong = shareUrl.length > 2200 && !cloudShareId;
+        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrData)}`;
+        const supabaseReady = isSupabaseConfigured();
+
+        const handlePublishCloud = async () => {
+          setIsPublishingCloud(true);
+          setCloudError(null);
+          const payload = buildSharedShowPayload({
+            showName,
+            venue,
+            fieldTheme,
+            uniformColors,
+            instruments,
+            performers,
+            props,
+            sets,
+          });
+          const result = await publishShowToSupabase(payload);
+          setIsPublishingCloud(false);
+          if (result.ok) {
+            setCloudShareId(result.cloudId);
+          } else {
+            setCloudError(result.error);
+          }
+        };
+
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
             onClick={() => setShowShareQR(false)}
           >
             <div
-              className="w-full max-w-sm rounded-3xl border-2 p-6 shadow-2xl space-y-4 text-center"
+              className="w-full max-w-md rounded-3xl border-2 p-6 shadow-2xl space-y-4 text-center"
               style={{
                 backgroundColor: 'var(--bg-panel)',
                 borderColor: 'var(--border-strong)',
-                boxShadow: '6px 6px 0px 0px rgba(0,0,0,0.28)',
+                boxShadow: '6px 6px 0px 0px rgba(0,0,0,0.22)',
                 color: 'var(--text-primary)',
               }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
                 <div className="text-left">
-                  <div className="font-mono-meta text-[10px] uppercase tracking-wider font-bold text-sky-500">
-                    FIELD REHEARSAL QR SHARE
+                  <div className="font-mono-meta text-[10px] uppercase tracking-wider font-bold text-sky-500 flex items-center gap-1.5">
+                    <Link2 className="w-3 h-3" />
+                    {cloudShareId ? 'CLOUD LIVE QR SHARE' : 'INSTANT STUDENT QR SHARE'}
                   </div>
                   <h3 className="text-base font-extrabold">
-                    {myPerformer.code}{myPerformer.name ? ` · ${myPerformer.name}` : ''}
+                    {shareScope === 'student'
+                      ? `${myPerformer.code}${myPerformer.name ? ` · ${myPerformer.name}` : ''}`
+                      : `Whole Band · ${showName}`}
                   </h3>
                 </div>
                 <button
@@ -809,7 +887,34 @@ export const PlayerPOVPage: React.FC = () => {
                 </button>
               </div>
 
-              <div className="mx-auto w-52 h-52 rounded-2xl bg-white p-3 border-2 flex items-center justify-center" style={{ borderColor: 'var(--border-strong)' }}>
+              {/* Scope toggle: Single Student vs Whole Band */}
+              <div
+                className="grid grid-cols-2 gap-1 p-1 rounded-full border text-xs font-bold"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <button
+                  onClick={() => setShareScope('student')}
+                  className="py-1 rounded-full cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: shareScope === 'student' ? 'var(--accent-color)' : 'transparent',
+                    color: shareScope === 'student' ? 'var(--accent-text)' : 'var(--text-secondary)',
+                  }}
+                >
+                  This Student ({myPerformer.code})
+                </button>
+                <button
+                  onClick={() => setShareScope('band')}
+                  className="py-1 rounded-full cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: shareScope === 'band' ? 'var(--accent-color)' : 'transparent',
+                    color: shareScope === 'band' ? 'var(--accent-text)' : 'var(--text-secondary)',
+                  }}
+                >
+                  Whole Band Picker
+                </button>
+              </div>
+
+              <div className="mx-auto w-48 h-48 rounded-2xl bg-white p-3 border-2 flex items-center justify-center" style={{ borderColor: 'var(--border-strong)' }}>
                 <img
                   src={qrImgUrl}
                   alt={`QR Code for ${myPerformer.code}`}
@@ -818,9 +923,23 @@ export const PlayerPOVPage: React.FC = () => {
               </div>
 
               <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                Scan or open this direct link to jump straight to <strong>{myPerformer.code}&apos;s</strong> personal 3D Eye-Level POV &amp; 8-to-5 Dot Book!
+                {cloudShareId ? (
+                  <>
+                    Published to Supabase Cloud! Any student can scan this short QR on their phone to load <strong>{showName}</strong> live.
+                  </>
+                ) : qrTooLong ? (
+                  <>
+                    This show is large ({sets.length} Sets). Copy the <strong>Instant Link</strong> below to send via Messenger/GC, or publish to Supabase Cloud for a tiny QR code!
+                  </>
+                ) : (
+                  <>
+                    Works <strong>instantly with zero login</strong>! Scanning loads your full drill &amp; jumps straight to{' '}
+                    <strong>{shareScope === 'student' ? `${myPerformer.code}'s` : "each student's"}</strong> 3D Eye-Level POV &amp; Dot Book.
+                  </>
+                )}
               </p>
 
+              {/* Copyable Share Link */}
               <div className="flex items-center gap-1.5 p-1.5 rounded-xl border text-left" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                 <input
                   type="text"
@@ -839,6 +958,44 @@ export const PlayerPOVPage: React.FC = () => {
                   {copiedShareLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedShareLink ? 'Copied!' : 'Copy'}</span>
                 </button>
+              </div>
+
+              {/* Optional Supabase Cloud Publish */}
+              <div
+                className="p-3 rounded-2xl border text-left space-y-2"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
+                    <CloudUpload className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Supabase Cloud Short Link</span>
+                  </div>
+                  {supabaseReady ? (
+                    <button
+                      onClick={handlePublishCloud}
+                      disabled={isPublishingCloud}
+                      className="px-3 py-1 rounded-full bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                    >
+                      {isPublishingCloud
+                        ? 'Publishing…'
+                        : cloudShareId
+                        ? 'Re-Publish ✓'
+                        : 'Publish to Cloud'}
+                    </button>
+                  ) : (
+                    <span className="font-mono-meta text-[10px] px-2 py-0.5 rounded-full bg-zinc-500/15" style={{ color: 'var(--text-secondary)' }}>
+                      Optional
+                    </span>
+                  )}
+                </div>
+                {!supabaseReady && (
+                  <p className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    Instant Link already works right now! To use ultra-short Cloud QR codes for 100+ player shows, run <code>supabase/shared_drills.sql</code> and add <code>VITE_SUPABASE_URL</code> + <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env</code>.
+                  </p>
+                )}
+                {cloudError && (
+                  <p className="text-[11px] font-bold text-rose-500">{cloudError}</p>
+                )}
               </div>
             </div>
           </div>
