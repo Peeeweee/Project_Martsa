@@ -69,6 +69,13 @@ type PendingRosterChange =
       removedCodes: string[];
     }
   | {
+      kind: 'add-count';
+      inst: InstrumentDefinition;
+      fromCount: number;
+      toCount: number;
+      addedCount: number;
+    }
+  | {
       kind: 'load-template';
       templateId: string;
       templateName: string;
@@ -96,8 +103,13 @@ export const RosterPage: React.FC = () => {
     loadTemplate,
     addProp,
     deleteProp,
+    placeStationaryPerformersInZone,
+    arrangePitSectionLayout,
     setActiveStep,
   } = useBandStore();
+
+  const [pitZone, setPitZone] = useState<'front' | 'back'>('front');
+  const [pitSpacing, setPitSpacing] = useState<'tight' | 'normal' | 'wide'>('normal');
 
   const [activeFilter, setActiveFilter] = useState<SectionCategory | 'all'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -207,11 +219,18 @@ export const RosterPage: React.FC = () => {
       return;
     }
 
-    setInstrumentCount(inst.id, nextCount);
     if (sets.length > 1 && nextCount > existing.length) {
-      const diff = nextCount - existing.length;
-      setToastMsg(`Added +${diff} ${inst.name} across all ${sets.length} Sets!`);
+      setPendingRosterChange({
+        kind: 'add-count',
+        inst,
+        fromCount: existing.length,
+        toCount: nextCount,
+        addedCount: nextCount - existing.length,
+      });
+      return;
     }
+
+    setInstrumentCount(inst.id, nextCount);
   };
 
   const handleRequestTemplateLoad = (tpl: { id: string; name: string; badge: string }) => {
@@ -238,6 +257,13 @@ export const RosterPage: React.FC = () => {
         saveBackupFirst
           ? `Backup saved & updated ${pendingRosterChange.inst.name} to ${pendingRosterChange.toCount}`
           : `Updated ${pendingRosterChange.inst.name} to ${pendingRosterChange.toCount} across all ${sets.length} Sets`
+      );
+    } else if (pendingRosterChange.kind === 'add-count') {
+      setInstrumentCount(pendingRosterChange.inst.id, pendingRosterChange.toCount);
+      setToastMsg(
+        saveBackupFirst
+          ? `Backup saved & staged +${pendingRosterChange.addedCount} ${pendingRosterChange.inst.name} safely!`
+          : `Staged +${pendingRosterChange.addedCount} ${pendingRosterChange.inst.name} safely in ${pendingRosterChange.inst.isStationary ? 'Pit Zone' : 'Back Staging'}!`
       );
     } else {
       loadTemplate(pendingRosterChange.templateId);
@@ -732,6 +758,54 @@ export const RosterPage: React.FC = () => {
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {/* Stationary Zone Placement Picker (Front Pit / Back Stage / Left / Right) */}
+                {inst.isStationary && count > 0 && (() => {
+                  const instPerfs = performers.filter((p) => p.instrumentId === inst.id);
+                  const activeZone = instPerfs[0]?.stationaryZone ?? inst.defaultStationaryZone ?? 'front';
+                  return (
+                    <div
+                      className="mt-2 pt-2 border-t flex items-center justify-between gap-1 text-[10px]"
+                      style={{ borderColor: 'var(--border-color)' }}
+                    >
+                      <span className="font-mono-meta font-bold uppercase opacity-75">
+                        📌 Place:
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        {(
+                          [
+                            ['front', 'Front'],
+                            ['back', 'Back'],
+                            ['left', 'L'],
+                            ['right', 'R'],
+                          ] as const
+                        ).map(([z, lbl]) => {
+                          const on = activeZone === z;
+                          return (
+                            <button
+                              key={z}
+                              onClick={() => {
+                                placeStationaryPerformersInZone(
+                                  instPerfs.map((p) => p.id),
+                                  z
+                                );
+                                setToastMsg(`Placed ${inst.name} at ${lbl === 'L' ? 'Left Wing' : lbl === 'R' ? 'Right Wing' : lbl}!`);
+                              }}
+                              className="px-1.5 py-0.5 rounded-full font-bold cursor-pointer border transition-colors"
+                              style={{
+                                backgroundColor: on ? '#06b6d4' : 'transparent',
+                                borderColor: on ? '#0e7490' : 'var(--border-color)',
+                                color: on ? '#09090b' : 'var(--text-secondary)',
+                              }}
+                            >
+                              {lbl}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </TiltCard3D>
             );
           })}
@@ -762,6 +836,116 @@ export const RosterPage: React.FC = () => {
             </div>
           </button>
         </div>
+
+        {/* === 3.5. STATIONARY PIT SECTION DESIGNER (Marimba, Table Lyre, Glockenspiel, Drumset!) === */}
+        {(() => {
+          const pitPlayers = performers.filter((p) => p.isStationary);
+          if (pitPlayers.length === 0) return null;
+          return (
+            <div
+              className="rounded-3xl border-2 p-5 space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#06b6d4',
+                boxShadow: '4px 5px 0px 0px rgba(6,182,212,0.22)',
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest text-cyan-500">
+                    PIT SECTION DESIGNER · {pitPlayers.length} STATIONARY {pitPlayers.length === 1 ? 'INSTRUMENT' : 'INSTRUMENTS'}
+                  </div>
+                  <h3 className="font-extrabold text-base">
+                    Arrange Your Pit Layout (Marimba, Table Lyre, Synths &amp; Drumset)
+                  </h3>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Pick a classic Drum &amp; Lyre Pit arrangement in 1 click — Martsa! automatically opens the apron space and locks them in place.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Zone Selector */}
+                  <div
+                    className="flex items-center gap-0.5 p-0.5 rounded-full border text-[11px] font-bold"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                  >
+                    {(
+                      [
+                        ['front', 'Front Pit'],
+                        ['back', 'Back Stage'],
+                      ] as const
+                    ).map(([z, lbl]) => (
+                      <button
+                        key={z}
+                        onClick={() => setPitZone(z)}
+                        className="px-2.5 py-1 rounded-full cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: pitZone === z ? '#06b6d4' : 'transparent',
+                          color: pitZone === z ? '#09090b' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Spacing Selector */}
+                  <div
+                    className="flex items-center gap-0.5 p-0.5 rounded-full border text-[11px] font-bold"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                  >
+                    {(['tight', 'normal', 'wide'] as const).map((sp) => (
+                      <button
+                        key={sp}
+                        onClick={() => setPitSpacing(sp)}
+                        className="px-2 py-1 rounded-full cursor-pointer capitalize transition-colors"
+                        style={{
+                          backgroundColor: pitSpacing === sp ? 'var(--accent-color)' : 'transparent',
+                          color: pitSpacing === sp ? 'var(--accent-text)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {sp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 5 Beginner-Friendly 1-Click Pit Layout Presets */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {(
+                  [
+                    { id: '1-row', title: '1-Row Line', desc: 'Classic straight row' },
+                    { id: '2-row', title: '2-Row Parallel', desc: 'Marimbas front, Lyres back' },
+                    { id: 'arc', title: 'Curved Arc', desc: 'Graceful semicircle pit' },
+                    { id: '2-row-arc', title: '2-Row Arc', desc: 'Full double-tier DLC pit' },
+                    { id: 'split-aisle', title: 'Split Aisle', desc: 'Open center entrance' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    onClick={() => {
+                      const count = arrangePitSectionLayout(preset.id, pitZone, pitSpacing);
+                      setToastMsg(
+                        `Arranged ${count} Pit instruments in ${preset.title} (${pitZone === 'front' ? 'Front Pit' : 'Back Stage'})!`
+                      );
+                    }}
+                    className="btn-tactile p-3 rounded-2xl border-2 text-left cursor-pointer hover:-translate-y-0.5 transition-all"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    <div className="font-extrabold text-xs">{preset.title}</div>
+                    <div className="text-[10px] mt-0.5 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                      {preset.desc}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* === 4. STANDING STAGE PROPS SHELF === */}
         <div
@@ -1485,6 +1669,8 @@ export const RosterPage: React.FC = () => {
                 <h3 className="text-base font-extrabold">
                   {pendingRosterChange.kind === 'reduce-count'
                     ? `Remove Players from ${sets.length} Active Sets?`
+                    : pendingRosterChange.kind === 'add-count'
+                    ? `Add Players Mid-Show (${sets.length} Active Sets)?`
                     : `Replace Roster & Reset ${sets.length} Sets?`}
                 </h3>
                 <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -1502,6 +1688,21 @@ export const RosterPage: React.FC = () => {
                           : ''}
                       </strong>{' '}
                       from all {sets.length} Sets (all other players keep their exact spots).
+                    </>
+                  ) : pendingRosterChange.kind === 'add-count' ? (
+                    <>
+                      Your drill <strong>&ldquo;{showName}&rdquo;</strong> already has{' '}
+                      <strong>{sets.length} choreographed Sets</strong>! Adding{' '}
+                      <strong className="text-emerald-500">
+                        +{pendingRosterChange.addedCount} {pendingRosterChange.inst.name}
+                      </strong>{' '}
+                      mid-show will place them safely in the{' '}
+                      <strong>
+                        {pendingRosterChange.inst.isStationary
+                          ? 'Stationary Pit Zone (fixed across all Sets)'
+                          : 'Back Staging Area (off-field so they never collide with your existing Sets)'}
+                      </strong>{' '}
+                      until you position them.
                     </>
                   ) : (
                     <>
@@ -1551,6 +1752,8 @@ export const RosterPage: React.FC = () => {
                 >
                   {pendingRosterChange.kind === 'reduce-count'
                     ? 'Apply Without Backup'
+                    : pendingRosterChange.kind === 'add-count'
+                    ? 'Add in Staging Area'
                     : 'Replace & Reset Sets'}
                 </button>
               </div>
