@@ -36,16 +36,26 @@ export const DEFAULT_INSTRUMENTS: InstrumentDefinition[] = [
   { id: 'alto_sax', name: 'Alto Saxophone', shortCode: 'AS', category: 'woodwinds', defaultColor: '#0d9488', shape: 'diamond', symbol: '🎷' },
   { id: 'tenor_sax', name: 'Tenor / Bari Sax', shortCode: 'TS', category: 'woodwinds', defaultColor: '#0f766e', shape: 'diamond', symbol: 'S' },
 
-  // Percussion (Square)
+  // Percussion (Square) — includes PH Drum & Lyre Corps (DLC) favorites!
+  { id: 'bell_lyre', name: 'Bell Lyre / Glockenspiel', shortCode: 'LY', category: 'percussion', defaultColor: '#38bdf8', shape: 'diamond', symbol: '♪' },
   { id: 'snare', name: 'Snare Drum', shortCode: 'SN', category: 'percussion', defaultColor: '#ef4444', shape: 'square', symbol: '🥁' },
+  { id: 'tri_tom', name: 'Tri-Tom (DLC Trio)', shortCode: 'TT', category: 'percussion', defaultColor: '#f97316', shape: 'square', symbol: '3' },
   { id: 'tenors', name: 'Tenors / Quads', shortCode: 'QD', category: 'percussion', defaultColor: '#dc2626', shape: 'square', symbol: 'Q' },
+  { id: 'bombo', name: 'Bombo (PH Bass Drum)', shortCode: 'BM', category: 'percussion', defaultColor: '#991b1b', shape: 'square', symbol: '◉' },
   { id: 'bass_drum', name: 'Bass Drum', shortCode: 'BD', category: 'percussion', defaultColor: '#b91c1c', shape: 'square', symbol: 'B' },
   { id: 'cymbals', name: 'Cymbals', shortCode: 'CY', category: 'percussion', defaultColor: '#f87171', shape: 'square', symbol: '◎' },
-  { id: 'pit', name: 'Front Ensemble / Pit', shortCode: 'PT', category: 'percussion', defaultColor: '#fb7185', shape: 'square', symbol: 'P' },
+  { id: 'marimba', name: 'Marimba (Stationary)', shortCode: 'MR', category: 'percussion', defaultColor: '#f43f5e', shape: 'box', symbol: '🎹', isStationary: true, defaultStationaryZone: 'front' },
+  { id: 'table_lyre', name: 'Table Lyre (Stationary)', shortCode: 'TL', category: 'percussion', defaultColor: '#06b6d4', shape: 'box', symbol: '♫', isStationary: true, defaultStationaryZone: 'front' },
+  { id: 'concert_glock', name: 'Concert Glockenspiel', shortCode: 'GL', category: 'percussion', defaultColor: '#0ea5e9', shape: 'box', symbol: '♪', isStationary: true, defaultStationaryZone: 'front' },
+  { id: 'drumset', name: 'Drumset / Trap Kit', shortCode: 'DS', category: 'percussion', defaultColor: '#dc2626', shape: 'box', symbol: '🥁', isStationary: true, defaultStationaryZone: 'back' },
+  { id: 'timpani', name: 'Timpani / Concert Bass', shortCode: 'TM', category: 'percussion', defaultColor: '#d97706', shape: 'box', symbol: '◉', isStationary: true, defaultStationaryZone: 'front' },
+  { id: 'synth_amp', name: 'Synthesizer / Keyboard', shortCode: 'SY', category: 'percussion', defaultColor: '#8b5cf6', shape: 'box', symbol: '♬', isStationary: true, defaultStationaryZone: 'front' },
+  { id: 'pit', name: 'Front Ensemble / Pit', shortCode: 'PT', category: 'percussion', defaultColor: '#fb7185', shape: 'square', symbol: 'P', isStationary: true, defaultStationaryZone: 'front' },
 
   // Color Guard (Star)
   { id: 'cg_flag', name: 'Color Guard (Flags)', shortCode: 'FG', category: 'colorguard', defaultColor: '#a855f7', shape: 'star', symbol: '⚑' },
   { id: 'cg_rifle', name: 'Color Guard (Rifles/Sabres)', shortCode: 'RF', category: 'colorguard', defaultColor: '#9333ea', shape: 'star', symbol: '✦' },
+  { id: 'parade_banner', name: 'Parade Banner Bearer', shortCode: 'BN', category: 'colorguard', defaultColor: '#eab308', shape: 'shield', symbol: '▬' },
 
   // Majorettes (Triangle)
   { id: 'majorette', name: 'Majorettes / Baton', shortCode: 'MJ', category: 'majorettes', defaultColor: '#ec4899', shape: 'triangle', symbol: '★' },
@@ -58,6 +68,25 @@ export const DEFAULT_INSTRUMENTS: InstrumentDefinition[] = [
 ];
 
 export const STARTER_TEMPLATES: StarterTemplate[] = [
+  {
+    id: 'ph-dlc-36',
+    name: 'PH Drum & Lyre (DLC)',
+    description: '36 performers — authentic Philippine school Drum & Lyre Corps with Bell Lyres, Bombos, Tri-Toms, Majorettes & Banner.',
+    badge: '36 Players',
+    venue: 'parade',
+    counts: {
+      drum_major: 1,
+      parade_banner: 2,
+      majorette: 4,
+      bell_lyre: 12,
+      snare: 6,
+      tri_tom: 3,
+      bombo: 3,
+      cymbals: 2,
+      cg_flag: 3,
+    },
+    props: [],
+  },
   {
     id: 'small-guard',
     name: 'Small Drumline & Guard',
