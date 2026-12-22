@@ -18,6 +18,10 @@ export interface ViewportTransform {
   panY: number;
   viewMode: ViewMode;
   cameraAngle?: CameraAngleId;
+  /** Continuous 360° horizontal orbit rotation in degrees (0 = Front, 90 = Right, 180 = Back, 270 = Left) */
+  orbitYawDeg?: number;
+  /** Vertical perspective tilt (0 = pure Top-Down Bird's Eye, 1 = classic 2.5D Stadium Bleachers) */
+  orbitTilt?: number;
   venue: VenueConfig;
 }
 
@@ -30,180 +34,146 @@ export interface ProjectedPoint {
 /**
  * Returns the camera yaw rotation in radians for visual facing arrows & instruments.
  */
-export function getCameraYaw(cameraAngle?: CameraAngleId): number {
+export function getCameraYaw(cameraAngle?: CameraAngleId, orbitYawDeg = 0): number {
+  let base = 0;
   switch (cameraAngle) {
     case 'back-field':
-      return Math.PI;
+      base = Math.PI;
+      break;
     case 'left-sideline':
-      return Math.PI / 2;
+      base = Math.PI / 2;
+      break;
     case 'right-sideline':
-      return -Math.PI / 2;
-    default:
-      return 0;
+      base = -Math.PI / 2;
+      break;
   }
+  return base + (orbitYawDeg * Math.PI) / 180;
 }
 
 /**
- * Maps field coordinates (fx, fy) to normalized camera-space (u in [-0.5, 0.5], v in [0, 1])
- * where v=0 is farthest from camera and v=1 is closest to camera.
+ * Rotates a field coordinate (fx, fy) into rigid camera-centered world units (rx, ry)
+ * around the venue center — zero shearing or diamond distortion at any 360° orbit angle!
  */
-function fieldToCameraUV(
+function fieldToCameraWorld(
   fx: number,
   fy: number,
   venue: VenueConfig,
-  cameraAngle?: CameraAngleId
-): { u: number; v: number } {
-  const nx = fx / venue.width - 0.5; // -0.5..0.5
-  const ny = fy / venue.height - 0.5; // -0.5..0.5
-
-  switch (cameraAngle) {
-    case 'back-field':
-      return { u: -nx, v: -ny + 0.5 };
-    case 'left-sideline':
-      return { u: -ny, v: nx + 0.5 };
-    case 'right-sideline':
-      return { u: ny, v: -nx + 0.5 };
-    default:
-      return { u: nx, v: ny + 0.5 };
-  }
+  cameraAngle?: CameraAngleId,
+  orbitYawDeg = 0
+): { rx: number; ry: number } {
+  const wx = fx - venue.width / 2;
+  const wy = fy - venue.height / 2;
+  const yaw = getCameraYaw(cameraAngle, orbitYawDeg);
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  return {
+    rx: wx * cos - wy * sin,
+    ry: wx * sin + wy * cos,
+  };
 }
 
-function cameraUVToField(
-  u: number,
-  v: number,
+function cameraWorldToField(
+  rx: number,
+  ry: number,
   venue: VenueConfig,
-  cameraAngle?: CameraAngleId
+  cameraAngle?: CameraAngleId,
+  orbitYawDeg = 0
 ): { x: number; y: number } {
-  const cv = v - 0.5;
-  let nx = u;
-  let ny = cv;
-
-  switch (cameraAngle) {
-    case 'back-field':
-      nx = -u;
-      ny = -cv;
-      break;
-    case 'left-sideline':
-      nx = cv;
-      ny = -u;
-      break;
-    case 'right-sideline':
-      nx = -cv;
-      ny = u;
-      break;
-  }
-
+  const yaw = -getCameraYaw(cameraAngle, orbitYawDeg);
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
   return {
-    x: (nx + 0.5) * venue.width,
-    y: (ny + 0.5) * venue.height,
+    x: rx * cos - ry * sin + venue.width / 2,
+    y: rx * sin + ry * cos + venue.height / 2,
   };
 }
 
 /**
- * Returns depth value (0 = farthest, 1 = closest to camera) for accurate Painter's Algorithm sorting
- * from any Camera POV!
+ * Returns depth value (smaller = farther, larger = closer to camera) for accurate Painter's Algorithm sorting
+ * from any Camera POV or 360° Orbit angle!
  */
 export function getCameraDepth(fx: number, fy: number, vp: ViewportTransform): number {
-  return fieldToCameraUV(fx, fy, vp.venue, vp.cameraAngle).v;
+  return fieldToCameraWorld(fx, fy, vp.venue, vp.cameraAngle, vp.orbitYawDeg ?? 0).ry;
+}
+
+function getCameraProjectionParams(vp: ViewportTransform) {
+  const { width, height, zoom, panX, panY, viewMode, cameraAngle, venue } = vp;
+  const orbitYaw = vp.orbitYawDeg ?? 0;
+  const orbitTilt = viewMode === 'top-down' || cameraAngle === 'top-down' ? 0 : (vp.orbitTilt ?? 1);
+  const padX = 54;
+  const padY = 48;
+  const availW = Math.max(240, width - padX * 2);
+  const availH = Math.max(200, height - padY * 2);
+
+  const extra = venue.extraSpace;
+  const totalW = venue.width + (extra?.left ?? 0) + (extra?.right ?? 0);
+  const totalH = venue.height + (extra?.front ?? 0) + (extra?.back ?? 0);
+
+  // Smooth bounding-box span for any 360° yaw angle so the stadium stays perfectly framed as you spin!
+  const yaw = getCameraYaw(cameraAngle, orbitYaw);
+  const absCos = Math.abs(Math.cos(yaw));
+  const absSin = Math.abs(Math.sin(yaw));
+  const fitW = totalW * absCos + totalH * absSin;
+  const fitH = totalW * absSin + totalH * absCos;
+
+  const isTopDown = orbitTilt <= 0.04;
+  const baseTiltY = cameraAngle === 'high-bleachers' ? 0.86 : 0.74;
+  const tiltY = isTopDown ? 1 : 1 - (1 - baseTiltY) * orbitTilt;
+  const baseUnit = Math.min(availW / fitW, (availH * (isTopDown ? 1 : 1.08)) / (fitH * tiltY)) * zoom;
+
+  // True pinhole perspective coefficient (keeps all yard lines 100% straight at every 360° angle!)
+  const perspStrength = cameraAngle === 'high-bleachers' ? 0.18 : 0.30;
+  const perspK = isTopDown ? 0 : (perspStrength * orbitTilt) / Math.max(20, fitH);
+
+  // Center offset when asymmetric extra space (e.g. Front Pit or Back Backdrop) is active
+  const shiftWx = ((extra?.right ?? 0) - (extra?.left ?? 0)) / 2;
+  const shiftWy = ((extra?.front ?? 0) - (extra?.back ?? 0)) / 2;
+  const shiftRx = shiftWx * Math.cos(yaw) - shiftWy * Math.sin(yaw);
+  const shiftRy = shiftWx * Math.sin(yaw) + shiftWy * Math.cos(yaw);
+
+  const centerX = width / 2 + panX - shiftRx * baseUnit * 0.5;
+  const centerY = height / 2 + panY - shiftRy * baseUnit * tiltY * 0.5;
+
+  return { baseUnit, tiltY, perspK, centerX, centerY, orbitYaw };
 }
 
 /**
- * Projects a logical field coordinate (fx, fy) into screen pixels (sx, sy)
- * supporting all 6 Camera POV angles (Front Press, High Bleachers, Back Field, Left/Right Sideline, Top-Down).
+ * True rigid 3D turntable perspective projection supporting smooth 360° orbit + Top-Down <-> Bleachers tilt!
  */
 export function projectPoint(
   fx: number,
   fy: number,
   vp: ViewportTransform
 ): ProjectedPoint {
-  const { width, height, zoom, panX, panY, viewMode, cameraAngle, venue } = vp;
-  const padX = 54;
-  const padY = 48;
-  const availW = Math.max(240, width - padX * 2);
-  const availH = Math.max(200, height - padY * 2);
-
-  const isSideCam = cameraAngle === 'left-sideline' || cameraAngle === 'right-sideline';
-  const effW = isSideCam ? venue.height : venue.width;
-  const effH = isSideCam ? venue.width : venue.height;
-
-  const { u, v } = fieldToCameraUV(fx, fy, venue, cameraAngle);
-
-  if (viewMode === 'top-down' || cameraAngle === 'top-down') {
-    const unit = Math.min(availW / effW, availH / effH) * zoom;
-    const fw = effW * unit;
-    const fh = effH * unit;
-    const ox = width / 2 + panX;
-    const oy = (height - fh) / 2 + panY;
-    return {
-      sx: ox + u * fw,
-      sy: oy + v * fh,
-      scale: unit,
-    };
-  }
-
-  const topScale = cameraAngle === 'high-bleachers' ? 0.84 : 0.72;
-  const tiltY = cameraAngle === 'high-bleachers' ? 0.86 : 0.76;
-  const depthFactor = topScale + (1 - topScale) * v;
-
-  const baseUnit = Math.min(availW / effW, (availH * 1.12) / effH) * zoom;
-  const frontW = effW * baseUnit;
-  const projH = effH * baseUnit * tiltY;
-
-  const vPersp = Math.pow(Math.max(0, v), 1.08);
-  const centerX = width / 2 + panX;
-  const topY = (height - projH) / 2 + panY - 10;
+  const { baseUnit, tiltY, perspK, centerX, centerY, orbitYaw } = getCameraProjectionParams(vp);
+  const { rx, ry } = fieldToCameraWorld(fx, fy, vp.venue, vp.cameraAngle, orbitYaw);
+  const denom = Math.max(0.35, 1 - perspK * ry);
+  const depthFactor = 1 / denom;
 
   return {
-    sx: centerX + u * frontW * depthFactor,
-    sy: topY + vPersp * projH,
+    sx: centerX + rx * baseUnit * depthFactor,
+    sy: centerY + ry * baseUnit * tiltY * depthFactor,
     scale: baseUnit * depthFactor,
   };
 }
 
 /**
- * Exact inverse of projectPoint so clicking & dragging performers works accurately from EVERY Camera POV!
+ * Exact closed-form analytical inverse of projectPoint so clicking & dragging performers
+ * works with pixel accuracy at EVERY 360° orbit angle and tilt!
  */
 export function unprojectPoint(
   sx: number,
   sy: number,
   vp: ViewportTransform
 ): { x: number; y: number } {
-  const { width, height, zoom, panX, panY, viewMode, cameraAngle, venue } = vp;
-  const padX = 54;
-  const padY = 48;
-  const availW = Math.max(240, width - padX * 2);
-  const availH = Math.max(200, height - padY * 2);
+  const { baseUnit, tiltY, perspK, centerX, centerY, orbitYaw } = getCameraProjectionParams(vp);
+  const dy = sy - centerY;
+  const ryDenom = baseUnit * tiltY + dy * perspK;
+  const ry = Math.abs(ryDenom) > 0.0001 ? dy / ryDenom : 0;
+  const depthFactor = 1 / Math.max(0.35, 1 - perspK * ry);
+  const rx = (sx - centerX) / Math.max(0.0001, baseUnit * depthFactor);
 
-  const isSideCam = cameraAngle === 'left-sideline' || cameraAngle === 'right-sideline';
-  const effW = isSideCam ? venue.height : venue.width;
-  const effH = isSideCam ? venue.width : venue.height;
-
-  if (viewMode === 'top-down' || cameraAngle === 'top-down') {
-    const unit = Math.min(availW / effW, availH / effH) * zoom;
-    const fw = effW * unit;
-    const fh = effH * unit;
-    const ox = width / 2 + panX;
-    const oy = (height - fh) / 2 + panY;
-    const u = (sx - ox) / fw;
-    const v = (sy - oy) / fh;
-    return cameraUVToField(u, v, venue, cameraAngle);
-  }
-
-  const topScale = cameraAngle === 'high-bleachers' ? 0.84 : 0.72;
-  const tiltY = cameraAngle === 'high-bleachers' ? 0.86 : 0.76;
-  const baseUnit = Math.min(availW / effW, (availH * 1.12) / effH) * zoom;
-  const frontW = effW * baseUnit;
-  const projH = effH * baseUnit * tiltY;
-
-  const centerX = width / 2 + panX;
-  const topY = (height - projH) / 2 + panY - 10;
-
-  const vPersp = Math.max(0, Math.min(1.15, (sy - topY) / projH));
-  const v = Math.pow(Math.max(0.0001, vPersp), 1 / 1.08);
-  const depthFactor = topScale + (1 - topScale) * v;
-  const u = (sx - centerX) / (frontW * depthFactor);
-
-  return cameraUVToField(u, v, venue, cameraAngle);
+  return cameraWorldToField(rx, ry, vp.venue, vp.cameraAngle, orbitYaw);
 }
 
 function drawQuad(
@@ -234,6 +204,351 @@ function drawQuad(
  * Draws the venue surface (Football Field, Gym, Parade, Stage, Custom)
  * using projectPoint so it renders cleanly in BOTH 2.5D Stadium and Top-Down views!
  */
+export interface InteractiveFieldMarker {
+  id: string;
+  axis: 'x' | 'y';
+  coord: number;
+  label: string;
+  x: number;
+  y: number;
+  isMid?: boolean;
+}
+
+/**
+ * Returns the exact clickable Front & Side field markers for the current venue
+ * so clicking any marker highlights its alignment line and checks player positioning!
+ */
+export function getInteractiveFieldMarkers(venue: VenueConfig): InteractiveFieldMarker[] {
+  const W = venue.width;
+  const H = venue.height;
+  const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
+  const frontMax = Math.max(20, Math.min(100, markers.frontMarkerMax ?? 50));
+  const markerCount = Math.max(1, Math.min(21, Math.round(frontMax / 10) * 2 - 1));
+  const startX = venue.type === 'football' ? 10 : 0;
+  const endX = venue.type === 'football' ? W - 10 : W;
+  const playableW = endX - startX;
+  const posMode = markers.frontMarkerPosition ?? 'inside';
+  const botY = posMode === 'outside' ? H * 1.065 : posMode === 'on-zero' ? H * 1.02 : H * 0.87;
+  const midBotY = posMode === 'outside' ? H * 1.115 : posMode === 'on-zero' ? H * 1.055 : H * 0.8;
+
+  const list: InteractiveFieldMarker[] = [];
+
+  if (markerCount > 0 && markers.showNumbers) {
+    const intervals = markerCount + 1;
+    for (let i = 1; i <= markerCount; i++) {
+      const frac = i / intervals;
+      const xPos = startX + frac * playableW;
+      const ydDist = Math.round(Math.min(frac, 1 - frac) * (frontMax * 2));
+      const sidePrefix = ydDist === frontMax ? '' : frac < 0.5 ? 'Left ' : 'Right ';
+      list.push({
+        id: `fx_${i}`,
+        axis: 'x',
+        coord: xPos,
+        label: `${sidePrefix}${ydDist} Line`,
+        x: xPos,
+        y: botY,
+      });
+    }
+    if (markers.showMidMarkers) {
+      for (let i = 1; i < markerCount; i++) {
+        const frac = (i + 0.5) / intervals;
+        const xPos = startX + frac * playableW;
+        const ydDist = Math.round(Math.min(frac, 1 - frac) * (frontMax * 2));
+        const sidePrefix = frac < 0.5 ? 'Left ' : 'Right ';
+        list.push({
+          id: `fmx_${i}`,
+          axis: 'x',
+          coord: xPos,
+          label: `${sidePrefix}${ydDist} Mid-Line`,
+          x: xPos,
+          y: midBotY,
+          isMid: true,
+        });
+      }
+    }
+  }
+
+  if (markers.showSideMarkers) {
+    const sideMax = Math.max(5, Math.min(200, markers.sideMarkerMax ?? 45));
+    const sideStep = Math.max(1, Math.min(sideMax, markers.sideMarkerStep ?? 5));
+    const stepsCount = Math.floor(sideMax / sideStep);
+    for (let k = 0; k <= stepsCount; k++) {
+      const val = k * sideStep;
+      const yPos = H - (k / Math.max(1, stepsCount)) * H;
+      list.push({
+        id: `sy_l_${k}`,
+        axis: 'y',
+        coord: yPos,
+        label: `Side ${val} Line`,
+        x: -2.2,
+        y: yPos,
+      });
+      list.push({
+        id: `sy_r_${k}`,
+        axis: 'y',
+        coord: yPos,
+        label: `Side ${val} Line`,
+        x: W + 2.2,
+        y: yPos,
+      });
+    }
+  }
+
+  return list;
+}
+
+/** Draws a physical 2.5D Yard-Line Tent, Disc Cone, Tall Center Traffic Cone, or Pylon marker */
+function drawPhysicalFieldMarker(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  scale: number,
+  style: 'tent' | 'cone' | 'tall-cone' | 'pylon',
+  color: string,
+  label: string
+) {
+  const s = Math.max(0.75, Math.min(2.4, scale / 8.5));
+  ctx.save();
+
+  if (style === 'tall-cone') {
+    // High-Visibility Tall Stacked-Base Training Cone (for Center 50 so every player spots the center!)
+    const baseW = 13.5 * s;
+    const h = 22 * s;
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2.2 * s, baseW * 0.72, 3.6 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Square rounded base (matching real stacked sports cones!)
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(sx - baseW / 2, sy - 2.6 * s, baseW, 4.6 * s, 2 * s);
+    ctx.fill();
+    ctx.stroke();
+    // Tapered tall cone body
+    ctx.beginPath();
+    ctx.moveTo(sx - baseW * 0.38, sy - 1.5 * s);
+    ctx.lineTo(sx - 2.1 * s, sy - h);
+    ctx.lineTo(sx + 2.1 * s, sy - h);
+    ctx.lineTo(sx + baseW * 0.38, sy - 1.5 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Vertical glossy light reflection down the cone
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.beginPath();
+    ctx.moveTo(sx - 1.4 * s, sy - 2.2 * s);
+    ctx.lineTo(sx - 0.8 * s, sy - h + 1 * s);
+    ctx.lineTo(sx + 0.5 * s, sy - h + 1 * s);
+    ctx.lineTo(sx + 0.6 * s, sy - 2.2 * s);
+    ctx.closePath();
+    ctx.fill();
+    // Bold Center label pill right below the cone base
+    const fontPx = Math.max(8.5, Math.min(16, 9 * s));
+    ctx.font = `900 ${fontPx}px ui-monospace, monospace`;
+    const tw = ctx.measureText(label).width + 8;
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.roundRect(sx - tw / 2, sy + 3 * s, tw, fontPx + 3.5, 4);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sx, sy + 3 * s + (fontPx + 3.5) / 2);
+  } else if (style === 'tent') {
+    // Classic A-Frame Yard-Line Tent Marker (like real marching band sidelines!)
+    const w = 15 * s;
+    const h = 13 * s;
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2 * s, w * 0.65, 3.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Side leg depth
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.moveTo(sx - w * 0.56, sy + 1 * s);
+    ctx.lineTo(sx - w * 0.36, sy - h);
+    ctx.lineTo(sx - w * 0.18, sy - h);
+    ctx.lineTo(sx - w * 0.38, sy + 1 * s);
+    ctx.closePath();
+    ctx.fill();
+    // Front angled face
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx - w * 0.48, sy + 1.5 * s);
+    ctx.lineTo(sx - w * 0.34, sy - h);
+    ctx.lineTo(sx + w * 0.34, sy - h);
+    ctx.lineTo(sx + w * 0.48, sy + 1.5 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crisp high-contrast number on tent face
+    ctx.fillStyle = color.toLowerCase() === '#ffffff' || color.toLowerCase() === '#facc15' ? '#09090b' : '#ffffff';
+    ctx.font = `900 ${Math.max(8, Math.min(18, 9.2 * s))}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sx, sy - h * 0.46);
+  } else if (style === 'cone') {
+    // Ribbed Sports Training Disc Cone (Yellow / Blue / Pink / Orange / White!)
+    const r = 8.2 * s;
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 1.5 * s, r * 1.05, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Outer cone skirt
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, r, r * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Upper ribbed dome
+    ctx.beginPath();
+    ctx.moveTo(sx - r * 0.85, sy - 0.5 * s);
+    ctx.quadraticCurveTo(sx, sy - 7.5 * s, sx + r * 0.85, sy - 0.5 * s);
+    ctx.closePath();
+    ctx.fill();
+    // Glossy ridge highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - 2.3 * s, r * 0.56, r * 0.22, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // Top hollow center hole
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - 4.1 * s, r * 0.22, r * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp number tag just below cone
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${Math.max(8, Math.min(16, 8.8 * s))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, sx, sy + r * 0.52);
+  } else {
+    // Tall Stadium Pylon
+    const pw = 5.5 * s;
+    const ph = 14 * s;
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 1.2 * s, pw * 0.9, 2.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(sx - pw / 2, sy - ph, pw, ph, 1.5 * s);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillRect(sx - pw / 2, sy - ph * 0.65, pw, 2.2 * s);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${Math.max(8, Math.min(16, 8.8 * s))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, sx, sy + 3 * s);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws the glowing alignment laser line when the user clicks any field marker,
+ * plus green "✓ ON LINE" rings or amber offset pills for players near that line!
+ */
+export function drawInspectedMarkerLine(
+  ctx: CanvasRenderingContext2D,
+  marker: InteractiveFieldMarker,
+  performers: Performer[],
+  vp: ViewportTransform
+) {
+  const { venue } = vp;
+  const a =
+    marker.axis === 'x'
+      ? projectPoint(marker.coord, 0, vp)
+      : projectPoint(0, marker.coord, vp);
+  const b =
+    marker.axis === 'x'
+      ? projectPoint(marker.coord, venue.height, vp)
+      : projectPoint(venue.width, marker.coord, vp);
+
+  ctx.save();
+  // Glowing neon cyan alignment beam across the entire field!
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(a.sx, a.sy);
+  ctx.lineTo(b.sx, b.sy);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#22d3ee';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(a.sx, a.sy);
+  ctx.lineTo(b.sx, b.sy);
+  ctx.stroke();
+
+  // Evaluate every performer near this marker line
+  for (const p of performers) {
+    const delta = marker.axis === 'x' ? p.x - marker.coord : p.y - marker.coord;
+    const absDelta = Math.abs(delta);
+    if (absDelta > 4.0) continue;
+    const pt = projectPoint(p.x, p.y, vp);
+    const onLine = absDelta <= 0.65;
+    const ringR = Math.max(12, Math.min(34, pt.scale * 1.45));
+
+    ctx.beginPath();
+    ctx.ellipse(
+      pt.sx,
+      pt.sy,
+      ringR,
+      vp.viewMode === 'stadium-25d' ? ringR * 0.5 : ringR,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.strokeStyle = onLine ? '#10b981' : '#f59e0b';
+    ctx.fillStyle = onLine ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.18)';
+    ctx.lineWidth = 2.6;
+    ctx.fill();
+    ctx.stroke();
+
+    if (!onLine) {
+      // Dashed perpendicular error line from player to exact marker line
+      const targetPt =
+        marker.axis === 'x'
+          ? projectPoint(marker.coord, p.y, vp)
+          : projectPoint(p.x, marker.coord, vp);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pt.sx, pt.sy);
+      ctx.lineTo(targetPt.sx, targetPt.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const badge = `${absDelta.toFixed(1)} off`;
+      ctx.font = '800 9.5px ui-monospace, monospace';
+      const tw = ctx.measureText(badge).width + 8;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(pt.sx - tw / 2, pt.sy - 36, tw, 14, 7);
+      ctx.fill();
+      ctx.fillStyle = '#09090b';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, pt.sx, pt.sy - 29);
+    }
+  }
+
+  ctx.restore();
+}
+
 export function drawProjectedVenue(
   ctx: CanvasRenderingContext2D,
   vp: ViewportTransform,
@@ -251,15 +566,26 @@ export function drawProjectedVenue(
   const p = (x: number, y: number) => projectPoint(x, y, vp);
 
   const posMode = markers.frontMarkerPosition ?? 'inside';
-  const hasExtendedApron =
+  const hasMarkerApron =
     (markers.showNumbers || markers.showMidMarkers) &&
     (posMode === 'outside' || posMode === 'on-zero');
-  const apronPad = posMode === 'outside' ? H * 0.14 : H * 0.08;
+  const markerApronPad = posMode === 'outside' ? H * 0.14 : H * 0.08;
+  const extra = venue.extraSpace;
+  const extFront = Math.max(extra?.front ?? 0, hasMarkerApron ? markerApronPad : 0);
+  const extBack = Math.max(extra?.back ?? 0, hasMarkerApron ? markerApronPad : 0);
+  const extLeft = extra?.left ?? 0;
+  const extRight = extra?.right ?? 0;
+  const hasExtendedApron = extFront > 0 || extBack > 0 || extLeft > 0 || extRight > 0;
 
-  // Outer field drop shadow & Extended Sideline Apron (caters neatly for On-0 & Outside-0 markers!)
+  // Outer field drop shadow & Extended Competition Aprons (Front Pit, Back Backdrop & Side Wings!)
   const corners = [p(0, 0), p(W, 0), p(W, H), p(0, H)];
   const outerCorners = hasExtendedApron
-    ? [p(0, -apronPad), p(W, -apronPad), p(W, H + apronPad), p(0, H + apronPad)]
+    ? [
+        p(-extLeft, -extBack),
+        p(W + extRight, -extBack),
+        p(W + extRight, H + extFront),
+        p(-extLeft, H + extFront),
+      ]
     : corners;
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.28)';
@@ -269,16 +595,42 @@ export function drawProjectedVenue(
   ctx.restore();
 
   if (hasExtendedApron) {
-    // Draw main playable court/field surface cleanly inside the extended sideline apron!
+    // Draw main playable court/field surface cleanly inside the extended sideline aprons!
     drawQuad(ctx, corners, theme.surface);
     // Subtle outer apron border line
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1.2;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(outerCorners[0].sx, outerCorners[0].sy);
     for (let k = 1; k < 4; k++) ctx.lineTo(outerCorners[k].sx, outerCorners[k].sy);
     ctx.closePath();
     ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Helpful subtle labels for user-enabled Front Pit, Back Backdrop & Wing Staging Zones
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = '700 9.5px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if ((extra?.front ?? 0) >= 4) {
+      const fp = p(W / 2, H + (extra?.front ?? 0) * 0.56);
+      ctx.fillText('FRONT PIT · STATIONARY MARIMBA / TABLE LYRE ZONE', fp.sx, fp.sy);
+    }
+    if ((extra?.back ?? 0) >= 4) {
+      const bp = p(W / 2, -(extra?.back ?? 0) * 0.52);
+      ctx.fillText('BACKDROP & STAGING SPACE', bp.sx, bp.sy);
+    }
+    if ((extra?.left ?? 0) >= 4) {
+      const lp = p(-(extra?.left ?? 0) * 0.5, H / 2);
+      ctx.fillText('LEFT WING', lp.sx, lp.sy);
+    }
+    if ((extra?.right ?? 0) >= 4) {
+      const rp = p(W + (extra?.right ?? 0) * 0.5, H / 2);
+      ctx.fillText('RIGHT WING', rp.sx, rp.sy);
+    }
+    ctx.restore();
   }
 
   const startX = venue.type === 'football' ? 10 : 0;
@@ -345,15 +697,28 @@ export function drawProjectedVenue(
         const botY = posMode === 'outside' ? H * 1.065 : posMode === 'on-zero' ? H * 1.02 : H * 0.87;
         const topPos = p(xPos, topY);
         const botPos = p(xPos, botY);
-        ctx.fillStyle = theme.labelText;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const scaleMult = posMode !== 'inside' ? 1.02 : frontMax >= 80 ? 1.05 : 1.45;
-        const fontSize = Math.max(7.5, Math.min(13.5, topPos.scale * scaleMult));
-        ctx.font = `700 ${fontSize}px Inter, sans-serif`;
-        ctx.fillText(lbl, topPos.sx, topPos.sy);
-        ctx.font = `700 ${Math.max(10, botPos.scale * 1.6)}px Inter, sans-serif`;
-        ctx.fillText(lbl, botPos.sx, botPos.sy);
+        const mStyle = markers.markerStyle ?? 'painted';
+        const mColor = markers.markerElementColor || '#111827';
+        const cStyle = markers.centerMarkerStyle ?? 'tall-cone';
+        const cColor = markers.centerMarkerColor || '#f97316';
+
+        if (isMiddle && cStyle !== 'same') {
+          drawPhysicalFieldMarker(ctx, botPos.sx, botPos.sy, botPos.scale, cStyle, cColor, String(ydDist));
+          drawPhysicalFieldMarker(ctx, topPos.sx, topPos.sy, topPos.scale * 0.85, cStyle, cColor, String(ydDist));
+        } else if (mStyle !== 'painted') {
+          drawPhysicalFieldMarker(ctx, botPos.sx, botPos.sy, botPos.scale, mStyle, mColor, String(ydDist));
+          drawPhysicalFieldMarker(ctx, topPos.sx, topPos.sy, topPos.scale * 0.85, mStyle, mColor, String(ydDist));
+        } else {
+          ctx.fillStyle = theme.labelText;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const scaleMult = posMode !== 'inside' ? 1.02 : frontMax >= 80 ? 1.05 : 1.45;
+          const fontSize = Math.max(7.5, Math.min(20, topPos.scale * scaleMult));
+          ctx.font = `700 ${fontSize}px Inter, sans-serif`;
+          ctx.fillText(lbl, topPos.sx, topPos.sy);
+          ctx.font = `700 ${Math.max(10, Math.min(24, botPos.scale * 1.6))}px Inter, sans-serif`;
+          ctx.fillText(lbl, botPos.sx, botPos.sy);
+        }
       }
     }
 
@@ -663,9 +1028,9 @@ export function drawPerformerSprite(
   const cat = inst?.category ?? 'brass';
   const instId = p.instrumentId;
 
-  // Scale sprite nicely whether there are 16 players or 128+ players
+  // Scale sprite proportionally with zoom so zooming in makes performers & names BIGGER and easier to read!
   const densityFactor = totalPerformers > 90 ? 0.78 : totalPerformers > 60 ? 0.9 : 1.05;
-  const s = Math.max(0.55, Math.min(1.65, (pt.scale / 9.5) * densityFactor));
+  const s = Math.max(0.55, Math.min(3.6, (pt.scale / 9.5) * densityFactor));
 
   const x = pt.sx;
   const y = pt.sy;
@@ -683,8 +1048,8 @@ export function drawPerformerSprite(
     ctx.restore();
   }
 
-  // Optional facing arrow on ground (rotated accurately with Camera POV!)
-  const visualAngle = p.facingAngle + getCameraYaw(vp.cameraAngle);
+  // Optional facing arrow on ground (rotated accurately with Camera POV & 360° Orbit!)
+  const visualAngle = p.facingAngle + getCameraYaw(vp.cameraAngle, vp.orbitYawDeg ?? 0);
   if (showFacingArrow) {
     const dirX = Math.cos(visualAngle);
     const dirY = Math.sin(visualAngle) * (vp.viewMode === 'stadium-25d' ? 0.65 : 1);
@@ -731,8 +1096,26 @@ export function drawPerformerSprite(
 
   const facingRight = Math.cos(visualAngle) >= 0 ? 1 : -1;
 
-  // Apply realistic kneeling stance if action === 'Kneel'
+  // Rehearsal "Absent Hole" Mode: render dashed amber hole ring + faded ghost silhouette!
+  if (p.isAbsent) {
+    ctx.save();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.ellipse(x, y, 11.5 * s, 5.5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Apply realistic kneeling stance if action === 'Kneel' (and dim if Absent Hole!)
   ctx.save();
+  if (p.isAbsent) {
+    ctx.globalAlpha = 0.28;
+  }
   if (isKneel) {
     ctx.translate(x, y);
     ctx.scale(1.06, 0.7);
@@ -783,7 +1166,24 @@ export function drawPerformerSprite(
     ctx.arc(x, y - 21.5 * s, 3.1 * s, 0, Math.PI * 2);
     ctx.fill();
 
-    if (instId === 'cg_rifle') {
+    if (instId === 'parade_banner') {
+      // Wide Twin-Pole School / Fiesta Parade Banner!
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.6 * s;
+      ctx.beginPath();
+      ctx.moveTo(x - 8 * s, y - 8 * s);
+      ctx.lineTo(x - 8 * s, y - 32 * s);
+      ctx.moveTo(x + 8 * s, y - 8 * s);
+      ctx.lineTo(x + 8 * s, y - 32 * s);
+      ctx.stroke();
+      ctx.fillStyle = uFlag;
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.4 * s;
+      ctx.beginPath();
+      ctx.roundRect(x - 8 * s, y - 31 * s, 16 * s, 10 * s, 1.5 * s);
+      ctx.fill();
+      ctx.stroke();
+    } else if (instId === 'cg_rifle') {
       // Spinning Rifle / Sabre (tosses upward & spins when Flag Toss is active!)
       const tossLift = isFlagToss ? Math.abs(Math.sin(animTimeSec * 3.6)) * 22 * s : 0;
       ctx.save();
@@ -1028,13 +1428,119 @@ export function drawPerformerSprite(
         ctx.stroke();
       }
     } else if (cat === 'percussion') {
-      if (instId === 'bass_drum') {
-        // Big Vertical Marching Bass Drum
+      if (instId === 'drumset') {
+        // Stationary Back-Stage Drumset / Trap Kit (Kick Drum + Toms + Gold Cymbals!)
+        // Kick drum center
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.arc(x, y - 9.5 * s, 5.4 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Twin brass cymbals on left & right stands
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.ellipse(x - 7.5 * s, y - 16.5 * s, 4.2 * s, 1.4 * s, -0.15, 0, Math.PI * 2);
+        ctx.ellipse(x + 7.5 * s, y - 16.5 * s, 4.2 * s, 1.4 * s, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+        // Rack toms
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.roundRect(x - 4.5 * s, y - 15.5 * s, 4 * s, 3 * s, 1 * s);
+        ctx.roundRect(x + 0.5 * s, y - 15.5 * s, 4 * s, 3 * s, 1 * s);
+        ctx.fill();
+        ctx.stroke();
+      } else if (instId === 'timpani') {
+        // Twin Copper Concert Timpani Kettledrums
+        ctx.fillStyle = '#d97706';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.arc(x - 5.2 * s, y - 9.5 * s, 4.2 * s, 0, Math.PI * 2);
+        ctx.arc(x + 5.2 * s, y - 9.5 * s, 4.2 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.ellipse(x - 5.2 * s, y - 11.2 * s, 3.6 * s, 1.8 * s, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + 5.2 * s, y - 11.2 * s, 3.6 * s, 1.8 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (
+        instId === 'marimba' ||
+        instId === 'table_lyre' ||
+        instId === 'concert_glock' ||
+        instId === 'synth_amp' ||
+        instId === 'pit'
+      ) {
+        // Stationary Front Pit Marimba / Table Lyre / Concert Glockenspiel / Synthesizer Stand!
+        const isMarimba = instId === 'marimba';
+        const isSynth = instId === 'synth_amp';
+        const frameW = isMarimba ? 17 * s : isSynth ? 16 * s : 14 * s;
+        const barColor = isMarimba ? '#9f1239' : isSynth ? '#4c1d95' : '#0284c7';
+        const keyColor = isMarimba ? '#fbbf24' : '#f8fafc';
+        // Stand legs
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(x - frameW * 0.42, y - 9 * s);
+        ctx.lineTo(x - frameW * 0.46, y + 1 * s);
+        ctx.moveTo(x + frameW * 0.42, y - 9 * s);
+        ctx.lineTo(x + frameW * 0.46, y + 1 * s);
+        ctx.stroke();
+        // Resonator frame
+        ctx.fillStyle = barColor;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.1 * s;
+        ctx.beginPath();
+        ctx.roundRect(x - frameW / 2, y - 13 * s, frameW, 5.2 * s, 1.4 * s);
+        ctx.fill();
+        ctx.stroke();
+        // Keyboard chime/wood bars across the table
+        ctx.strokeStyle = keyColor;
+        ctx.lineWidth = 1.1 * s;
+        const barCount = isMarimba ? 6 : 5;
+        for (let b = 0; b < barCount; b++) {
+          const bx = x - frameW * 0.38 + (b / (barCount - 1)) * (frameW * 0.76);
+          ctx.beginPath();
+          ctx.moveTo(bx, y - 12.2 * s);
+          ctx.lineTo(bx, y - 8.6 * s);
+          ctx.stroke();
+        }
+      } else if (instId === 'bell_lyre') {
+        // Iconic PH Drum & Lyre Corps Vertical Chrome Bell Lyre / Glockenspiel!
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(x + 4.5 * s, y - 10 * s);
+        ctx.lineTo(x + 4.5 * s, y - 28 * s);
+        ctx.stroke();
+        // Lyre silver bell bars
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 1.3 * s;
+        ctx.beginPath();
+        ctx.roundRect(x + 1.5 * s, y - 27 * s, 6.5 * s, 12 * s, 2 * s);
+        ctx.fill();
+        ctx.stroke();
+        // Horizontal metal chime bars
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1 * s;
+        for (let b = 0; b < 4; b++) {
+          ctx.beginPath();
+          ctx.moveTo(x + 2.5 * s, y - 24.5 * s + b * 2.5 * s);
+          ctx.lineTo(x + 7 * s, y - 24.5 * s + b * 2.5 * s);
+          ctx.stroke();
+        }
+      } else if (instId === 'bass_drum' || instId === 'bombo') {
+        // Big Vertical Marching Bass Drum / PH Bombo
         ctx.fillStyle = '#f8fafc';
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.8 * s;
         ctx.beginPath();
-        ctx.ellipse(x + 2 * s, y - 14.5 * s, 4.8 * s, 5.5 * s, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + 2 * s, y - 14.5 * s, 5 * s, 5.8 * s, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else {
@@ -1115,30 +1621,35 @@ export function drawPerformerSprite(
     ctx.stroke();
   }
 
-  // === CLEAN FLOATING LABELS FOR CODES & NAMES MODES (no distracting placeholder clutter!) ===
+  // === CLEAN FLOATING LABELS FOR CODES & NAMES MODES (scales smoothly bigger when zoomed in!) ===
   if (displayMode === 'code' || displayMode === 'name' || (displayMode === 'avatar' && p.name)) {
-    const text =
+    const baseText =
       displayMode === 'code'
         ? p.code
         : p.name
           ? p.name
           : p.code;
+    const text = p.isStationary ? `🔒 ${baseText}` : baseText;
     const isFallbackCode = displayMode === 'name' && !p.name;
-    ctx.font = `700 ${Math.max(8.5, Math.min(11, 9.5 * s))}px ui-monospace, SFMono-Regular, monospace`;
+    const fontPx = Math.max(8.5, Math.min(22, 9.5 * s));
+    const pillH = fontPx + 4.5;
+    ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, monospace`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    const tw = ctx.measureText(text).width + 9;
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(text).width + Math.max(9, fontPx * 0.9);
     const ly = y + 3.5 * s;
     ctx.fillStyle = isSelected
       ? color
-      : isFallbackCode
-        ? 'rgba(15, 23, 42, 0.58)'
-        : 'rgba(15, 23, 42, 0.86)';
+      : p.isStationary
+        ? 'rgba(6, 182, 212, 0.92)'
+        : isFallbackCode
+          ? 'rgba(15, 23, 42, 0.58)'
+          : 'rgba(15, 23, 42, 0.86)';
     ctx.beginPath();
-    ctx.roundRect(x - tw / 2, ly, tw, 13.5, 5);
+    ctx.roundRect(x - tw / 2, ly, tw, pillH, Math.max(5, pillH * 0.35));
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(text, x, ly + 2);
+    ctx.fillStyle = p.isStationary && !isSelected ? '#09090b' : '#ffffff';
+    ctx.fillText(text, x, ly + pillH / 2 + 0.5);
   }
 }
 
@@ -1332,7 +1843,9 @@ export function drawSyncAndActionBadges(
       }
     }
 
-    const timingBadge = p.currentTiming?.skipSet
+    const timingBadge = p.isAbsent
+      ? { text: 'HOLE', bg: '#f59e0b', fg: '#09090b' }
+      : p.currentTiming?.skipSet
       ? { text: 'SKIP →', bg: '#8b5cf6', fg: '#ffffff' }
       : (p.currentTiming?.loopCount ?? 1) > 1
       ? { text: `↻ ${p.currentTiming!.loopCount}x`, bg: '#06b6d4', fg: '#09090b' }
@@ -1432,7 +1945,8 @@ export function drawSelectedMovementArrows(
   const drawLeg = (
     from: { x: number; y: number },
     to: { x: number; y: number },
-    style?: string
+    style?: string,
+    systematicOrder?: 'y-first' | 'x-first'
   ) => {
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     if (dist < 0.35) return;
@@ -1442,8 +1956,13 @@ export function drawSelectedMovementArrows(
     const endPt = projectPoint(to.x, to.y, vp);
 
     if (isSystematic && Math.abs(to.x - from.x) > 0.5 && Math.abs(to.y - from.y) > 0.5) {
-      // Crisp 90° L-step orthogonal march: Y-leg first, pivot corner, then X-leg!
-      const cornerPt = projectPoint(from.x, to.y, vp);
+      // Crisp 90° L-step orthogonal march:
+      // 'x-first' = Sideways (Left/Right) first -> pivot corner -> Forward/Backward!
+      // 'y-first' = Forward/Backward first -> pivot corner -> Sideways (Left/Right)!
+      const cornerPt =
+        systematicOrder === 'x-first'
+          ? projectPoint(to.x, from.y, vp)
+          : projectPoint(from.x, to.y, vp);
       drawSegmentWithAnimatedChevrons(startPt, cornerPt, color);
       drawSegmentWithAnimatedChevrons(cornerPt, endPt, color);
 
@@ -1484,7 +2003,7 @@ export function drawSelectedMovementArrows(
     // Draw every recorded leg in sequence: Start -> WP1 -> WP2 -> ... -> Final
     let cur = { x: prev.x, y: prev.y };
     waypoints.forEach((wp, idx) => {
-      drawLeg(cur, wp, wp.moveStyle);
+      drawLeg(cur, wp, wp.moveStyle, wp.systematicOrder);
       cur = wp;
 
       // Numbered Waypoint badge (1, 2, 3...) at each pinned stop!
@@ -1506,7 +2025,7 @@ export function drawSelectedMovementArrows(
     });
 
     // Final leg from last waypoint (or Start) to performer's current position
-    drawLeg(cur, p, p.currentMoveStyle);
+    drawLeg(cur, p, p.currentMoveStyle, p.currentTiming?.systematicOrder);
   }
   ctx.restore();
 }
@@ -1677,6 +2196,203 @@ export function drawHoverPreviewLine(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, endPt.sx, endPt.sy - 40);
+
+  ctx.restore();
+}
+
+/**
+ * Draws translucent Ghost Onion-Skin silhouettes of a neighboring Set (Previous or Next)
+ * plus subtle dotted connectors to each player's current spot for easy visual alignment!
+ */
+export function drawGhostOnionSkin(
+  ctx: CanvasRenderingContext2D,
+  ghostPerformers: Array<{ id: string; x: number; y: number }>,
+  currentPerformers: Performer[],
+  color: string,
+  vp: ViewportTransform
+) {
+  if (ghostPerformers.length === 0) return;
+  const curMap = new Map(currentPerformers.map((p) => [p.id, p]));
+
+  ctx.save();
+  for (const g of ghostPerformers) {
+    const cur = curMap.get(g.id);
+    const gpt = projectPoint(g.x, g.y, vp);
+
+    if (cur && Math.hypot(cur.x - g.x, cur.y - g.y) > 0.4) {
+      const cpt = projectPoint(cur.x, cur.y, vp);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(gpt.sx, gpt.sy);
+      ctx.lineTo(cpt.sx, cpt.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Translucent ghost silhouette (ground ring + soft standing figure outline)
+    const s = Math.max(0.55, Math.min(1.4, gpt.scale / 9.5));
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+
+    ctx.beginPath();
+    ctx.ellipse(gpt.sx, gpt.sy, 8 * s, 3.8 * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Minimal ghost body + head silhouette
+    ctx.beginPath();
+    ctx.roundRect(gpt.sx - 3.6 * s, gpt.sy - 17 * s, 7.2 * s, 11 * s, 2 * s);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(gpt.sx, gpt.sy - 20.5 * s, 2.7 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export interface SelectionTransformBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+  fieldCenterX: number;
+  fieldCenterY: number;
+  rotateHandle: { x: number; y: number };
+  corners: Array<{ id: 'nw' | 'ne' | 'sw' | 'se'; x: number; y: number }>;
+}
+
+/**
+ * Computes screen-space Figma/Canva-style bounding box + Rotate & Corner Stretch handles
+ * for any 2+ selected performers!
+ */
+export function computeSelectionTransformBox(
+  selectedPerformers: Performer[],
+  vp: ViewportTransform
+): SelectionTransformBox | null {
+  if (selectedPerformers.length < 2) return null;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let sumFX = 0;
+  let sumFY = 0;
+
+  for (const p of selectedPerformers) {
+    const pt = projectPoint(p.x, p.y, vp);
+    if (pt.sx < minX) minX = pt.sx;
+    if (pt.sx > maxX) maxX = pt.sx;
+    if (pt.sy < minY) minY = pt.sy;
+    if (pt.sy > maxY) maxY = pt.sy;
+    sumFX += p.x;
+    sumFY += p.y;
+  }
+
+  const padX = 18;
+  const padTop = 34;
+  const padBot = 14;
+  minX -= padX;
+  maxX += padX;
+  minY -= padTop;
+  maxY += padBot;
+
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    centerX,
+    centerY,
+    fieldCenterX: sumFX / selectedPerformers.length,
+    fieldCenterY: sumFY / selectedPerformers.length,
+    rotateHandle: { x: centerX, y: minY - 24 },
+    corners: [
+      { id: 'nw', x: minX, y: minY },
+      { id: 'ne', x: maxX, y: minY },
+      { id: 'sw', x: minX, y: maxY },
+      { id: 'se', x: maxX, y: maxY },
+    ],
+  };
+}
+
+/**
+ * Renders the interactive On-Canvas Transform Box (dashed cyan frame, top circular
+ * Drag-to-Rotate handle, and 4 corner Resize/Spacing handles + live angle/scale readout!).
+ */
+export function drawSelectionTransformBox(
+  ctx: CanvasRenderingContext2D,
+  box: SelectionTransformBox,
+  liveReadout?: string | null
+) {
+  ctx.save();
+  // Dashed cyan bounding box
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(box.minX, box.minY, box.maxX - box.minX, box.maxY - box.minY);
+  ctx.setLineDash([]);
+
+  // Stem line to Rotate Handle
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(box.centerX, box.minY);
+  ctx.lineTo(box.rotateHandle.x, box.rotateHandle.y);
+  ctx.stroke();
+
+  // Top Circular Rotate Handle (↻)
+  ctx.fillStyle = '#0284c7';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(box.rotateHandle.x, box.rotateHandle.y, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('↻', box.rotateHandle.x, box.rotateHandle.y + 0.5);
+
+  // 4 Corner Stretch / Spacing Handles
+  for (const c of box.corners) {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(c.x - 5, c.y - 5, 10, 10, 3);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Live Angle / Scale Readout Pill while actively transforming!
+  if (liveReadout) {
+    ctx.font = '800 10.5px ui-monospace, SFMono-Regular, monospace';
+    const tw = ctx.measureText(liveReadout).width + 14;
+    const rx = box.rotateHandle.x + 16;
+    const ry = box.rotateHandle.y - 10;
+    ctx.fillStyle = '#09090b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, tw, 20, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(liveReadout, rx + 7, ry + 10.5);
+  }
 
   ctx.restore();
 }
