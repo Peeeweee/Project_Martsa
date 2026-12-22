@@ -1,0 +1,20 @@
+{
+  "name": "Martsa! — Band Formation & Choreography Studio",
+  "short_name": "Martsa!",
+  "description": "Beginner-friendly Marching Band, Drum & Lyre Corps (DLC), and Choreography Studio with 2.5D Stadium Stage, Timeline, and 3D Student POV.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#18181b",
+  "theme_color": "#18181b",
+  "categories": ["music", "education", "productivity"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
