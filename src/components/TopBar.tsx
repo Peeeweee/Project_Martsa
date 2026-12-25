@@ -1,8 +1,10 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check, Command } from 'lucide-react';
+import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check, Command, Lock } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { JiggyMartsaDrumIcon } from './JiggyIcons';
 import { CommandPalette } from './CommandPalette';
+import { AuthModal } from './AuthModal';
+import { getStoredCloudUser, type CloudUser } from '../utils/cloudVault';
 
 const DrillsManagerModal = lazy(() =>
   import('./DrillsManagerModal').then((m) => ({ default: m.DrillsManagerModal }))
@@ -61,6 +63,8 @@ export const TopBar: React.FC<{
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDrillsModal, setShowDrillsModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [cloudUser, setCloudUser] = useState<CloudUser | null>(() => getStoredCloudUser());
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showLeaveStageWarn, setShowLeaveStageWarn] = useState(false);
@@ -277,6 +281,24 @@ export const TopBar: React.FC<{
               <Download className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            onClick={() => setShowAuthModal(true)}
+            title={
+              cloudUser
+                ? `Private Cloud Vault (${cloudUser.email})`
+                : 'Open Private Band Vault (Sign In / Cloud Sync)'
+            }
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors hover:opacity-85"
+            style={{
+              backgroundColor: cloudUser ? 'rgba(16,185,129,0.12)' : 'transparent',
+              borderColor: cloudUser ? 'rgba(16,185,129,0.4)' : 'var(--border-color)',
+              color: cloudUser ? '#10b981' : 'var(--text-primary)',
+            }}
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{cloudUser ? 'Private' : 'Vault'}</span>
+          </button>
 
           <button
             onClick={() => setShowSettings(true)}
@@ -1505,6 +1527,13 @@ export const TopBar: React.FC<{
           </div>
         );
       })()}
+
+      {/* Private Band Vault Auth & Cloud Sync Modal */}
+      <AuthModal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onUserChange={(u) => setCloudUser(u)}
+      />
 
       {/* Band Drills Library Manager (New / Load / Archive / Delete with Warning Cards) */}
       {showDrillsModal && (
