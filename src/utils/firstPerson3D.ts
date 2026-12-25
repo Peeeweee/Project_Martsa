@@ -3,10 +3,12 @@ import type {
   FieldThemeId,
   InstrumentDefinition,
   Performer,
+  PropObject,
+  SectionCategory,
   UniformColors,
   VenueConfig,
 } from '../types/band';
-import { BandScene3D, type LightingMood } from '../three/BandScene3D';
+import { BandScene3D, type LightingMood, type Stage3DProjector } from '../three/BandScene3D';
 
 let sharedScene3D: BandScene3D | null = null;
 let webglFailed = false;
@@ -43,7 +45,8 @@ export function drawTimeline3DRealView(
   bpm: number,
   isMoving: boolean,
   lightingMood: LightingMood = 'golden',
-  orbitYawDeg = 0
+  orbitYawDeg = 0,
+  orbitTilt = 1
 ): boolean {
   const engine = getSharedBand3D();
   if (!engine) return false;
@@ -62,9 +65,49 @@ export function drawTimeline3DRealView(
     isMoving,
     lightingMood,
     orbitYawDeg,
+    orbitTilt,
   });
   ctx.drawImage(engine.canvas, 0, 0, width, height);
   return true;
+}
+
+/**
+ * Renders the interactive True 3D Stadium directly onto `02 Stage` (`FieldCanvas`)
+ * and returns the exact 3D projection & ground-plane raycast handle!
+ */
+export function drawStage3DInteractive(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    width: number;
+    height: number;
+    cameraAngle: CameraAngleId;
+    zoom: number;
+    panX: number;
+    panY: number;
+    orbitYawDeg?: number;
+    orbitTilt?: number;
+    performers: Performer[];
+    props: PropObject[];
+    selectedPropId: string | null;
+    selectedIds: Set<string>;
+    hoveredIds: Set<string>;
+    soloCategory: SectionCategory | 'all' | null;
+    instMap: Map<string, InstrumentDefinition>;
+    venue: VenueConfig;
+    fieldTheme: FieldThemeId;
+    uniformColors: UniformColors;
+    elapsedSec: number;
+    isAnimating: boolean;
+    lightingMood: LightingMood;
+    focusWorldPos?: { x: number; y: number } | null;
+    selfId?: string | null;
+  }
+): Stage3DProjector | null {
+  const engine = getSharedBand3D();
+  if (!engine) return null;
+  const projector = engine.renderStage3D(opts);
+  ctx.drawImage(engine.canvas, 0, 0, opts.width, opts.height);
+  return projector;
 }
 
 interface Cam3D {
@@ -124,7 +167,9 @@ export function drawFirstPerson3DPOV(
   sunlightMode = false,
   fieldTheme: FieldThemeId = 'turf-green',
   bpm = 120,
-  isMoving = false
+  isMoving = false,
+  lightingMood?: LightingMood,
+  props?: PropObject[]
 ) {
   // === PRIMARY ENGINE: TRUE THREE.JS WEBGL 3D REAL-HUMAN BAND VIEW ===
   const engine = getSharedBand3D();
@@ -145,6 +190,8 @@ export function drawFirstPerson3DPOV(
       bpm,
       isMoving,
       sunlightMode,
+      lightingMood,
+      props,
     });
     ctx.drawImage(engine.canvas, 0, 0, width, height);
 
@@ -167,29 +214,31 @@ export function drawFirstPerson3DPOV(
       ctx.fillText(lbl.text, lbl.sx, lbl.sy - 0.5);
     }
 
-    // First-Person Compass HUD Banner at Top Center
-    const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
-    const normDeg = ((((yaw * 180) / Math.PI) % 360) + 360) % 360;
-    const dirText =
-      normDeg >= 45 && normDeg < 135
-        ? 'LOOKING FRONT · PRESS BOX'
-        : normDeg >= 135 && normDeg < 225
-        ? 'LOOKING SIDE 1 (LEFT)'
-        : normDeg >= 225 && normDeg < 315
-        ? 'LOOKING BACK SIDELINE'
-        : 'LOOKING SIDE 2 (RIGHT)';
+    // First-Person Compass HUD Banner (Full-screen 3D Eye mode only; Quad mode draws its own unified corner badge with zero overlap!)
+    if (width >= 560) {
+      const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
+      const normDeg = ((((yaw * 180) / Math.PI) % 360) + 360) % 360;
+      const dirText =
+        normDeg >= 45 && normDeg < 135
+          ? 'LOOKING FRONT · PRESS BOX'
+          : normDeg >= 135 && normDeg < 225
+          ? 'LOOKING SIDE 1 (LEFT)'
+          : normDeg >= 225 && normDeg < 315
+          ? 'LOOKING BACK SIDELINE'
+          : 'LOOKING SIDE 2 (RIGHT)';
 
-    ctx.font = '800 11px ui-monospace, SFMono-Regular, monospace';
-    const hud = `3D REAL VIEW · ${me.code} · ${dirText}`;
-    const hw = ctx.measureText(hud).width + 24;
-    ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
-    ctx.beginPath();
-    ctx.roundRect(width / 2 - hw / 2, 12, hw, 24, 999);
-    ctx.fill();
-    ctx.fillStyle = '#38bdf8';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(hud, width / 2, 24);
+      ctx.font = '800 11px ui-monospace, SFMono-Regular, monospace';
+      const hud = `3D EYE-LEVEL · ${me.code} · ${dirText}`;
+      const hw = ctx.measureText(hud).width + 24;
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(width / 2 - hw / 2, 12, hw, 24, 999);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hud, width / 2, 24);
+    }
     return;
   }
 
