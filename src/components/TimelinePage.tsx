@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
+import type { LightingMood } from '../three/BandScene3D';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
@@ -123,6 +124,13 @@ export const TimelinePage: React.FC = () => {
   const [voiceCallerOn, setVoiceCallerOn] = useState(false);
   const [splitScreen, setSplitScreen] = useState(false);
   const [realView3D, setRealView3D] = useState(false);
+  const [lightingMood, setLightingMood] = useState<LightingMood>('golden');
+  const [orbitYaw3D, setOrbitYaw3D] = useState(0);
+  const orbitDragRef = useRef<{ active: boolean; startX: number; startYaw: number }>({
+    active: false,
+    startX: 0,
+    startYaw: 0,
+  });
   const [showProductionSheet, setShowProductionSheet] = useState(false);
   const [tappedBpm, setTappedBpm] = useState<number | null>(null);
   const tapTimesRef = useRef<number[]>([]);
@@ -410,7 +418,8 @@ export const TimelinePage: React.FC = () => {
             tSec,
             activeBpm,
             isBandMoving,
-            true
+            lightingMood,
+            orbitYaw3D
           );
           ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
           ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
@@ -460,7 +469,8 @@ export const TimelinePage: React.FC = () => {
           tSec,
           activeBpm,
           isBandMoving,
-          true
+          lightingMood,
+          orbitYaw3D
         );
       } else {
         renderSceneInRect(0, 0, size.width, size.height, vp);
@@ -503,6 +513,8 @@ export const TimelinePage: React.FC = () => {
       instMap,
       splitScreen,
       realView3D,
+      lightingMood,
+      orbitYaw3D,
       cameraAngle,
       venue,
       isPlaying,
@@ -861,13 +873,35 @@ export const TimelinePage: React.FC = () => {
                 title="True 3D Real View: realistic articulated human marchers, brass/percussion/lyre instruments, billowing silk flags & sun shadows!"
                 className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
                 style={{
-                  backgroundColor: realView3D ? '#0284c7' : 'transparent',
+                  backgroundColor: realView3D ? 'var(--accent-color)' : 'transparent',
                   color: realView3D ? '#ffffff' : 'var(--text-secondary)',
                 }}
               >
                 <JiggyCamera3DIcon size={14} />
                 <span>3D Real View</span>
               </button>
+
+              {realView3D && (
+                <button
+                  onClick={() =>
+                    setLightingMood((m) =>
+                      m === 'golden' ? 'midday' : m === 'midday' ? 'night' : 'golden'
+                    )
+                  }
+                  title="Cycle 3D Stadium Atmosphere: Golden Hour Sunset / Midday Sun / Friday Night Lights"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-mono-meta font-bold cursor-pointer hover:opacity-85"
+                  style={{
+                    backgroundColor: 'var(--bg-panel)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {lightingMood === 'golden'
+                    ? '☀ Golden'
+                    : lightingMood === 'midday'
+                    ? '☀ Midday'
+                    : '☾ Night'}
+                </button>
+              )}
 
               <button
                 onClick={() => setSplitScreen((v) => !v)}
@@ -1016,9 +1050,38 @@ export const TimelinePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Live 2.5D Stadium Canvas */}
+        {/* Live 2.5D / 3D Real View Stadium Canvas (Drag horizontally in 3D Real View to smoothly orbit!) */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <canvas
+            ref={canvasRef}
+            onPointerDown={(e) => {
+              if (!realView3D) return;
+              orbitDragRef.current = { active: true, startX: e.clientX, startYaw: orbitYaw3D };
+            }}
+            onPointerMove={(e) => {
+              if (!orbitDragRef.current.active) return;
+              const dx = e.clientX - orbitDragRef.current.startX;
+              setOrbitYaw3D(orbitDragRef.current.startYaw + dx * 0.35);
+            }}
+            onPointerUp={() => {
+              orbitDragRef.current.active = false;
+            }}
+            onPointerLeave={() => {
+              orbitDragRef.current.active = false;
+            }}
+            onDoubleClick={() => {
+              if (realView3D) setOrbitYaw3D(0);
+            }}
+            className={`w-full h-full block ${realView3D ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          />
+          {realView3D && (
+            <div
+              className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-lg font-mono-meta text-[10px] glass-panel"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Drag to Orbit 3D · Double-click to Reset
+            </div>
+          )}
         </div>
       </div>
 
