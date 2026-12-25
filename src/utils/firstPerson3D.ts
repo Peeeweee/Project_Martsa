@@ -53,7 +53,8 @@ export function drawFirstPerson3DPOV(
   venue: VenueConfig,
   uniformColors: UniformColors,
   lookYawOffsetDeg: number,
-  elapsedSec: number
+  elapsedSec: number,
+  sunlightMode = false
 ) {
   const horizonY = height * 0.42;
   const cam: Cam3D = {
@@ -67,25 +68,39 @@ export function drawFirstPerson3DPOV(
     horizonY,
   };
 
-  // 1. Stadium Sky Gradient
+  // 1. Stadium Sky Gradient (Daytime Sun Mode vs Night Stadium Lights!)
   const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-  skyGrad.addColorStop(0, '#0f172a');
-  skyGrad.addColorStop(0.6, '#1e3a5f');
-  skyGrad.addColorStop(1, '#38bdf8');
+  if (sunlightMode) {
+    skyGrad.addColorStop(0, '#0284c7');
+    skyGrad.addColorStop(0.55, '#7dd3fc');
+    skyGrad.addColorStop(1, '#e0f2fe');
+  } else {
+    skyGrad.addColorStop(0, '#0f172a');
+    skyGrad.addColorStop(0.6, '#1e3a5f');
+    skyGrad.addColorStop(1, '#38bdf8');
+  }
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, width, horizonY);
 
+  // Bright Sun Disc when Sunlight Mode is ON
+  if (sunlightMode) {
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(width * 0.84, horizonY * 0.28, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // 2. Distant Stadium Bleachers & Press Box Silhouette along horizon
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = sunlightMode ? '#64748b' : '#0f172a';
   ctx.fillRect(0, horizonY - 26, width, 26);
   // Subtle stadium light towers
   for (let i = 0; i < 4; i++) {
     const lx = ((i + 0.5) / 4) * width;
-    ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
+    ctx.fillStyle = sunlightMode ? '#f8fafc' : 'rgba(254, 249, 195, 0.85)';
     ctx.beginPath();
     ctx.roundRect(lx - 14, horizonY - 46, 28, 8, 3);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.strokeStyle = sunlightMode ? 'rgba(71, 85, 105, 0.5)' : 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(lx, horizonY - 38);
@@ -95,9 +110,15 @@ export function drawFirstPerson3DPOV(
 
   // 3. 3D Turf Ground Plane
   const turfGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-  turfGrad.addColorStop(0, '#14532d');
-  turfGrad.addColorStop(0.45, '#166534');
-  turfGrad.addColorStop(1, '#15803d');
+  if (sunlightMode) {
+    turfGrad.addColorStop(0, '#16a34a');
+    turfGrad.addColorStop(0.5, '#22c55e');
+    turfGrad.addColorStop(1, '#15803d');
+  } else {
+    turfGrad.addColorStop(0, '#14532d');
+    turfGrad.addColorStop(0.45, '#166534');
+    turfGrad.addColorStop(1, '#15803d');
+  }
   ctx.fillStyle = turfGrad;
   ctx.fillRect(0, horizonY, width, height - horizonY);
 
@@ -154,6 +175,180 @@ export function drawFirstPerson3DPOV(
   drawGroundSegment(0, 0, venue.width, 0, 'rgba(255,255,255,0.7)', 2.0);
   drawGroundSegment(0, venue.height * 0.65, venue.width, venue.height * 0.65, 'rgba(255,255,255,0.4)', 1.3, [8, 8]);
   drawGroundSegment(0, venue.height * 0.35, venue.width, venue.height * 0.35, 'rgba(255,255,255,0.4)', 1.3, [8, 8]);
+
+  // 4b. 3D Standing Sideline Markers (10/20/30/40, Tall Center 50 Cone, 15/25/35/45 Mid-Markers & Side 0..45!)
+  const markers = venue.markers;
+  if (markers) {
+    const W = venue.width;
+    const H = venue.height;
+    const frontMax = Math.max(20, Math.min(100, markers.frontMarkerMax ?? 50));
+    const markerCount = Math.max(1, Math.min(21, Math.round(frontMax / 10) * 2 - 1));
+    const startX = venue.type === 'football' ? 10 : 0;
+    const endX = venue.type === 'football' ? W - 10 : W;
+    const playableW = endX - startX;
+    const intervals = markerCount + 1;
+    const mStyle = markers.markerStyle ?? 'painted';
+    const mColor = markers.markerElementColor || '#111827';
+    const cStyle = markers.centerMarkerStyle ?? 'tall-cone';
+    const cColor = markers.centerMarkerColor || '#f97316';
+
+    const draw3DMarker = (
+      mx: number,
+      my: number,
+      label: string,
+      style: 'painted' | 'tent' | 'cone' | 'tall-cone' | 'pylon',
+      color: string,
+      isCenter = false
+    ) => {
+      const base = project3D(mx, my, 0, cam);
+      const top = project3D(mx, my, isCenter && style === 'tall-cone' ? 1.15 : 0.72, cam);
+      if (!base || !top || base.sx < -40 || base.sx > width + 40) return;
+      const h = Math.max(7, Math.min(54, base.sy - top.sy));
+
+      ctx.save();
+      if (style === 'tall-cone') {
+        const bw = h * 0.65;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(base.sx - bw / 2, base.sy - h * 0.14, bw, h * 0.2, 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(base.sx - bw * 0.36, base.sy - h * 0.08);
+        ctx.lineTo(base.sx - bw * 0.1, top.sy);
+        ctx.lineTo(base.sx + bw * 0.1, top.sy);
+        ctx.lineTo(base.sx + bw * 0.36, base.sy - h * 0.08);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Bold center badge right above the cone
+        const fp = Math.max(9, Math.min(16, h * 0.42));
+        ctx.font = `900 ${fp}px ui-monospace, monospace`;
+        const tw = ctx.measureText(label).width + 8;
+        ctx.fillStyle = 'rgba(9,9,11,0.85)';
+        ctx.beginPath();
+        ctx.roundRect(base.sx - tw / 2, top.sy - fp - 5, tw, fp + 3, 4);
+        ctx.fill();
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, base.sx, top.sy - fp / 2 - 3.5);
+      } else if (style === 'tent') {
+        const bw = h * 1.15;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(base.sx - bw * 0.5, base.sy);
+        ctx.lineTo(base.sx - bw * 0.35, top.sy);
+        ctx.lineTo(base.sx + bw * 0.35, top.sy);
+        ctx.lineTo(base.sx + bw * 0.5, base.sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = color.toLowerCase() === '#ffffff' || color.toLowerCase() === '#facc15' ? '#09090b' : '#ffffff';
+        ctx.font = `900 ${Math.max(8, Math.min(15, h * 0.58))}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, base.sx, base.sy - h * 0.46);
+      } else if (style === 'cone') {
+        const r = Math.max(5, Math.min(20, h * 0.55));
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(base.sx, base.sy, r, r * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(base.sx - r * 0.85, base.sy);
+        ctx.quadraticCurveTo(base.sx, base.sy - r * 0.9, base.sx + r * 0.85, base.sy);
+        ctx.closePath();
+        ctx.fill();
+        const fp = Math.max(8.5, Math.min(14, h * 0.48));
+        ctx.font = `800 ${fp}px ui-monospace, monospace`;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, base.sx, base.sy - r * 0.75);
+      } else if (style === 'pylon') {
+        const pw = Math.max(4, h * 0.34);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(base.sx - pw / 2, top.sy, pw, h, 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${Math.max(8.5, Math.min(14, h * 0.46))}px ui-monospace, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, base.sx, top.sy - 2);
+      } else {
+        // Painted Yard-Line Number Sign
+        const fp = Math.max(9, Math.min(17, h * 0.6));
+        ctx.font = `800 ${fp}px Inter, sans-serif`;
+        const tw = ctx.measureText(label).width + 8;
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(base.sx - tw / 2, base.sy - fp - 3, tw, fp + 4, 4);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, base.sx, base.sy - fp / 2 - 1);
+      }
+      ctx.restore();
+    };
+
+    if (markers.showNumbers) {
+      for (let i = 1; i <= markerCount; i++) {
+        const frac = i / intervals;
+        const xPos = startX + frac * playableW;
+        const ydDist = Math.round(Math.min(frac, 1 - frac) * (frontMax * 2));
+        const isMiddle = Math.abs(frac - 0.5) < 0.01;
+        const styleToUse = isMiddle && cStyle !== 'same' ? cStyle : mStyle;
+        const colorToUse = isMiddle && cStyle !== 'same' ? cColor : mColor;
+        draw3DMarker(xPos, H + 0.8, String(ydDist), styleToUse, colorToUse, isMiddle);
+        draw3DMarker(xPos, -0.8, String(ydDist), styleToUse, colorToUse, isMiddle);
+      }
+    }
+
+    if (markers.showMidMarkers) {
+      const midColor = markers.midMarkerColor || '#facc15';
+      for (let i = 1; i < markerCount; i++) {
+        const frac = (i + 0.5) / intervals;
+        const xPos = startX + frac * playableW;
+        const ydDist = Math.round(Math.min(frac, 1 - frac) * (frontMax * 2));
+        for (const my of [H - 2.2, 2.2]) {
+          const p = project3D(xPos, my, 0, cam);
+          if (!p || p.sx < -20 || p.sx > width + 20) continue;
+          const fp = Math.max(8, Math.min(14, p.scale * 0.42));
+          ctx.fillStyle = midColor;
+          ctx.font = `800 ${fp}px ui-monospace, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(String(ydDist), p.sx, p.sy - 2);
+        }
+      }
+    }
+
+    if (markers.showSideMarkers) {
+      const sideMax = Math.max(5, Math.min(200, markers.sideMarkerMax ?? 45));
+      const sideStep = Math.max(1, Math.min(sideMax, markers.sideMarkerStep ?? 5));
+      const stepsCount = Math.floor(sideMax / sideStep);
+      for (let k = 0; k <= stepsCount; k++) {
+        const val = k * sideStep;
+        const yPos = H - (k / Math.max(1, stepsCount)) * H;
+        for (const sxWorld of [-1.2, W + 1.2]) {
+          const p = project3D(sxWorld, yPos, 0, cam);
+          if (!p || p.sx < -20 || p.sx > width + 20) continue;
+          const fp = Math.max(8, Math.min(13, p.scale * 0.36));
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.font = `700 ${fp}px ui-monospace, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(String(val), p.sx, p.sy - 2);
+        }
+      }
+    }
+  }
 
   // 5. Glowing 3D Emerald Target Beacon & Path Line to Next Set Spot!
   if (nextSpot && Math.hypot(nextSpot.x - me.x, nextSpot.y - me.y) > 0.4) {
