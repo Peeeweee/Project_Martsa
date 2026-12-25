@@ -98,36 +98,36 @@ export const TopBar: React.FC = () => {
 
   return (
     <>
-      <header className="h-16 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0 select-none">
-        {/* Left: Larga-style Ticket Stub Brand Badge + Monospace Counter */}
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-2.5 shrink-0 select-none">
+        {/* Left: Martsa! Brand Badge + Active Drill Switcher + Secure Save */}
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => setActiveStep('stage')}
-            className="group flex items-center gap-2 pl-2.5 pr-3.5 py-1.5 rounded-xl cursor-pointer transition-transform active:scale-95 shrink-0 shadow-xs"
+            className="group flex items-center gap-2 pl-2.5 pr-3 py-1.5 rounded-xl cursor-pointer transition-transform active:scale-95 shrink-0 shadow-xs"
             style={{
               backgroundColor: 'var(--border-strong)',
               color: isDark ? '#09090b' : '#ffffff',
             }}
           >
-            <JiggyMartsaDrumIcon size={19} className="shrink-0 group-hover:scale-110 transition-transform" />
+            <JiggyMartsaDrumIcon size={18} className="shrink-0 group-hover:scale-110 transition-transform" />
             <span className="font-extrabold tracking-tight text-sm">Martsa!</span>
           </button>
 
           <button
             onClick={() => setShowDrillsModal(true)}
-            title="New, Save, Load, Archive, or Delete Band Drills"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer hover:opacity-85 shrink-0"
+            title={`Active Drill: "${showName}" — Click to New, Load, Archive, or Delete Drills`}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer hover:opacity-85 min-w-0 max-w-[190px]"
             style={{
               backgroundColor: 'var(--bg-panel)',
               borderColor: 'var(--border-strong)',
               color: 'var(--text-primary)',
             }}
           >
-            <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
-            <span>Drills</span>
+            <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="truncate">{showName || 'Drills'}</span>
             {savedDrills.length > 0 && (
               <span
-                className="font-mono-meta text-[10px] px-1.5 rounded-full"
+                className="font-mono-meta text-[10px] px-1.5 rounded-full shrink-0"
                 style={{ backgroundColor: 'var(--bg-card)' }}
               >
                 {savedDrills.length}
@@ -141,7 +141,7 @@ export const TopBar: React.FC = () => {
               setShowSaveConfirm(true);
             }}
             title={`Secure Save — verify target drill file ("${showName}") before saving`}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer hover:opacity-90 shrink-0 transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer hover:opacity-90 shrink-0 transition-colors"
             style={{
               backgroundColor: saveToast ? '#10b981' : 'var(--bg-panel)',
               borderColor: saveToast ? '#065f46' : 'var(--border-strong)',
@@ -153,15 +153,8 @@ export const TopBar: React.FC = () => {
             ) : (
               <Save className="w-3.5 h-3.5 text-emerald-500" />
             )}
-            <span>{saveToast ? 'Saved!' : 'Save'}</span>
+            <span className="hidden sm:inline">{saveToast ? 'Saved!' : 'Save'}</span>
           </button>
-
-          <span
-            className="hidden xl:inline-block font-mono-meta text-[11px] tracking-wider uppercase"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {String(performers.length).padStart(2, '0')} PLAYERS / {String(props.length).padStart(2, '0')} PROPS
-          </span>
         </div>
 
         {/* Center: Clean Numbered Step Pills (01 Roster, 02 Stage, 03 Timeline, 04 Player POV) */}
@@ -202,54 +195,27 @@ export const TopBar: React.FC = () => {
           })}
         </nav>
 
-        {/* Right: Install PWA + Quick Guide (?) + Dark/Light Pill + Venue & Themes Pill */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Venue & Theme + Theme Toggle + Help (+ subtle PWA install icon) */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {installPromptEvent && (
             <button
               onClick={handleInstallPWA}
-              title="Install Martsa! as an Offline App on your phone, tablet, or computer"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer transition-colors"
+              title="Install Martsa! as an Offline App on your device"
+              className="flex items-center justify-center w-8 h-8 rounded-full border cursor-pointer hover:opacity-85 transition-colors"
               style={{
-                backgroundColor: '#10b981',
-                borderColor: '#065f46',
-                color: '#ffffff',
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#10b981',
+                color: '#10b981',
               }}
+              aria-label="Install Offline App"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Install App</span>
             </button>
           )}
 
           <button
-            onClick={() => setShowGuide(true)}
-            title="15-Second Quick Guide"
-            className="flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold border cursor-pointer transition-colors"
-            style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-primary)',
-            }}
-            aria-label="Quick Guide"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={toggleDarkLight}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors"
-            style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
-          </button>
-
-          <button
             onClick={() => setShowSettings(true)}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition-colors hover:opacity-85"
             style={{
               backgroundColor: 'var(--bg-panel)',
               borderColor: 'var(--border-strong)',
@@ -258,6 +224,34 @@ export const TopBar: React.FC = () => {
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Venue &amp; Theme</span>
+          </button>
+
+          <button
+            onClick={toggleDarkLight}
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="flex items-center justify-center w-8 h-8 rounded-full border cursor-pointer transition-colors hover:opacity-85"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            aria-label="Toggle Theme"
+          >
+            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            onClick={() => setShowGuide(true)}
+            title="15-Second Quick Guide"
+            className="flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold border cursor-pointer transition-colors hover:opacity-85"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            aria-label="Quick Guide"
+          >
+            <HelpCircle className="w-4 h-4" />
           </button>
         </div>
       </header>
