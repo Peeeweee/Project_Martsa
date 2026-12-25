@@ -21,9 +21,13 @@ import {
   X,
   Printer,
   ChevronDown,
+  Maximize2,
+  Minimize2,
+  Orbit,
 } from 'lucide-react';
 import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
+import { getSharedShowAudio, loadSharedShowAudio } from '../utils/showAudio';
 import type { LightingMood } from '../three/BandScene3D';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
@@ -101,7 +105,8 @@ export const TimelinePage: React.FC = () => {
     setActiveStep,
   } = useBandStore();
 
-  const [showSectionLanes, setShowSectionLanes] = useState(true);
+  const [showSectionLanes, setShowSectionLanes] = useState(false);
+  const [cinemaMode, setCinemaMode] = useState(false);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [showDirectorPacket, setShowDirectorPacket] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -123,20 +128,24 @@ export const TimelinePage: React.FC = () => {
   const [metronomeBpm, setMetronomeBpm] = useState<number>(120);
   const [voiceCallerOn, setVoiceCallerOn] = useState(false);
   const [splitScreen, setSplitScreen] = useState(false);
-  const [realView3D, setRealView3D] = useState(false);
+  const [realView3D, setRealView3D] = useState(true);
   const [lightingMood, setLightingMood] = useState<LightingMood>('golden');
   const [orbitYaw3D, setOrbitYaw3D] = useState(0);
-  const orbitDragRef = useRef<{ active: boolean; startX: number; startYaw: number }>({
+  const [orbitTilt3D, setOrbitTilt3D] = useState(1);
+  const [autoOrbit3D, setAutoOrbit3D] = useState(false);
+  const orbitDragRef = useRef<{ active: boolean; startX: number; startY: number; startYaw: number; startTilt: number }>({
     active: false,
     startX: 0,
+    startY: 0,
     startYaw: 0,
+    startTilt: 1,
   });
   const [showProductionSheet, setShowProductionSheet] = useState(false);
   const [tappedBpm, setTappedBpm] = useState<number | null>(null);
   const tapTimesRef = useRef<number[]>([]);
   const lastSpokenSetRef = useRef<number>(-1);
-  const [audioName, setAudioName] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioName, setAudioName] = useState<string | null>(() => getSharedShowAudio().fileName);
+  const audioRef = useRef<HTMLAudioElement | null>(getSharedShowAudio().audio);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -419,7 +428,8 @@ export const TimelinePage: React.FC = () => {
             activeBpm,
             isBandMoving,
             lightingMood,
-            orbitYaw3D
+            autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
+            orbitTilt3D
           );
           ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
           ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
@@ -470,7 +480,8 @@ export const TimelinePage: React.FC = () => {
           activeBpm,
           isBandMoving,
           lightingMood,
-          orbitYaw3D
+          autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
+          orbitTilt3D
         );
       } else {
         renderSceneInRect(0, 0, size.width, size.height, vp);
@@ -515,6 +526,8 @@ export const TimelinePage: React.FC = () => {
       realView3D,
       lightingMood,
       orbitYaw3D,
+      orbitTilt3D,
+      autoOrbit3D,
       cameraAngle,
       venue,
       isPlaying,
@@ -682,15 +695,15 @@ export const TimelinePage: React.FC = () => {
     setIsPlaying(true);
   };
 
-  // Upload MP3/WAV Music Track & decode real visual Audio Waveform peaks!
+  // Upload MP3/WAV Music Track & decode real visual Audio Waveform peaks (shared with 02 Stage!)
   const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
     if (audioRef.current) {
       audioRef.current.pause();
     }
-    audioRef.current = new Audio(url);
+    const sharedAudio = loadSharedShowAudio(file);
+    audioRef.current = sharedAudio;
     setAudioName(file.name);
 
     try {
@@ -882,25 +895,40 @@ export const TimelinePage: React.FC = () => {
               </button>
 
               {realView3D && (
-                <button
-                  onClick={() =>
-                    setLightingMood((m) =>
-                      m === 'golden' ? 'midday' : m === 'midday' ? 'night' : 'golden'
-                    )
-                  }
-                  title="Cycle 3D Stadium Atmosphere: Golden Hour Sunset / Midday Sun / Friday Night Lights"
-                  className="px-2 py-0.5 rounded-full text-[10px] font-mono-meta font-bold cursor-pointer hover:opacity-85"
-                  style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {lightingMood === 'golden'
-                    ? '☀ Golden'
-                    : lightingMood === 'midday'
-                    ? '☀ Midday'
-                    : '☾ Night'}
-                </button>
+                <>
+                  <button
+                    onClick={() =>
+                      setLightingMood((m) =>
+                        m === 'golden' ? 'midday' : m === 'midday' ? 'night' : 'golden'
+                      )
+                    }
+                    title="Cycle 3D Stadium Atmosphere: Golden Hour Sunset / Midday Sun / Friday Night Lights"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-mono-meta font-bold cursor-pointer hover:opacity-85"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {lightingMood === 'golden'
+                      ? '☀ Golden'
+                      : lightingMood === 'midday'
+                      ? '☀ Midday'
+                      : '☾ Night'}
+                  </button>
+
+                  <button
+                    onClick={() => setAutoOrbit3D((v) => !v)}
+                    title="360° Fly-Around Orbit: smoothly orbits 360° around the band during playback (or drag anywhere on the 3D field to look 360° + tilt!)"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: autoOrbit3D ? '#0284c7' : 'transparent',
+                      color: autoOrbit3D ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Orbit className="w-3 h-3" />
+                    <span className="hidden md:inline">360° Orbit</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -914,6 +942,19 @@ export const TimelinePage: React.FC = () => {
               >
                 <Columns2 className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">Split</span>
+              </button>
+
+              <button
+                onClick={() => setCinemaMode((v) => !v)}
+                title="Cinema Presentation Mode: expands the video preview to 90%+ of your screen!"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: cinemaMode ? 'var(--accent-color)' : 'transparent',
+                  color: cinemaMode ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                {cinemaMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span className="hidden md:inline">{cinemaMode ? 'Exit Cinema' : 'Cinema'}</span>
               </button>
             </div>
 
@@ -1050,18 +1091,26 @@ export const TimelinePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Live 2.5D / 3D Real View Stadium Canvas (Drag horizontally in 3D Real View to smoothly orbit!) */}
+        {/* Live 2.5D / 3D Real View Stadium Canvas (Drag anywhere in 3D Real View for full 360° Orbit + Vertical Tilt!) */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
           <canvas
             ref={canvasRef}
             onPointerDown={(e) => {
               if (!realView3D) return;
-              orbitDragRef.current = { active: true, startX: e.clientX, startYaw: orbitYaw3D };
+              orbitDragRef.current = {
+                active: true,
+                startX: e.clientX,
+                startY: e.clientY,
+                startYaw: orbitYaw3D,
+                startTilt: orbitTilt3D,
+              };
             }}
             onPointerMove={(e) => {
               if (!orbitDragRef.current.active) return;
               const dx = e.clientX - orbitDragRef.current.startX;
-              setOrbitYaw3D(orbitDragRef.current.startYaw + dx * 0.35);
+              const dy = e.clientY - orbitDragRef.current.startY;
+              setOrbitYaw3D(orbitDragRef.current.startYaw + dx * 0.42);
+              setOrbitTilt3D(Math.max(0.24, Math.min(1.9, orbitDragRef.current.startTilt + dy * 0.0045)));
             }}
             onPointerUp={() => {
               orbitDragRef.current.active = false;
@@ -1070,7 +1119,10 @@ export const TimelinePage: React.FC = () => {
               orbitDragRef.current.active = false;
             }}
             onDoubleClick={() => {
-              if (realView3D) setOrbitYaw3D(0);
+              if (realView3D) {
+                setOrbitYaw3D(0);
+                setOrbitTilt3D(1);
+              }
             }}
             className={`w-full h-full block ${realView3D ? 'cursor-grab active:cursor-grabbing' : ''}`}
           />
@@ -1079,18 +1131,18 @@ export const TimelinePage: React.FC = () => {
               className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-lg font-mono-meta text-[10px] glass-panel"
               style={{ color: 'var(--text-primary)' }}
             >
-              Drag to Orbit 3D · Double-click to Reset
+              Drag to Orbit 360° &amp; Tilt · Double-click to Reset
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom Timeline Sequencer & Dual-Timer Editor */}
+      {/* Bottom Timeline Sequencer & Dual-Timer Editor (compacts to 1 slim transport row in Cinema Presentation Mode!) */}
       <div
-        className="rounded-3xl border-2 p-4 space-y-3 shrink-0 shadow-sm select-none"
+        className={`rounded-2xl border shrink-0 shadow-sm select-none ${cinemaMode ? 'px-4 py-2.5' : 'p-3.5 space-y-2.5'}`}
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
+          borderColor: 'var(--border-color)',
         }}
       >
         {/* Transport Controls + Scrubber Bar */}
@@ -1216,6 +1268,8 @@ export const TimelinePage: React.FC = () => {
           </div>
         </div>
 
+        {!cinemaMode && (
+        <>
         {/* Real Audio Waveform Bar + 1-Click "Sync Set to Music Drop" (shown when MP3/WAV uploaded!) */}
         {waveformPeaks.length > 0 && (
           <div
@@ -1709,6 +1763,8 @@ export const TimelinePage: React.FC = () => {
               />
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
 
