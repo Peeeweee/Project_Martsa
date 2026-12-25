@@ -93,6 +93,7 @@ export const SelectionMovementBar: React.FC<Props> = ({
 
   const [showTimingPopover, setShowTimingPopover] = useState(false);
   const [showSculptPopover, setShowSculptPopover] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [showSquadInput, setShowSquadInput] = useState(false);
   const [squadName, setSquadName] = useState('');
 
@@ -143,16 +144,96 @@ export const SelectionMovementBar: React.FC<Props> = ({
   const allAbsent = selectedList.every((p) => p.isAbsent);
   const allStationary = selectedList.every((p) => p.isStationary);
 
+  if (!expanded) {
+    return (
+      <div
+        className="glass-panel spring-pop absolute bottom-16 left-1/2 -translate-x-1/2 z-30 rounded-full px-2.5 py-1 flex items-center gap-1.5 select-none max-w-[92%]"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        <span
+          className="px-2 py-0.5 rounded-full font-mono-meta text-[10px] font-extrabold shrink-0"
+          style={{
+            backgroundColor: 'var(--accent-color)',
+            color: 'var(--accent-text)',
+          }}
+        >
+          {selectedList.length} {selectedList.length === 1 ? 'Player' : 'Players'}
+        </span>
+
+        {hasPreviousSet && selectedWorstStride && (
+          <span
+            className="hidden sm:inline px-1.5 py-0.5 rounded-full font-mono-meta text-[10px] font-bold shrink-0"
+            style={{
+              color:
+                selectedWorstStride.severity === 'impossible'
+                  ? '#f43f5e'
+                  : selectedWorstStride.severity === 'fast'
+                  ? '#f59e0b'
+                  : '#10b981',
+            }}
+          >
+            {selectedWorstStride.label}
+          </span>
+        )}
+
+        <select
+          value={allSameStyle ? firstStyle : 'straight'}
+          onChange={(e) => setPerformersMoveStyle(selectedPerformerIds, e.target.value as TransitionStyle)}
+          title="Movement style for selected players"
+          className="px-2 py-0.5 rounded-full border text-[11px] font-bold bg-transparent outline-none cursor-pointer"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          {MOVE_STYLES.map((st) => (
+            <option key={st.id} value={st.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+              {st.label}
+            </option>
+          ))}
+        </select>
+
+        {hasPreviousSet && selectedMovedCount > 0 && (
+          <button
+            onClick={onPreviewSelectionMove}
+            className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white cursor-pointer hover:opacity-90 shrink-0"
+          >
+            ▶ Preview
+          </button>
+        )}
+
+        <button
+          onClick={() => setExpanded(true)}
+          title="Expand all Move, Action, Equalize, Loop, Pit & Squad controls"
+          className="px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer hover:opacity-80 shrink-0"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+        >
+          More ▴
+        </button>
+
+        <button
+          onClick={clearSelection}
+          title="Deselect (Esc)"
+          className="p-0.5 rounded-full opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 max-w-[94%] rounded-2xl border-2 px-3 py-2 shadow-xl flex flex-wrap items-center justify-center gap-2 select-none"
+      className="glass-panel spring-pop absolute bottom-16 left-1/2 -translate-x-1/2 z-30 max-w-[94%] rounded-2xl px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 select-none"
       style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-strong)',
-        boxShadow: '4px 5px 0px 0px rgba(0,0,0,0.22)',
         color: 'var(--text-primary)',
       }}
     >
+      <button
+        onClick={() => setExpanded(false)}
+        title="Collapse to compact 1-row bar so you can see the full field"
+        className="px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer hover:opacity-80"
+        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+      >
+        Compact ▾
+      </button>
       {/* Count Badge */}
       <div className="flex items-center gap-1.5 pr-1">
         <span
