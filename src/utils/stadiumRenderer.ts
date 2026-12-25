@@ -1,4 +1,5 @@
 import { DEFAULT_VENUES, type FieldThemePalette } from '../data/themes';
+import { getBakedMarcherSprite } from '../three/MarcherSpriteBaker';
 import type {
   CameraAngleId,
   InstrumentDefinition,
@@ -1149,8 +1150,28 @@ export function drawPerformerSprite(
     ctx.translate(-x, -y);
   }
 
-  // === STANDING MARCHING FIGURE ===
-  if (cat === 'colorguard') {
+  // === PYWARE-GRADE 3D-LIT HUMAN MARCHER SPRITE (Replaces 2D Stickmen on 02 Stage!) ===
+  const resolvedUniform: UniformColors = uniformColors ?? {
+    jacket: uJacket,
+    trousers: uTrousers,
+    bib: uBib,
+    plume: uPlume,
+    flag: uFlag,
+  };
+  const baked3D = getBakedMarcherSprite(
+    inst,
+    resolvedUniform,
+    p.facingAngle,
+    Boolean(p.isStationary),
+    vp.cameraAngle ?? 'front-press',
+    vp.viewMode === 'top-down'
+  );
+
+  if (baked3D) {
+    const drawSize = 46 * s;
+    ctx.drawImage(baked3D, x - drawSize * 0.5, y - drawSize * 0.86, drawSize, drawSize);
+    ctx.restore();
+  } else if (cat === 'colorguard') {
     // Color Guard performer (sleek costume + tall waving flag or rifle!)
     // Legs
     ctx.strokeStyle = '#e2c2a2';
@@ -1595,8 +1616,10 @@ export function drawPerformerSprite(
     }
   }
 
-  // Close kneel transform scope
-  ctx.restore();
+  // Close kneel transform scope (only if 2D fallback branch ran)
+  if (!baked3D) {
+    ctx.restore();
+  }
 
   // === FLOATING AVATAR BUBBLE (always visibly distinct in Avatars mode!) ===
   if (displayMode === 'avatar') {
@@ -1843,31 +1866,17 @@ export function drawSyncAndActionBadges(
       ctx.stroke();
     }
 
-    // Crisp mini ✓ (Done) or Amber dot (Waiting) marker at top-right of each performer on Set 2+
+    // Clean OpenMarch/Pyware-style ground status ring (never covers the marcher's head or uniform!)
     if (showDoneMarkers) {
-      const mx = pt.sx + Math.max(7, pt.scale * 0.9);
-      const my = pt.sy - Math.max(20, pt.scale * 2.2);
-      const r = 5.2;
+      const rx = Math.max(8.5, pt.scale * 1.05);
+      const ry = vp.viewMode === 'stadium-25d' ? rx * 0.45 : rx;
       ctx.beginPath();
-      ctx.arc(mx, my, r, 0, Math.PI * 2);
-      ctx.fillStyle = moved ? '#10b981' : '#f59e0b';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
+      ctx.ellipse(pt.sx, pt.sy + 1, rx, ry, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = moved ? 'rgba(16, 185, 129, 0.78)' : 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = moved ? 1.8 : 2.1;
+      if (!moved) ctx.setLineDash([4, 3]);
       ctx.stroke();
-
-      if (moved) {
-        // Tiny crisp white checkmark inside green badge
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(mx - 2.3, my);
-        ctx.lineTo(mx - 0.6, my + 1.8);
-        ctx.lineTo(mx + 2.5, my - 1.9);
-        ctx.stroke();
-      }
+      ctx.setLineDash([]);
     }
 
     const timingBadge = p.isAbsent
