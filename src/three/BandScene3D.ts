@@ -161,9 +161,9 @@ function buildFieldTexture(
 
   // 6. Front & Back Hashes (`markers.showHashes`)
   if (markers?.showHashes !== false) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([14, 14]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+    ctx.lineWidth = 3.6;
+    ctx.setLineDash([16, 14]);
     for (const frac of [0.35, 0.65]) {
       ctx.beginPath();
       ctx.moveTo(fx0, toY(venue.height * frac));
@@ -175,15 +175,15 @@ function buildFieldTexture(
 
   // 7. Center 50-Yard Mark (`markers.showCenterMark`)
   if (markers?.showCenterMark !== false) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = 5;
     const cxPx = toX(venue.width / 2);
     const cyPx = toY(venue.height / 2);
     ctx.beginPath();
-    ctx.moveTo(cxPx - 16, cyPx);
-    ctx.lineTo(cxPx + 16, cyPx);
-    ctx.moveTo(cxPx, cyPx - 16);
-    ctx.lineTo(cxPx, cyPx + 16);
+    ctx.moveTo(cxPx - 20, cyPx);
+    ctx.lineTo(cxPx + 20, cyPx);
+    ctx.moveTo(cxPx, cyPx - 20);
+    ctx.lineTo(cxPx, cyPx + 20);
     ctx.stroke();
   }
 
@@ -198,34 +198,42 @@ function buildFieldTexture(
   const frontPos = markers?.frontMarkerPosition ?? 'inside';
   const frontNumY =
     frontPos === 'outside'
-      ? venue.height + 2.2
+      ? venue.height + 2.4
       : frontPos === 'on-zero'
       ? venue.height
       : venue.height - 3.6;
-  const backNumY = frontPos === 'outside' ? -2.2 : frontPos === 'on-zero' ? 0 : 3.6;
+  const backNumY = frontPos === 'outside' ? -2.4 : frontPos === 'on-zero' ? 0 : 3.6;
+
+  const drawOutlinedText = (text: string, px: number, py: number, fill: string, strokeW = 5) => {
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(6, 18, 10, 0.65)';
+    ctx.lineWidth = strokeW;
+    ctx.strokeText(text, px, py);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, px, py);
+  };
 
   if (markers?.showNumbers !== false) {
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.font = '800 32px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = '900 46px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let i = 1; i <= markerCount; i++) {
       const wx = startX + (playableW * i) / intervals;
       const distFromCenter = Math.abs(i - Math.ceil(markerCount / 2));
       const val = Math.max(5, frontMax - distFromCenter * 10);
-      ctx.fillText(String(val), toX(wx), toY(frontNumY));
-      ctx.fillText(String(val), toX(wx), toY(backNumY));
+      drawOutlinedText(String(val), toX(wx), toY(frontNumY), '#ffffff', 6);
+      drawOutlinedText(String(val), toX(wx), toY(backNumY), '#ffffff', 6);
     }
   }
 
   // Mid-Yard Markers (15, 25, 35, 45 in `midMarkerColor`!)
   if (markers?.showMidMarkers) {
-    ctx.fillStyle = markers.midMarkerColor || '#facc15';
-    ctx.font = '800 26px "JetBrains Mono", ui-monospace, monospace';
+    const midCol = markers.midMarkerColor || '#facc15';
+    ctx.font = '900 38px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const midYFront = frontPos === 'outside' ? venue.height + 4.4 : venue.height - 6.8;
-    const midYBack = frontPos === 'outside' ? -4.4 : 6.8;
+    const midYFront = frontPos === 'outside' ? venue.height + 5.0 : venue.height - 7.0;
+    const midYBack = frontPos === 'outside' ? -5.0 : 7.0;
     for (let i = 1; i < markerCount; i++) {
       const wx1 = startX + (playableW * i) / intervals;
       const wx2 = startX + (playableW * (i + 1)) / intervals;
@@ -235,8 +243,8 @@ function buildFieldTexture(
       const v1 = Math.max(5, frontMax - d1 * 10);
       const v2 = Math.max(5, frontMax - d2 * 10);
       const midVal = Math.round((v1 + v2) / 2);
-      ctx.fillText(String(midVal), toX(midWx), toY(midYFront));
-      ctx.fillText(String(midVal), toX(midWx), toY(midYBack));
+      drawOutlinedText(String(midVal), toX(midWx), toY(midYFront), midCol, 5);
+      drawOutlinedText(String(midVal), toX(midWx), toY(midYBack), midCol, 5);
     }
   }
 
@@ -245,17 +253,16 @@ function buildFieldTexture(
     const sMax = Math.max(5, markers.sideMarkerMax || 45);
     const sStep = Math.max(1, markers.sideMarkerStep || 5);
     const stepsCount = Math.floor(sMax / sStep);
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.font = '800 24px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = '900 36px "JetBrains Mono", ui-monospace, monospace';
     ctx.textBaseline = 'middle';
     for (let i = 1; i <= stepsCount; i++) {
       const val = i * sStep;
       const wy = venue.height - (val / sMax) * venue.height;
       const py = toY(wy);
       ctx.textAlign = 'right';
-      ctx.fillText(String(val), toX(-1.0), py);
+      drawOutlinedText(String(val), toX(-1.2), py, '#ffffff', 5);
       ctx.textAlign = 'left';
-      ctx.fillText(String(val), toX(venue.width + 1.0), py);
+      drawOutlinedText(String(val), toX(venue.width + 1.2), py, '#ffffff', 5);
     }
   }
 
@@ -491,7 +498,7 @@ export class BandScene3D {
     fieldMesh.receiveShadow = true;
     this.fieldGroup.add(fieldMesh);
 
-    // 3. 3D Standing Sideline Markers (Yard Tents, Cones, Pylons & Tall Center 50 Cone!)
+    // 3. 3D Standing Sideline Markers (Readable Double-Sided Numbered Yard Tents, Cones, Pylons & Tall Center 50 Cone!)
     const markers = venue.markers;
     if (markers) {
       const frontMax = Math.max(20, Math.min(100, markers.frontMarkerMax ?? 50));
@@ -506,44 +513,140 @@ export class BandScene3D {
       const cColor = markers.centerMarkerColor || '#f97316';
       const offsetY =
         markers.frontMarkerPosition === 'inside'
-          ? -1.2
+          ? 1.8
           : markers.frontMarkerPosition === 'on-zero'
-          ? 0
-          : 1.5;
+          ? 0.4
+          : 2.2;
 
-      const addMarker = (mx: number, mz: number, style: string, color: string) => {
-        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
+      const makeSignMat = (label: string, bgHex: string, accentHex = '#facc15') => {
+        const sc = document.createElement('canvas');
+        sc.width = 256;
+        sc.height = 192;
+        const sctx = sc.getContext('2d')!;
+        sctx.fillStyle = bgHex;
+        sctx.fillRect(0, 0, sc.width, sc.height);
+        // Crisp high-visibility stadium frame
+        sctx.strokeStyle = accentHex;
+        sctx.lineWidth = 14;
+        sctx.strokeRect(8, 8, sc.width - 16, sc.height - 16);
+        const low = bgHex.toLowerCase();
+        const isLightBg =
+          low === '#ffffff' || low === '#facc15' || low === '#fde047' || low === '#f8fafc';
+        sctx.fillStyle = isLightBg ? '#09090b' : '#ffffff';
+        sctx.font = '900 122px "JetBrains Mono", ui-monospace, monospace';
+        sctx.textAlign = 'center';
+        sctx.textBaseline = 'middle';
+        sctx.fillText(label, sc.width / 2, sc.height / 2 + 5);
+        const tex = new THREE.CanvasTexture(sc);
+        tex.anisotropy = 8;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshBasicMaterial({ map: tex });
+      };
+
+      const addMarker = (
+        mx: number,
+        mz: number,
+        label: string,
+        style: string,
+        color: string,
+        rotY = 0
+      ) => {
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42 });
+        const legMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.55 });
         let mesh: THREE.Object3D;
         if (style === 'tall-cone') {
           const g = new THREE.Group();
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.05, 12), mat);
-          cone.position.y = 0.525;
+          const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 1.1), mat);
+          base.position.y = 0.06;
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.85, 14), mat);
+          cone.position.y = 0.96;
           cone.castShadow = true;
-          const stripe = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.14, 0.19, 0.16, 12),
+          const stripe1 = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.22, 0.30, 0.26, 14),
             new THREE.MeshBasicMaterial({ color: '#ffffff' })
           );
-          stripe.position.y = 0.52;
-          g.add(cone, stripe);
+          stripe1.position.y = 1.18;
+          const stripe2 = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.34, 0.41, 0.22, 14),
+            new THREE.MeshBasicMaterial({ color: '#ffffff' })
+          );
+          stripe2.position.y = 0.58;
+          const signMat = makeSignMat(label, color, '#ffffff');
+          const badge = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.05, 0.14), [
+            mat,
+            mat,
+            mat,
+            mat,
+            signMat,
+            signMat,
+          ]);
+          badge.position.y = 2.38;
+          g.add(base, cone, stripe1, stripe2, badge);
           mesh = g;
         } else if (style === 'cone') {
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 12), mat);
-          cone.position.y = 0.21;
+          const g = new THREE.Group();
+          const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.1, 0.86), mat);
+          base.position.y = 0.05;
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.40, 1.05, 12), mat);
+          cone.position.y = 0.56;
           cone.castShadow = true;
-          mesh = cone;
+          const stripe = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.20, 0.28, 0.20, 12),
+            new THREE.MeshBasicMaterial({ color: '#ffffff' })
+          );
+          stripe.position.y = 0.62;
+          const signMat = makeSignMat(label, color, '#ffffff');
+          const badge = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.90, 0.12), [
+            mat,
+            mat,
+            mat,
+            mat,
+            signMat,
+            signMat,
+          ]);
+          badge.position.y = 1.52;
+          g.add(base, cone, stripe, badge);
+          mesh = g;
         } else if (style === 'pylon') {
-          const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.65, 0.22), mat);
-          pylon.position.y = 0.325;
+          const g = new THREE.Group();
+          const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.35, 0.42), mat);
+          pylon.position.y = 0.675;
           pylon.castShadow = true;
-          mesh = pylon;
+          const signMat = makeSignMat(label, color, '#ffffff');
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.90, 0.14), [
+            mat,
+            mat,
+            mat,
+            mat,
+            signMat,
+            signMat,
+          ]);
+          cap.position.y = 1.82;
+          g.add(pylon, cap);
+          mesh = g;
         } else {
-          // Classic A-Frame Yard Tent Marker
-          const tent = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.48, 0.24), mat);
-          tent.position.y = 0.24;
-          tent.castShadow = true;
-          mesh = tent;
+          // Elevated Competition Stadium Yard-Line Marker Board (crystal-clear at eye-level!)
+          const g = new THREE.Group();
+          const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.62, 8), legMat);
+          legL.position.set(-0.56, 0.31, 0);
+          const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.62, 8), legMat);
+          legR.position.set(0.56, 0.31, 0);
+          const signMat = makeSignMat(label, color, '#facc15');
+          const board = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.18, 0.28), [
+            mat,
+            mat,
+            mat,
+            mat,
+            signMat,
+            signMat,
+          ]);
+          board.position.y = 1.14;
+          board.castShadow = true;
+          g.add(legL, legR, board);
+          mesh = g;
         }
         mesh.position.set(mx, 0, mz);
+        mesh.rotation.y = rotY;
         this.markersGroup.add(mesh);
       };
 
@@ -551,10 +654,25 @@ export class BandScene3D {
       for (let i = 1; i <= markerCount; i++) {
         const mx = startX + (playableW * i) / intervals;
         const isCenter = i === centerIdx;
+        const distFromCenter = Math.abs(i - centerIdx);
+        const val = String(Math.max(5, frontMax - distFromCenter * 10));
         const st = isCenter ? cStyle : mStyle;
         const col = isCenter ? cColor : mColor;
-        addMarker(mx, H + offsetY, st, col);
-        addMarker(mx, -offsetY, st, col);
+        addMarker(mx, H + offsetY, val, st, col, 0);
+        addMarker(mx, -offsetY, val, st, col, 0);
+      }
+
+      // 3b. Standing 3D Side Markers along Left & Right Edges (`5, 10, 15..45`) facing inward!
+      if (markers.showSideMarkers) {
+        const sMax = Math.max(5, markers.sideMarkerMax || 45);
+        const sStep = Math.max(1, markers.sideMarkerStep || 5);
+        const stepsCount = Math.floor(sMax / sStep);
+        for (let i = 1; i <= stepsCount; i++) {
+          const val = String(i * sStep);
+          const mz = H - (i * sStep / sMax) * H;
+          addMarker(-1.8, mz, val, 'tent', mColor, Math.PI / 2);
+          addMarker(W + 1.8, mz, val, 'tent', mColor, Math.PI / 2);
+        }
       }
     }
 
