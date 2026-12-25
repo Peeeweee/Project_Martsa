@@ -19,6 +19,11 @@ import {
 import { useBandStore } from '../store/useBandStore';
 import { buildSharedShowPayload, type SharedShowPayload } from '../utils/shareDrill';
 import {
+  decryptMartsaJson,
+  encryptMartsaJson,
+  isEncryptedMartsaEnvelope,
+} from '../utils/securityGuard';
+import {
   detectMarkerPreset,
   PURPOSE_META,
   type MarkerPresetId,
@@ -70,7 +75,7 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
     props,
   } = useBandStore();
 
-  const handleExportMartsaFile = () => {
+  const handleExportMartsaFile = async () => {
     const payload = buildSharedShowPayload({
       showName,
       venue,
@@ -81,21 +86,54 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
       props,
       sets,
     });
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const passphrase = window.prompt(
+      'Optional Security Lock: Enter a password to AES-256 encrypt this .martsa backup file (or leave blank for a standard backup):',
+      ''
+    );
+    if (passphrase === null) return; // cancelled
+
+    const rawJson = JSON.stringify(payload, null, 2);
+    const finalContent = passphrase.trim()
+      ? JSON.stringify(await encryptMartsaJson(rawJson, passphrase.trim()), null, 2)
+      : rawJson;
+
+    const blob = new Blob([finalContent], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `${showName.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40) || 'martsa_drill'}.martsa.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg(`Exported "${showName}.martsa.json" backup file!`);
+    setStatusMsg(
+      passphrase.trim()
+        ? `Exported AES-256 Encrypted "${showName}.martsa.json" backup!`
+        : `Exported "${showName}.martsa.json" backup file!`
+    );
   };
 
   const handleImportMartsaFile = (file: File) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as SharedShowPayload;
+        let parsedRaw: unknown = JSON.parse(String(reader.result));
+        if (isEncryptedMartsaEnvelope(parsedRaw)) {
+          const pw = window.prompt(
+            'This .martsa.json drill is password-protected. Enter the password to unlock it:',
+            ''
+          );
+          if (!pw) {
+            setStatusMsg('Import cancelled — password is required to unlock this encrypted drill.');
+            return;
+          }
+          try {
+            const decrypted = await decryptMartsaJson(parsedRaw, pw.trim());
+            parsedRaw = JSON.parse(decrypted);
+          } catch {
+            setStatusMsg('Wrong password — could not decrypt this protected .martsa.json file.');
+            return;
+          }
+        }
+        const parsed = parsedRaw as SharedShowPayload;
         if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.performers)) {
           setStatusMsg('Invalid .martsa.json file — please pick a valid Martsa! drill backup.');
           return;
