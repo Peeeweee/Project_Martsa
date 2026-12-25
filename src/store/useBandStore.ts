@@ -45,6 +45,7 @@ interface HistorySnapshot {
 
 interface BandState {
   showName: string;
+  bandName: string;
   activeDrillId: string;
   activeDrillPurpose: DrillPurpose;
   activeDrillVenueName: string;
@@ -100,6 +101,7 @@ interface BandState {
 
   // Actions
   setShowName: (name: string) => void;
+  setBandName: (name: string) => void;
   updateActiveDrillMeta: (patch: {
     name?: string;
     purpose?: DrillPurpose;
@@ -119,7 +121,7 @@ interface BandState {
     markerPreset?: MarkerPresetId;
     customMarkers?: Partial<VenueMarkersConfig>;
   }) => void;
-  loadDrillFromLibrary: (drillId: string) => void;
+  loadDrillFromLibrary: (drillId: string, skipAutoSave?: boolean) => void;
   archiveDrill: (drillId: string) => void;
   restoreDrill: (drillId: string) => void;
   deleteDrillPermanently: (drillId: string) => void;
@@ -432,6 +434,7 @@ export const useBandStore = create<BandState>()(
   persist(
     (set, get) => ({
       showName: 'Halftime Show — Untitled',
+      bandName: '',
       activeDrillId: 'drill_initial_default',
       activeDrillPurpose: 'halftime',
       activeDrillVenueName: '',
@@ -481,6 +484,7 @@ export const useBandStore = create<BandState>()(
       showPropLinks: true,
       showGhostOnionSkin: false,
 
+      setBandName: (bandName) => set({ bandName }),
       setShowName: (name) =>
         set((state) => ({
           showName: name,
@@ -696,11 +700,13 @@ export const useBandStore = create<BandState>()(
         }));
       },
 
-      loadDrillFromLibrary: (drillId) => {
+      loadDrillFromLibrary: (drillId, skipAutoSave = false) => {
         const current = get();
         if (drillId === current.activeDrillId) return;
-        // Auto-save current drill before switching!
-        current.saveCurrentDrillToLibrary(false);
+        // Auto-save current drill before switching (skipped when switching away from a deleted/archived drill!)
+        if (!skipAutoSave) {
+          current.saveCurrentDrillToLibrary(false);
+        }
         const target = get().savedDrills.find((d) => d.id === drillId);
         if (!target) return;
 
@@ -742,7 +748,7 @@ export const useBandStore = create<BandState>()(
         if (drillId === get().activeDrillId) {
           const nextActive = get().savedDrills.find((d) => !d.archived && d.id !== drillId);
           if (nextActive) {
-            get().loadDrillFromLibrary(nextActive.id);
+            get().loadDrillFromLibrary(nextActive.id, true);
           }
         }
       },
@@ -763,7 +769,7 @@ export const useBandStore = create<BandState>()(
         if (wasActive) {
           const nextActive = get().savedDrills.find((d) => !d.archived);
           if (nextActive) {
-            get().loadDrillFromLibrary(nextActive.id);
+            get().loadDrillFromLibrary(nextActive.id, true);
             set({ activeStep: 'roster' });
           } else {
             // Truly wipe clean & restart at the main 01 Roster menu!
@@ -1583,7 +1589,7 @@ export const useBandStore = create<BandState>()(
               posMap.set(p.id, {
                 x: Number(Math.max(5, Math.min(venue.width - 5, venue.width / 2 + centered)).toFixed(2)),
                 y: Number((venue.height + Math.max(5, nextExtra.front * 0.52)).toFixed(2)),
-                facingAngle: -Math.PI / 2,
+                facingAngle: Math.PI / 2,
               });
             } else if (zone === 'back') {
               posMap.set(p.id, {
@@ -1595,13 +1601,13 @@ export const useBandStore = create<BandState>()(
               posMap.set(p.id, {
                 x: Number((-Math.max(4.5, nextExtra.left * 0.52)).toFixed(2)),
                 y: Number(Math.max(5, Math.min(venue.height - 5, venue.height / 2 + centered)).toFixed(2)),
-                facingAngle: 0,
+                facingAngle: Math.PI / 2,
               });
             } else {
               posMap.set(p.id, {
                 x: Number((venue.width + Math.max(4.5, nextExtra.right * 0.52)).toFixed(2)),
                 y: Number(Math.max(5, Math.min(venue.height - 5, venue.height / 2 + centered)).toFixed(2)),
-                facingAngle: Math.PI,
+                facingAngle: Math.PI / 2,
               });
             }
           });
