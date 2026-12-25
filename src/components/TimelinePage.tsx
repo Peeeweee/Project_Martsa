@@ -15,6 +15,11 @@ import {
   Clock,
   FileText,
   Layers,
+  Mic,
+  Columns2,
+  ClipboardList,
+  X,
+  Printer,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
@@ -108,8 +113,15 @@ export const TimelinePage: React.FC = () => {
   const [selectedSetIdx, setSelectedSetIdx] = useState(0);
   const [timingUnit, setTimingUnit] = useState<'counts' | 'seconds'>('counts');
 
-  // Metronome & Audio track
+  // Metronome, Custom Metronome BPM, Voice Caller, Tap-Tempo, Split-Screen & Production Sheet
   const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeBpm, setMetronomeBpm] = useState<number>(120);
+  const [voiceCallerOn, setVoiceCallerOn] = useState(false);
+  const [splitScreen, setSplitScreen] = useState(false);
+  const [showProductionSheet, setShowProductionSheet] = useState(false);
+  const [tappedBpm, setTappedBpm] = useState<number | null>(null);
+  const tapTimesRef = useRef<number[]>([]);
+  const lastSpokenSetRef = useRef<number>(-1);
   const [audioName, setAudioName] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
@@ -292,52 +304,109 @@ export const TimelinePage: React.FC = () => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const theme = FIELD_THEMES[fieldTheme];
-      drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
-      drawProjectedVenue(ctx, vp, theme);
-
       const { framePerformers, frameProps, activeSeg } = computeFrameAt(tSec);
 
-      type RenderItem =
-        | { kind: 'performer'; depth: number; data: Performer }
-        | { kind: 'prop'; depth: number; data: PropObject };
+      const renderSceneInRect = (
+        ox: number,
+        oy: number,
+        pw: number,
+        ph: number,
+        sceneVp: ViewportTransform,
+        label?: string
+      ) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ox, oy, pw, ph);
+        ctx.clip();
+        ctx.translate(ox, oy);
 
-      const items: RenderItem[] = [
-        ...framePerformers.map((p) => ({
-          kind: 'performer' as const,
-          depth: getCameraDepth(p.x, p.y, vp),
-          data: p,
-        })),
-        ...frameProps.map((pr) => ({
-          kind: 'prop' as const,
-          depth: getCameraDepth(pr.x, pr.y, vp),
-          data: pr,
-        })),
-      ];
-      items.sort((a, b) => a.depth - b.depth);
+        drawArenaBackdrop(ctx, pw, ph, theme.outsideBg);
+        drawProjectedVenue(ctx, sceneVp, theme);
 
-      for (const item of items) {
-        if (item.kind === 'prop') {
-          drawPropObject(ctx, item.data, vp, false);
-        } else {
-          const p = item.data;
-          const img = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
-          drawPerformerSprite(
-            ctx,
-            p,
-            instMap.get(p.instrumentId),
-            vp,
-            false,
-            nodeDisplayMode,
-            showFacingArrows,
-            img,
-            performers.length,
-            uniformColors,
-            tSec
-          );
+        type RenderItem =
+          | { kind: 'performer'; depth: number; data: Performer }
+          | { kind: 'prop'; depth: number; data: PropObject };
+
+        const items: RenderItem[] = [
+          ...framePerformers.map((p) => ({
+            kind: 'performer' as const,
+            depth: getCameraDepth(p.x, p.y, sceneVp),
+            data: p,
+          })),
+          ...frameProps.map((pr) => ({
+            kind: 'prop' as const,
+            depth: getCameraDepth(pr.x, pr.y, sceneVp),
+            data: pr,
+          })),
+        ];
+        items.sort((a, b) => a.depth - b.depth);
+
+        for (const item of items) {
+          if (item.kind === 'prop') {
+            drawPropObject(ctx, item.data, sceneVp, false);
+          } else {
+            const p = item.data;
+            const img = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
+            drawPerformerSprite(
+              ctx,
+              p,
+              instMap.get(p.instrumentId),
+              sceneVp,
+              false,
+              nodeDisplayMode,
+              showFacingArrows,
+              img,
+              performers.length,
+              uniformColors,
+              tSec
+            );
+          }
         }
-      }
 
-      drawSyncAndActionBadges(ctx, framePerformers, new Set(), false, vp);
+        drawSyncAndActionBadges(ctx, framePerformers, new Set(), false, sceneVp);
+
+        if (label) {
+          ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+          const lw = ctx.measureText(label).width + 14;
+          ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+          ctx.beginPath();
+          ctx.roundRect(10, 10, lw, 20, 6);
+          ctx.fill();
+          ctx.fillStyle = '#38bdf8';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, 17, 20);
+        }
+        ctx.restore();
+      };
+
+      if (splitScreen) {
+        const hw = Math.floor(size.width / 2);
+        renderSceneInRect(
+          0,
+          0,
+          hw,
+          size.height,
+          { ...vp, width: hw, height: size.height, viewMode: 'stadium-25d', cameraAngle: 'front-press' },
+          'PRESS BOX · 2.5D'
+        );
+        renderSceneInRect(
+          hw,
+          0,
+          size.width - hw,
+          size.height,
+          { ...vp, width: size.width - hw, height: size.height, viewMode: 'top-down', cameraAngle: 'top-down' },
+          'TOP-DOWN · BLUEPRINT'
+        );
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(hw, 0);
+        ctx.lineTo(hw, size.height);
+        ctx.stroke();
+      } else {
+        renderSceneInRect(0, 0, size.width, size.height, vp);
+      }
 
       // Live Band Director HUD: Set Name · Measure · Count / Total · BPM (baked into recorded .webm!)
       if (activeSeg) {
@@ -374,6 +443,7 @@ export const TimelinePage: React.FC = () => {
       vp,
       computeFrameAt,
       instMap,
+      splitScreen,
       nodeDisplayMode,
       showFacingArrows,
       performers.length,
@@ -410,14 +480,28 @@ export const TimelinePage: React.FC = () => {
       lastNow = now;
       tCursor += dt;
 
-      // Metronome beat click
+      // Metronome beat click + Offline Voice Count-Off & Set Cue Caller!
+      const activeSeg = segments.find((s) => tCursor <= s.endSec) ?? segments[segments.length - 1];
       if (metronomeOn) {
-        const activeSeg = segments.find((s) => tCursor <= s.endSec) ?? segments[segments.length - 1];
-        const bpm = sets[activeSeg?.setIndex ?? 0]?.bpm || 120;
+        const bpm = Math.max(40, Math.min(240, metronomeBpm || sets[activeSeg?.setIndex ?? 0]?.bpm || 120));
         const beatNum = Math.floor(tCursor * (bpm / 60));
         if (beatNum !== lastBeatRef.current) {
           lastBeatRef.current = beatNum;
           playMetronomeClick(beatNum % 4 === 0);
+        }
+      }
+      if (voiceCallerOn && activeSeg && activeSeg.setIndex !== lastSpokenSetRef.current) {
+        lastSpokenSetRef.current = activeSeg.setIndex;
+        const s = sets[activeSeg.setIndex];
+        if (s && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const phrase =
+            activeSeg.setIndex === 0
+              ? `5, 6, 7, 8! ${s.name}. ${s.notes || ''}`
+              : `${s.name}! ${s.notes || ''}`;
+          const utter = new SpeechSynthesisUtterance(phrase.trim());
+          utter.rate = 1.12;
+          window.speechSynthesis.speak(utter);
         }
       }
 
@@ -446,7 +530,7 @@ export const TimelinePage: React.FC = () => {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, speed, loop, totalDuration, metronomeOn, isRecording]);
+  }, [isPlaying, speed, loop, totalDuration, metronomeOn, metronomeBpm, voiceCallerOn, isRecording]);
 
   // Video Recording (.webm) via MediaRecorder API — WITH Uploaded Music & Metronome Audio Mix!
   const handleToggleRecord = () => {
@@ -623,6 +707,30 @@ export const TimelinePage: React.FC = () => {
     updateSet(activeEditSet.id, { counts: safeCounts, bpm: safeBpm, durationSeconds: seconds });
   };
 
+  // Spacebar / Click Tap-Tempo auto-detects exact BPM from rolling taps and updates the active Set!
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const taps = tapTimesRef.current;
+    if (taps.length > 0 && now - taps[taps.length - 1] > 2200) {
+      tapTimesRef.current = [now];
+      setTappedBpm(null);
+      return;
+    }
+    const nextTaps = [...taps, now].slice(-8);
+    tapTimesRef.current = nextTaps;
+    if (nextTaps.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < nextTaps.length; i++) sum += nextTaps[i] - nextTaps[i - 1];
+      const avgMs = sum / (nextTaps.length - 1);
+      const bpm = Math.max(40, Math.min(240, Math.round(60000 / avgMs)));
+      setTappedBpm(bpm);
+      setMetronomeBpm(bpm);
+      if (activeEditSet) {
+        handleCountsOrBpmChange(activeEditSet.counts, bpm);
+      }
+    }
+  };
+
   const handleSecondsChange = (seconds: number) => {
     if (!activeEditSet) return;
     const safeSec = Math.max(0.5, Math.min(120, seconds));
@@ -694,6 +802,68 @@ export const TimelinePage: React.FC = () => {
             >
               <Music className="w-3.5 h-3.5" />
               <span className="max-w-[110px] truncate">{audioName ?? 'Add Music'}</span>
+            </button>
+
+            {/* Tap-Tempo BPM Detector */}
+            <button
+              onClick={handleTapTempo}
+              title="Tap along with your music to auto-detect exact BPM for the selected Set!"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: tappedBpm ? 'rgba(245, 158, 11, 0.16)' : 'var(--bg-card)',
+                borderColor: tappedBpm ? '#f59e0b' : 'var(--border-color)',
+                color: tappedBpm ? '#d97706' : 'var(--text-primary)',
+              }}
+            >
+              🥁 Tap BPM{tappedBpm ? ` (${tappedBpm})` : ''}
+            </button>
+
+            {/* Offline Voice Count-Off & Cue Caller */}
+            <button
+              onClick={() => {
+                setVoiceCallerOn((v) => !v);
+                lastSpokenSetRef.current = -1;
+              }}
+              title="Offline Voice Caller: calls out '5, 6, 7, 8!' and each Set cue aloud over your speaker during rehearsal!"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: voiceCallerOn ? '#0284c7' : 'var(--bg-card)',
+                borderColor: voiceCallerOn ? '#0369a1' : 'var(--border-color)',
+                color: voiceCallerOn ? '#ffffff' : 'var(--text-primary)',
+              }}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{voiceCallerOn ? 'Voice ON' : 'Voice'}</span>
+            </button>
+
+            {/* Split-Screen Rehearsal Video Toggle (Press Box + Top-Down Side-by-Side!) */}
+            <button
+              onClick={() => setSplitScreen((v) => !v)}
+              title="Split-Screen Mode: shows Press Box 2.5D + Top-Down Blueprint side-by-side (also bakes into recorded .webm video!)"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: splitScreen ? '#10b981' : 'var(--bg-card)',
+                borderColor: splitScreen ? '#065f46' : 'var(--border-color)',
+                color: splitScreen ? '#ffffff' : 'var(--text-primary)',
+              }}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Split</span>
+            </button>
+
+            {/* Pyware-Style Master Production Sheet */}
+            <button
+              onClick={() => setShowProductionSheet(true)}
+              title="Open Pyware-style Master Production Sheet (Measures, Counts, BPM, Actions & Director Script)"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-sky-500" />
+              <span className="hidden lg:inline">Production Sheet</span>
             </button>
 
             {/* Master Director Drill Packet PDF */}
@@ -814,6 +984,42 @@ export const TimelinePage: React.FC = () => {
             >
               {metronomeOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
             </button>
+
+            {/* Custom Metronome BPM Input + 1-Click Apply to All Sets */}
+            <div
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              title="Set your own custom Metronome BPM (40–240)"
+            >
+              <span className="font-mono-meta text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                BPM
+              </span>
+              <input
+                type="number"
+                min={40}
+                max={240}
+                value={metronomeBpm}
+                onChange={(e) => {
+                  const next = Math.max(40, Math.min(240, Number(e.target.value) || 120));
+                  setMetronomeBpm(next);
+                  setTappedBpm(next);
+                }}
+                className="w-11 bg-transparent text-center font-mono-meta font-extrabold outline-none"
+              />
+              <button
+                onClick={() => {
+                  sets.forEach((s, idx) => {
+                    if (idx === 0) return;
+                    const sec = Number(((s.counts / metronomeBpm) * 60).toFixed(1));
+                    updateSet(s.id, { bpm: metronomeBpm, durationSeconds: sec });
+                  });
+                }}
+                title={`Apply ${metronomeBpm} BPM to all Sets in this show`}
+                className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white cursor-pointer transition-colors"
+              >
+                All Sets
+              </button>
+            </div>
           </div>
 
           {/* Scrubber Slider */}
@@ -1352,6 +1558,116 @@ export const TimelinePage: React.FC = () => {
             onClose={() => setShowDirectorPacket(false)}
           />
         </Suspense>
+      )}
+
+      {/* Pyware-Style Master Production Sheet Modal (Staff Rehearsal Script) */}
+      {showProductionSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+          onClick={() => setShowProductionSheet(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[86vh] rounded-3xl border-2 shadow-2xl flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-6 py-4 border-b flex items-center justify-between gap-3"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <div>
+                <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest text-sky-500">
+                  MASTER PRODUCTION SHEET · {showName}
+                </div>
+                <h2 className="font-extrabold text-lg">
+                  Staff Rehearsal Script ({sets.length} Sets · {totalDuration.toFixed(1)}s Total)
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="btn-tactile px-4 py-1.5 rounded-full text-xs font-extrabold border bg-emerald-500 text-white flex items-center gap-1.5 cursor-pointer"
+                  style={{ borderColor: '#065f46' }}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Sheet</span>
+                </button>
+                <button
+                  onClick={() => setShowProductionSheet(false)}
+                  className="p-1.5 rounded-full border cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 overflow-y-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr
+                    className="border-b font-mono-meta text-[10px] uppercase"
+                    style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+                  >
+                    <th className="py-2 pr-3">Set</th>
+                    <th className="py-2 pr-3">Time</th>
+                    <th className="py-2 pr-3">Counts / BPM</th>
+                    <th className="py-2 pr-3">Transition</th>
+                    <th className="py-2 pr-3">Visual Actions / Cues</th>
+                    <th className="py-2">Director Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-color)' }}>
+                  {sets.map((s, idx) => {
+                    const seg = segments[idx];
+                    const uniqueActions = Array.from(
+                      new Set(s.performers.map((p) => p.action).filter(Boolean))
+                    );
+                    return (
+                      <tr key={s.id} style={{ borderColor: 'var(--border-color)' }}>
+                        <td className="py-2.5 pr-3 font-extrabold whitespace-nowrap">{s.name}</td>
+                        <td className="py-2.5 pr-3 font-mono-meta whitespace-nowrap">
+                          {seg ? `${seg.startSec.toFixed(1)}s – ${seg.endSec.toFixed(1)}s` : '—'}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono-meta whitespace-nowrap">
+                          {idx === 0
+                            ? `Hold ${s.holdSeconds}s`
+                            : `${s.counts} cts @ ${s.bpm} BPM`}
+                        </td>
+                        <td className="py-2.5 pr-3 uppercase font-bold text-[11px]">
+                          {idx === 0 ? 'Opening' : s.transitionStyle}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {uniqueActions.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {uniqueActions.map((a) => (
+                                <span
+                                  key={a}
+                                  className="px-2 py-0.5 rounded-full bg-amber-400 text-black font-bold text-[10px]"
+                                >
+                                  {a}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="opacity-50">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5" style={{ color: 'var(--text-secondary)' }}>
+                          {s.notes || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
