@@ -25,11 +25,15 @@ const STEPS: Array<{ id: StudioStep; num: string; label: string }> = [
   { id: 'pov', num: '04', label: 'Player POV' },
 ];
 
-export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }) => {
+export const TopBar: React.FC<{
+  onReturnHome?: () => void;
+  onStartNewDrill?: () => void;
+}> = ({ onReturnHome, onStartNewDrill }) => {
   const {
     activeStep,
     setActiveStep,
     showName,
+    bandName,
     activeDrillId,
     activeDrillPurpose,
     performers,
@@ -134,6 +138,22 @@ export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }
             <span className="font-display font-bold tracking-tight text-sm">Martsa!</span>
             <span className="w-1.5 h-1.5 rounded-full bg-[#E5482B]" />
           </button>
+
+          {bandName && (
+            <button
+              onClick={() => setActiveStep('roster')}
+              title={`${bandName} — Marching Band Identity`}
+              className="band-crest-badge hidden md:inline-flex items-center gap-2 px-3 py-1 rounded-full border shrink-0 cursor-pointer transition-transform hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E5482B] opacity-70" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E5482B]" />
+              </span>
+              <span className="band-crest-text font-display text-xs font-extrabold tracking-tight whitespace-nowrap">
+                {bandName}
+              </span>
+            </button>
+          )}
 
           <button
             onClick={() => setShowDrillsModal(true)}
@@ -512,24 +532,32 @@ export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      <div className="space-y-2 pt-1.5">
                         {/* Front Pit Space */}
-                        <div className="space-y-1">
-                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
-                            Front Pit (Outside 0)
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <div>
+                            <div className="text-xs font-bold">Front Pit (Outside 0)</div>
+                            <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                              Stationary Marimba, Table Lyre &amp; Glockenspiel zone
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div
+                            className="flex items-center p-0.5 rounded-xl border gap-0.5"
+                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                          >
                             {[0, 8, 14, 20].map((val) => {
                               const active = extra.front === val;
                               return (
                                 <button
                                   key={val}
                                   onClick={() => updateVenueExtraSpace({ front: val })}
-                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg font-mono-meta text-[11px] font-bold cursor-pointer transition-colors"
                                   style={{
-                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
-                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
-                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                    backgroundColor: active ? 'var(--accent-color)' : 'transparent',
+                                    color: active ? '#ffffff' : 'var(--text-primary)',
                                   }}
                                 >
                                   {val === 0 ? 'Off' : `+${val}`}
@@ -540,22 +568,30 @@ export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }
                         </div>
 
                         {/* Back Backdrop Space */}
-                        <div className="space-y-1">
-                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
-                            Back Backdrop Space
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <div>
+                            <div className="text-xs font-bold">Back Backdrop Space</div>
+                            <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                              Staging zone behind the back sideline for props &amp; drumsets
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div
+                            className="flex items-center p-0.5 rounded-xl border gap-0.5"
+                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                          >
                             {[0, 8, 16, 24].map((val) => {
                               const active = extra.back === val;
                               return (
                                 <button
                                   key={val}
                                   onClick={() => updateVenueExtraSpace({ back: val })}
-                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg font-mono-meta text-[11px] font-bold cursor-pointer transition-colors"
                                   style={{
-                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
-                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
-                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                    backgroundColor: active ? 'var(--accent-color)' : 'transparent',
+                                    color: active ? '#ffffff' : 'var(--text-primary)',
                                   }}
                                 >
                                   {val === 0 ? 'Off' : `+${val}`}
@@ -566,22 +602,30 @@ export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }
                         </div>
 
                         {/* Left & Right Wings */}
-                        <div className="space-y-1">
-                          <div className="font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
-                            Side Wings (L &amp; R)
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <div>
+                            <div className="text-xs font-bold">Side Wings (Left &amp; Right)</div>
+                            <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                              Extra staging wings outside left &amp; right sidelines
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div
+                            className="flex items-center p-0.5 rounded-xl border gap-0.5"
+                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                          >
                             {[0, 8, 14, 20].map((val) => {
                               const active = extra.left === val && extra.right === val;
                               return (
                                 <button
                                   key={val}
                                   onClick={() => updateVenueExtraSpace({ left: val, right: val })}
-                                  className="px-2 py-1 rounded-full text-[11px] font-bold border cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg font-mono-meta text-[11px] font-bold cursor-pointer transition-colors"
                                   style={{
-                                    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
-                                    color: active ? 'var(--accent-text)' : 'var(--text-primary)',
-                                    borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                                    backgroundColor: active ? 'var(--accent-color)' : 'transparent',
+                                    color: active ? '#ffffff' : 'var(--text-primary)',
                                   }}
                                 >
                                   {val === 0 ? 'Off' : `+${val}`}
@@ -1468,6 +1512,7 @@ export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }
           <DrillsManagerModal
             open={showDrillsModal}
             onClose={() => setShowDrillsModal(false)}
+            onStartNewDrill={onStartNewDrill}
           />
         </Suspense>
       )}
