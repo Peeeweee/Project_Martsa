@@ -228,6 +228,42 @@ export const FieldCanvas: React.FC = () => {
   const [liveSnakeDraft, setLiveSnakeDraft] = useState<Point2D[]>([]);
   const [transformReadout, setTransformReadout] = useState<string | null>(null);
   const [inspectedMarker, setInspectedMarker] = useState<InteractiveFieldMarker | null>(null);
+  const [showHealthModal, setShowHealthModal] = useState(false);
+
+  // Universal Pro Keyboard Shortcuts on 02 Stage:
+  // Arrow keys nudge selected players by 0.5 steps (Shift+Arrow = 2.0 steps), Esc clears selection, L toggles Pit Lock!
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        clearSelection();
+        setInspectedMarker(null);
+        return;
+      }
+
+      if (selectedPerformerIds.length === 0) return;
+
+      const step = e.shiftKey ? 1.25 : 0.3125; // 2.0 steps vs 0.5 steps (8-to-5)
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const selSet = new Set(selectedPerformerIds);
+        pushHistorySnapshot();
+        movePerformers(
+          performers
+            .filter((p) => selSet.has(p.id))
+            .map((p) => ({ id: p.id, x: p.x + dx, y: p.y + dy }))
+        );
+      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey) {
+        useBandStore.getState().togglePerformersStationary(selectedPerformerIds);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedPerformerIds, performers, clearSelection, pushHistorySnapshot, movePerformers]);
 
   // Multi-touch tracking for Tablet / Mobile Pinch-to-Zoom & Two-Finger Pan
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -1510,6 +1546,20 @@ export const FieldCanvas: React.FC = () => {
               </button>
             )}
 
+            {/* 1-Click Whole-Show Competition Health Audit */}
+            <button
+              onClick={() => setShowHealthModal(true)}
+              title="Run a full competition readiness audit across EVERY Set in your show!"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <span>🩺 Show Health</span>
+            </button>
+
             {/* Live 8-to-5 Step-Size / Sprint Realism Alert */}
             {strideStats.impossibleIds.length > 0 && (
               <button
@@ -2343,6 +2393,135 @@ export const FieldCanvas: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Whole-Show Competition Health & Readiness Audit Card */}
+      {showHealthModal && (() => {
+        const absentCount = performers.filter((p) => p.isAbsent).length;
+        const pitCount = performers.filter((p) => p.isStationary).length;
+        const setAudits = sets.map((s, idx) => {
+          const hydrated: Performer[] = performers.map((p) => {
+            const snap = s.performers.find((sp) => sp.id === p.id);
+            return snap ? { ...p, x: snap.x, y: snap.y, facingAngle: snap.facingAngle } : p;
+          });
+          const col = detectCollisions(hydrated.filter((p) => !p.isStationary), props, 1.8);
+          const crossings =
+            idx > 0
+              ? detectMidTransitionOverlaps(performers, sets[idx - 1], s, s.transitionStyle).length
+              : 0;
+          let sprints = 0;
+          if (idx > 0) {
+            const prevMap = new Map(sets[idx - 1].performers.map((sp) => [sp.id, sp]));
+            for (const p of hydrated) {
+              if (p.isStationary) continue;
+              const st = computePerformerStride(p, prevMap.get(p.id), s.counts || 16);
+              if (st.severity === 'impossible') sprints++;
+            }
+          }
+          return {
+            id: s.id,
+            name: s.name,
+            collisions: col.pairs.length,
+            crossings,
+            sprints,
+            clean: col.pairs.length === 0 && crossings === 0 && sprints === 0,
+          };
+        });
+        const totalIssues = setAudits.reduce((sum, a) => sum + a.collisions + a.crossings + a.sprints, 0);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+            onClick={() => setShowHealthModal(false)}
+          >
+            <div
+              className="w-full max-w-lg max-h-[85vh] rounded-3xl border-2 p-6 shadow-2xl flex flex-col gap-4 overflow-hidden"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: totalIssues === 0 ? '#10b981' : '#f59e0b',
+                boxShadow:
+                  totalIssues === 0
+                    ? '6px 6px 0px 0px #10b981'
+                    : '6px 6px 0px 0px #f59e0b',
+                color: 'var(--text-primary)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-emerald-500">
+                    WHOLE-SHOW COMPETITION AUDIT
+                  </div>
+                  <h3 className="text-base font-extrabold">
+                    {totalIssues === 0
+                      ? '✓ Show is 100% Competition-Ready!'
+                      : `${totalIssues} Issue(s) Found Across ${sets.length} Sets`}
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setShowHealthModal(false)}
+                  className="p-1.5 rounded-full border cursor-pointer"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                <span className="px-2.5 py-1 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+                  {performers.length} Total Players
+                </span>
+                <span className="px-2.5 py-1 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+                  {pitCount} Stationary Pit
+                </span>
+                {absentCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 border border-amber-500/35">
+                    {absentCount} Absent Hole(s)
+                  </span>
+                )}
+              </div>
+
+              <div className="overflow-y-auto space-y-2 pr-1">
+                {setAudits.map((a) => (
+                  <div
+                    key={a.id}
+                    className="p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-extrabold">{a.name}</div>
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        {a.clean ? (
+                          <span className="text-emerald-500">✓ Clean Spacing · No Crossings · Safe Stride</span>
+                        ) : (
+                          <>
+                            {a.collisions > 0 && <span className="text-rose-500">⚠ {a.collisions} Spacing</span>}
+                            {a.crossings > 0 && <span className="text-amber-500">⚠ {a.crossings} Crossings</span>}
+                            {a.sprints > 0 && <span className="text-rose-500">⚠ {a.sprints} Sprint(s)</span>}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        useBandStore.getState().selectActiveSet(a.id);
+                        setShowHealthModal(false);
+                      }}
+                      className="px-3 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-80 shrink-0"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                    >
+                      Inspect
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="text-[11px] pt-1 border-t" style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}>
+                <strong>Shortcuts:</strong> Arrow keys nudge selected players by 0.5 steps (<code>Shift+Arrow</code> = 2 steps) · <code>L</code> Lock/Pit · <code>Ctrl+Z</code> Undo · <code>Esc</code> Clear.
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Right-Click Performer Context Menu */}
       {contextMenu && (
