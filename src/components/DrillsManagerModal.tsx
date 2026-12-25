@@ -29,6 +29,7 @@ import {
   type MarkerPresetId,
 } from '../data/drillMeta';
 import { MarkerStylePicker } from './MarkerStylePicker';
+import { TEN_MIN_SHOW_PRESETS } from '../data/exampleShows';
 import type { DrillPurpose, SavedBandDrill, VenueMarkersConfig } from '../types/band';
 
 interface Props {
@@ -69,6 +70,7 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
     restoreDrill,
     deleteDrillPermanently,
     loadSharedShowPayload,
+    loadTenMinuteExampleShow,
     fieldTheme,
     uniformColors,
     instruments,
@@ -150,7 +152,7 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
     reader.readAsText(file);
   };
 
-  const [tab, setTab] = useState<'active' | 'archived'>('active');
+  const [tab, setTab] = useState<'active' | 'archived' | 'demos'>('active');
   const [view, setView] = useState<'library' | 'create' | 'edit' | 'confirm'>('library');
   const [newDrillName, setNewDrillName] = useState('');
   const [newPurpose, setNewPurpose] = useState<DrillPurpose>('competition');
@@ -810,9 +812,59 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
             <Archive className="w-3.5 h-3.5" />
             <span>Archived ({archivedList.length})</span>
           </button>
+          <button
+            onClick={() => setTab('demos')}
+            className="px-3.5 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            style={{
+              backgroundColor: tab === 'demos' ? 'var(--accent-color)' : 'var(--bg-card)',
+              color: tab === 'demos' ? 'var(--accent-text)' : 'var(--text-secondary)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <span>10-Min Demos ({TEN_MIN_SHOW_PRESETS.length})</span>
+          </button>
         </div>
 
-        {/* Drill List */}
+        {/* 10-Minute Predefined Showdown Examples Tab */}
+        {tab === 'demos' ? (
+          <div className="p-5 overflow-y-auto space-y-2.5 flex-1">
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Load a complete <strong>10-minute (34-Set)</strong> competition showdown drill to test Music Sync, 03 Timeline playback, QR Share, Dot Books, and Video Recording:
+            </p>
+            {TEN_MIN_SHOW_PRESETS.map((demo) => (
+              <div
+                key={demo.id}
+                className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-extrabold">{demo.title}</span>
+                    <span className="font-mono-meta text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E5482B]/15 text-[#E5482B]">
+                      {demo.durationBadge}
+                    </span>
+                    <span className="font-mono-meta text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      {demo.playerBadge}
+                    </span>
+                  </div>
+                  <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    {demo.bandName} — {demo.subtitle}
+                  </div>
+                </div>
+                <button
+                  onClick={() => {
+                    loadTenMinuteExampleShow(demo.id);
+                    handleClose();
+                  }}
+                  className="btn-tactile px-4 py-1.5 rounded-full text-xs font-extrabold cursor-pointer shrink-0"
+                  style={{ backgroundColor: 'var(--accent-color)', color: '#ffffff' }}
+                >
+                  Load 10-Min Show →
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="p-5 overflow-y-auto space-y-2.5 flex-1">
           {visibleList.length === 0 ? (
             <div
@@ -933,6 +985,7 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
             })
           )}
         </div>
+        )}
       </div>
     </div>
   );
