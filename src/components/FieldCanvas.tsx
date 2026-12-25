@@ -19,6 +19,7 @@ import {
   Undo2,
   Redo2,
   Ghost,
+  Orbit,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
@@ -29,6 +30,7 @@ import {
   drawCollisionRings,
   drawGhostOnionSkin,
   drawHoverPreviewLine,
+  drawPerformer3DOverlay,
   drawPerformerSprite,
   drawProjectedVenue,
   drawPropObject,
@@ -59,10 +61,13 @@ import {
   interpolatePerformersBetweenSets,
 } from '../utils/transitions';
 import { ChoreoDock } from './ChoreoDock';
+import { InspectorDrawer } from './InspectorDrawer';
 import { StageSetStrip } from './StageSetStrip';
 import { NamesCodesModal } from './NamesCodesModal';
 import { PerformerContextMenu } from './PerformerContextMenu';
 import { SelectionMovementBar } from './SelectionMovementBar';
+import { drawStage3DInteractive } from '../utils/firstPerson3D';
+import type { LightingMood, Stage3DProjector } from '../three/BandScene3D';
 import type {
   CameraAngleId,
   NodeDisplayMode,
@@ -165,7 +170,7 @@ export const FieldCanvas: React.FC = () => {
 
   // Sync Remarks (Moved vs. Not Moved Yet since previous Set)
   const [showSyncRings, setShowSyncRings] = useState(false);
-  const [showDoneMarkers, setShowDoneMarkers] = useState(true);
+  const [showDoneMarkers, setShowDoneMarkers] = useState(false);
   const [showSyncPopover, setShowSyncPopover] = useState(false);
   const prevCompleteSetRef = useRef<string | null>(null);
 
@@ -212,6 +217,7 @@ export const FieldCanvas: React.FC = () => {
     orbitTilt: 1,
   });
   const [isPanTool, setIsPanTool] = useState(false);
+  const [isOrbitTool, setIsOrbitTool] = useState(false);
 
   const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const [avatarTick, setAvatarTick] = useState(0);
@@ -231,6 +237,11 @@ export const FieldCanvas: React.FC = () => {
   const [showHealthModal, setShowHealthModal] = useState(false);
   const [showStepHeatmap, setShowStepHeatmap] = useState(false);
   const [soloSectionMode, setSoloSectionMode] = useState(false);
+  const [stage3DMode, setStage3DMode] = useState(true);
+  const [stageLightingMood, setStageLightingMood] = useState<LightingMood>('golden');
+  const stage3DProjectorRef = useRef<Stage3DProjector | null>(null);
+  const [hoveredPerformerId, setHoveredPerformerId] = useState<string | null>(null);
+  const [isSpacePanning, setIsSpacePanning] = useState(false);
 
   // Universal Pro Keyboard Shortcuts on 02 Stage:
   // Arrow keys nudge selected players by 0.5 steps (Shift+Arrow = 2.0 steps), Esc clears selection, L toggles Pit Lock!
@@ -482,6 +493,11 @@ export const FieldCanvas: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsSpacePanning(true);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -494,8 +510,15 @@ export const FieldCanvas: React.FC = () => {
         else clearSelection();
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setIsSpacePanning(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [undo, redo, isDrawingSnake, setIsDrawingSnake, clearSelection]);
 
   const vp: ViewportTransform = useMemo(
@@ -510,8 +533,20 @@ export const FieldCanvas: React.FC = () => {
       viewMode,
       cameraAngle,
       venue,
+      stage3DProjector: stage3DMode
+        ? {
+            project: (wx: number, wy: number) =>
+              stage3DProjectorRef.current
+                ? stage3DProjectorRef.current.project(wx, wy)
+                : { sx: size.width / 2, sy: size.height / 2, scale: 10 },
+            unproject: (sx: number, sy: number) =>
+              stage3DProjectorRef.current
+                ? stage3DProjectorRef.current.unproject(sx, sy)
+                : { x: venue.width / 2, y: venue.height / 2 },
+          }
+        : null,
     }),
-    [size, camera, viewMode, cameraAngle, venue]
+    [size, camera, viewMode, cameraAngle, venue, stage3DMode]
   );
 
   // Strict Snap-to-Lines Only: locks performers onto grid/yard lines inside the marked arena,
@@ -561,24 +596,7 @@ export const FieldCanvas: React.FC = () => {
 
       const theme = FIELD_THEMES[fieldTheme];
 
-      // 1. Rich Stadium Spotlight Backdrop
-      drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
-
-      // 2. Projected Venue Field (respects all 6 Camera POVs!)
-      drawProjectedVenue(ctx, vp, theme);
-
-      // 2b. Click-to-Inspect Marker Alignment Line & On-Line / Off-Line Badges!
-      if (inspectedMarker) {
-        drawInspectedMarkerLine(ctx, inspectedMarker, performers, vp);
-      }
-
-      // 3. Snake Path Guide Overlay
-      const activeSnake = liveSnakeDraft.length >= 2 ? liveSnakeDraft : snakePath;
-      if (activeSnake.length >= 2) {
-        drawSnakePathOverlay(ctx, activeSnake, vp);
-      }
-
-      // Compute smoothly interpolated performers if transitioning OR previewing a Set-to-Set Move!
+      // Compute smoothly interpolated performers FIRST so both True 3D Stage & 2D HUD share the exact same positions!
       const isAnimating = animRef.current.active && progress < 1;
       const fromMap = animRef.current.from;
       const previewOverride = previewOverrideRef.current;
@@ -604,6 +622,60 @@ export const FieldCanvas: React.FC = () => {
               return { ...p, x: cx, y: cy, facingAngle: midAngle };
             })
           : performers;
+
+      const selectedSetFor3D = new Set(selectedPerformerIds);
+      const hoveredSetFor3D = new Set(hoveredPreviewIds);
+      let rendered3D = false;
+
+      if (stage3DMode) {
+        const proj = drawStage3DInteractive(ctx, {
+          width: size.width,
+          height: size.height,
+          cameraAngle: viewMode === 'top-down' ? 'top-down' : cameraAngle,
+          zoom: camera.zoom,
+          panX: camera.panX,
+          panY: camera.panY,
+          orbitYawDeg: camera.orbitYawDeg,
+          orbitTilt: camera.orbitTilt,
+          performers: framePerformers,
+          props,
+          selectedPropId,
+          selectedIds: selectedSetFor3D,
+          hoveredIds: hoveredSetFor3D,
+          soloCategory: soloSectionMode ? activeQuickSection : null,
+          instMap,
+          venue,
+          fieldTheme,
+          uniformColors,
+          elapsedSec,
+          isAnimating: isAnimating || Boolean(previewOverride),
+          lightingMood: stageLightingMood,
+        });
+        if (proj) {
+          stage3DProjectorRef.current = proj;
+          rendered3D = true;
+        }
+      }
+
+      if (!rendered3D) {
+        stage3DProjectorRef.current = null;
+        // 1. Rich Stadium Spotlight Backdrop
+        drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
+
+        // 2. Projected Venue Field (respects all 6 Camera POVs!)
+        drawProjectedVenue(ctx, vp, theme);
+      }
+
+      // 2b. Click-to-Inspect Marker Alignment Line & On-Line / Off-Line Badges!
+      if (inspectedMarker) {
+        drawInspectedMarkerLine(ctx, inspectedMarker, performers, vp);
+      }
+
+      // 3. Snake Path Guide Overlay
+      const activeSnake = liveSnakeDraft.length >= 2 ? liveSnakeDraft : snakePath;
+      if (activeSnake.length >= 2) {
+        drawSnakePathOverlay(ctx, activeSnake, vp);
+      }
 
       // 4. Fading March Trails while animating
       if (isAnimating) {
@@ -725,8 +797,37 @@ export const FieldCanvas: React.FC = () => {
       ];
       items.sort((a, b) => a.depth - b.depth);
 
-      for (const item of items) {
+      // Priority-sorted label placement tracker (Selected first, then nearest-to-camera) so dense 144-player crowds NEVER overlap!
+      const placed3DLabels: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const renderItemsOrdered = rendered3D
+        ? [...items].sort((a, b) => {
+            const aSel = a.kind === 'performer' && (selectedSet.has(a.data.id) || hoveredSet.has(a.data.id)) ? 0 : 1;
+            const bSel = b.kind === 'performer' && (selectedSet.has(b.data.id) || hoveredSet.has(b.data.id)) ? 0 : 1;
+            if (aSel !== bSel) return aSel - bSel;
+            return b.depth - a.depth; // nearest players get label priority!
+          })
+        : items;
+
+      for (const item of renderItemsOrdered) {
         if (item.kind === 'prop') {
+          if (rendered3D) {
+            // Draw crisp floating label over the real 3D prop mesh!
+            const pr = item.data;
+            const pp = projectPoint(pr.x, pr.y, vp);
+            ctx.save();
+            ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
+            const tw = ctx.measureText(pr.label).width + 12;
+            ctx.fillStyle = selectedPropId === pr.id ? '#e5482b' : 'rgba(9, 10, 12, 0.82)';
+            ctx.beginPath();
+            ctx.roundRect(pp.sx - tw / 2, pp.sy - 24, tw, 18, 6);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pr.label, pp.sx, pp.sy - 15);
+            ctx.restore();
+            continue;
+          }
           ctx.save();
           if (isHoveringLine) ctx.globalAlpha = 0.35;
           drawPropObject(ctx, item.data, vp, selectedPropId === item.data.id);
@@ -741,25 +842,37 @@ export const FieldCanvas: React.FC = () => {
             activeQuickSection !== 'all' &&
             instCat !== activeQuickSection;
           ctx.save();
-          // Dim non-hovered players while hovering a Select Line choice OR non-solo sections in Solo Spotlight!
-          if (isHoveringLine && !isHovered) {
-            ctx.globalAlpha = 0.25;
-          } else if (isDimmedBySolo) {
+          // Keep all players visible during Row/Col hover; only dim non-solo sections when SOLO Spotlight is ON!
+          if (isDimmedBySolo) {
             ctx.globalAlpha = 0.16;
           }
-          drawPerformerSprite(
-            ctx,
-            p,
-            instMap.get(p.instrumentId),
-            vp,
-            selectedSet.has(p.id) || isHovered,
-            nodeDisplayMode,
-            showFacingArrows,
-            avatarImg,
-            performers.length,
-            uniformColors,
-            elapsedSec
-          );
+          if (rendered3D) {
+            drawPerformer3DOverlay(
+              ctx,
+              p,
+              instMap.get(p.instrumentId),
+              vp,
+              selectedSet.has(p.id) || isHovered,
+              nodeDisplayMode,
+              showFacingArrows,
+              avatarImg,
+              placed3DLabels
+            );
+          } else {
+            drawPerformerSprite(
+              ctx,
+              p,
+              instMap.get(p.instrumentId),
+              vp,
+              selectedSet.has(p.id) || isHovered,
+              nodeDisplayMode,
+              showFacingArrows,
+              avatarImg,
+              performers.length,
+              uniformColors,
+              elapsedSec
+            );
+          }
           ctx.restore();
         }
       }
@@ -774,9 +887,47 @@ export const FieldCanvas: React.FC = () => {
         showDoneMarkers && !syncStatus.isOpening && !previewOverride
       );
 
-      // 7c. High-Contrast Neon Cyan Hover Preview Beam & Badge ON TOP of performers!
+      // 7c. Smooth Cascading Row/Column Hover Wave & Numbered Sequence Preview!
       if (isHoveringLine) {
-        drawHoverPreviewLine(ctx, hoveredPreviewIds, framePerformers, vp);
+        drawHoverPreviewLine(ctx, hoveredPreviewIds, framePerformers, vp, elapsedSec);
+      }
+
+      // 7c-2. Live Mouse-Hover Highlight Ring & Crisp Floating Readout Pill on 3D/2D Stage!
+      if (hoveredPerformerId && !isAnimating && !previewOverride && !isHoveringLine) {
+        const hp = framePerformers.find((p) => p.id === hoveredPerformerId);
+        if (hp) {
+          const pt = projectPoint(hp.x, hp.y, vp);
+          const inst = instMap.get(hp.instrumentId);
+          ctx.save();
+          // Crisp luminous hover ring around marcher's feet
+          ctx.strokeStyle = '#ffffff';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(pt.sx, pt.sy, 14, 6.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Floating frosted identity pill above their head
+          const tip = hp.name
+            ? `${hp.code} · ${hp.name} (${inst?.name ?? ''})`
+            : `${hp.code} · ${inst?.name ?? 'Performer'}`;
+          ctx.font = '700 10.5px "JetBrains Mono", ui-monospace, monospace';
+          const tw = ctx.measureText(tip).width + 16;
+          const ty = pt.sy - 38;
+          ctx.fillStyle = 'rgba(17, 19, 23, 0.92)';
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(pt.sx - tw / 2, ty - 11, tw, 22, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tip, pt.sx, ty + 0.5);
+          ctx.restore();
+        }
       }
 
       // 7d. Interactive On-Canvas Transform Box (Drag-Rotate & Corner Resize Handles for 2+ selected!)
@@ -791,7 +942,7 @@ export const FieldCanvas: React.FC = () => {
         const selPerfs = framePerformers.filter((p) => selSetBox.has(p.id));
         const tBox = computeSelectionTransformBox(selPerfs, vp);
         if (tBox) {
-          drawSelectionTransformBox(ctx, tBox, transformReadout);
+          drawSelectionTransformBox(ctx, tBox, transformReadout, selPerfs, vp);
         }
       }
 
@@ -820,6 +971,16 @@ export const FieldCanvas: React.FC = () => {
       showFacingArrows,
       showPropLinks,
       showGhostOnionSkin,
+      showStepHeatmap,
+      soloSectionMode,
+      activeQuickSection,
+      stage3DMode,
+      stageLightingMood,
+      hoveredPerformerId,
+      camera,
+      viewMode,
+      cameraAngle,
+      venue,
       previousSet,
       nextSet,
       transformReadout,
@@ -889,7 +1050,8 @@ export const FieldCanvas: React.FC = () => {
     }
 
     const hasSelectedMoved = selectedPerformerIds.some((id) => syncStatus.movedIds.has(id));
-    if (!hasSelectedMoved || animRef.current.active) {
+    const needsContinuousAnim = hasSelectedMoved || hoveredPreviewIds.length > 0;
+    if (!needsContinuousAnim || animRef.current.active) {
       if (!animRef.current.active) drawFrame(1, 0);
       return;
     }
@@ -904,7 +1066,7 @@ export const FieldCanvas: React.FC = () => {
     };
     rafId = requestAnimationFrame(tickArrows);
     return () => cancelAnimationFrame(rafId);
-  }, [drawFrame, performers, avatarTick, selectedPerformerIds, syncStatus.movedIds]);
+  }, [drawFrame, performers, avatarTick, selectedPerformerIds, syncStatus.movedIds, hoveredPreviewIds]);
 
   // Hit-testing in screen space (scales cleanly with zoom so zoomed-in players are easy to grab!)
   const hitTestPerformer = (sx: number, sy: number, touchPad = 0): Performer | null => {
@@ -1018,7 +1180,23 @@ export const FieldCanvas: React.FC = () => {
       return;
     }
 
-    if (e.button === 1 || isPanTool) {
+    if ((isOrbitTool || e.altKey) && stage3DMode) {
+      dragRef.current = {
+        mode: 'orbit',
+        startScreenX: sx,
+        startScreenY: sy,
+        startFieldX: fx,
+        startFieldY: fy,
+        origPanX: camera.panX,
+        origPanY: camera.panY,
+        origOrbitYaw: camera.orbitYawDeg,
+        origOrbitTilt: camera.orbitTilt,
+        origPositions: [],
+      };
+      return;
+    }
+
+    if (e.button === 1 || isPanTool || isSpacePanning) {
       dragRef.current = {
         mode: 'pan',
         startScreenX: sx,
@@ -1195,7 +1373,10 @@ export const FieldCanvas: React.FC = () => {
       return;
     }
 
-    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) clearSelection();
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      clearSelection();
+      setInspectedMarker(null);
+    }
     dragRef.current = {
       mode: 'marquee',
       startScreenX: sx,
@@ -1236,13 +1417,21 @@ export const FieldCanvas: React.FC = () => {
     }
 
     const drag = dragRef.current;
-    if (drag.mode === 'none') return;
+    if (drag.mode === 'none') {
+      // Live hover detection over any marcher so hovering lights them up with a crisp identity pill!
+      const hitHover = hitTestPerformer(sx, sy);
+      const nextId = hitHover?.id ?? null;
+      if (nextId !== hoveredPerformerId) {
+        setHoveredPerformerId(nextId);
+      }
+      return;
+    }
 
     if (drag.mode === 'orbit') {
       const dx = sx - drag.startScreenX;
       const dy = sy - drag.startScreenY;
-      const nextYaw = (((drag.origOrbitYaw ?? 0) + dx * 0.38) % 360 + 360) % 360;
-      const nextTilt = Math.max(0, Math.min(1, (drag.origOrbitTilt ?? 1) + dy * 0.0038));
+      const nextYaw = (((drag.origOrbitYaw ?? 0) + dx * 0.42) % 360 + 360) % 360;
+      const nextTilt = Math.max(0.22, Math.min(1.9, (drag.origOrbitTilt ?? 1) + dy * 0.0045));
       setCamera((c) => ({
         ...c,
         orbitYawDeg: nextYaw,
@@ -1480,11 +1669,35 @@ export const FieldCanvas: React.FC = () => {
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    const rect = canvasRef.current?.getBoundingClientRect();
+
+    // Shift + Scroll OR horizontal trackpad swipe pans smoothly Left / Right / Up / Down!
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const panDx = e.shiftKey && Math.abs(e.deltaX) < 1 ? -e.deltaY * 0.85 : -e.deltaX * 0.85;
+      const panDy = e.shiftKey ? 0 : -e.deltaY * 0.85;
+      setCamera((c) => ({
+        ...c,
+        panX: c.panX + panDx,
+        panY: c.panY + panDy,
+      }));
+      return;
+    }
+
+    // Zoom smoothly TOWARD your mouse cursor so hovering over any player & scrolling flies straight to them!
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    setCamera((c) => ({
-      ...c,
-      zoom: Math.max(0.45, Math.min(3.5, c.zoom * factor)),
-    }));
+    const mx = rect ? e.clientX - rect.left - rect.width / 2 : 0;
+    const my = rect ? e.clientY - rect.top - rect.height / 2 : 0;
+
+    setCamera((c) => {
+      const nextZoom = Math.max(0.45, Math.min(3.8, c.zoom * factor));
+      const ratio = nextZoom / c.zoom;
+      return {
+        ...c,
+        zoom: nextZoom,
+        panX: c.panX * ratio - mx * (ratio - 1) * 0.45,
+        panY: c.panY * ratio - my * (ratio - 1) * 0.45,
+      };
+    });
   };
 
   const handleAutoFixCollisions = () => {
@@ -1575,7 +1788,7 @@ export const FieldCanvas: React.FC = () => {
               <button
                 onClick={handleAutoFixCollisions}
                 title="Click to gently spread overlapping performers apart"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-500 border border-red-500/30 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-600 dark:text-red-300 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
               >
                 <AlertTriangle className="w-3 h-3" />
                 <span>{collisions.collidingIds.size} Spacing Alerts · Auto-Fix</span>
@@ -1601,7 +1814,7 @@ export const FieldCanvas: React.FC = () => {
               <button
                 onClick={() => setSelectedPerformers(strideStats.impossibleIds)}
                 title="These players have a stride faster than 5.5-to-5 (impossible sprint!). Click to select them and shorten their move or increase Set counts."
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-500 border border-rose-500/35 hover:bg-rose-500 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/40 hover:bg-rose-500 hover:text-white transition-colors cursor-pointer"
               >
                 <AlertTriangle className="w-3 h-3" />
                 <span>{strideStats.impossibleIds.length} Sprint Alert{strideStats.impossibleIds.length > 1 ? 's' : ''}</span>
@@ -1777,6 +1990,57 @@ export const FieldCanvas: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* True 3D Stadium Toggle + Golden/Midday/Night Lighting Mood */}
+            <div
+              className="flex items-center gap-0.5 p-0.5 rounded-full border text-[11px] font-bold"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <button
+                onClick={() => setStage3DMode(true)}
+                className="px-2.5 py-0.5 rounded-full cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: stage3DMode ? 'var(--accent-color)' : 'transparent',
+                  color: stage3DMode ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                3D Stage
+              </button>
+              <button
+                onClick={() => setStage3DMode(false)}
+                className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: !stage3DMode ? 'var(--text-primary)' : 'transparent',
+                  color: !stage3DMode ? 'var(--bg-panel)' : 'var(--text-secondary)',
+                }}
+              >
+                2D
+              </button>
+              {stage3DMode && (
+                <>
+                  <span className="w-px h-3.5 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+                  {(
+                    [
+                      { id: 'golden', label: 'Golden' },
+                      { id: 'midday', label: 'Midday' },
+                      { id: 'night', label: 'Night' },
+                    ] as Array<{ id: LightingMood; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => setStageLightingMood(m.id)}
+                      className="px-2 py-0.5 rounded-full font-mono-meta text-[10px] cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: stageLightingMood === m.id ? 'var(--bg-panel)' : 'transparent',
+                        color: stageLightingMood === m.id ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+
             {/* Fast Names & Codes Manager Button */}
             <button
               onClick={() => setShowNamesModal(true)}
@@ -1862,16 +2126,24 @@ export const FieldCanvas: React.FC = () => {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onPointerLeave={() => setHoveredPerformerId(null)}
             onContextMenu={handleContextMenu}
             onWheel={handleWheel}
             className="w-full h-full block touch-none"
             style={{
-              cursor: isDrawingSnake ? 'crosshair' : isPanTool ? 'grab' : 'default',
+              cursor: isDrawingSnake
+                ? 'crosshair'
+                : isPanTool || isSpacePanning
+                ? 'grab'
+                : hoveredPerformerId
+                ? 'pointer'
+                : 'default',
             }}
           />
 
-          {/* Floating Choreography Studio Dock (Left) */}
+          {/* Floating Choreography Studio Dock (Left) & Responsive Performer Inspector (Right, locked safely between SOLO bar and Undo dock!) */}
           <ChoreoDock />
+          <InspectorDrawer />
 
           {/* Clicked Marker Alignment Inspector Pill (shows who is On Line ✓ vs Slightly Off + 1-Click Snap!) */}
           {inspectedMarker && (() => {
@@ -2276,8 +2548,11 @@ export const FieldCanvas: React.FC = () => {
             <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
 
             <button
-              onClick={() => setIsPanTool((p) => !p)}
-              title="Pan Camera"
+              onClick={() => {
+                setIsPanTool((p) => !p);
+                setIsOrbitTool(false);
+              }}
+              title="Pan Camera (or hold Space + Drag)"
               className="p-1.5 rounded-full cursor-pointer"
               style={{
                 backgroundColor: isPanTool ? 'var(--accent-color)' : 'transparent',
@@ -2286,6 +2561,23 @@ export const FieldCanvas: React.FC = () => {
             >
               <Hand className="w-3.5 h-3.5" />
             </button>
+            {stage3DMode && (
+              <button
+                onClick={() => {
+                  setIsOrbitTool((o) => !o);
+                  setIsPanTool(false);
+                }}
+                title="Orbit & Tilt 3D Camera (or hold Alt + Drag): drag Left/Right for side/portrait angle, Up/Down for low ground ↔ bird's-eye!"
+                className="px-2 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: isOrbitTool ? 'var(--accent-color)' : 'transparent',
+                  color: isOrbitTool ? '#ffffff' : 'var(--text-primary)',
+                }}
+              >
+                <Orbit className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Orbit</span>
+              </button>
+            )}
             <button
               onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.5, c.zoom / 1.18) }))}
               title="Zoom Out"
