@@ -35,6 +35,7 @@ export const InspectorDrawer: React.FC = () => {
     deleteProp,
     setSelectedPerformers,
     setHoveredPreviewIds,
+    straightenSelectedLine,
     clearSelection,
     setNodeDisplayMode,
   } = useBandStore();
@@ -560,6 +561,44 @@ export const InspectorDrawer: React.FC = () => {
                 >
                   Select Entire {lineAxis === 'row' ? 'Row' : 'Column'} ({lineMembers.length})
                 </button>
+
+                {/* 1-Click Dress / Straighten Line (Row, Col, or Diagonal!) */}
+                {selectedPerformerIds.length >= 2 && (
+                  <div className="space-y-1">
+                    <div className="font-mono-meta text-[9px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                      Straighten Selected ({selectedPerformerIds.length})
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => straightenSelectedLine('row')}
+                        title="Dress & align selected players into a crisp horizontal Row"
+                        className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer hover:border-emerald-500"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        — Row
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => straightenSelectedLine('col')}
+                        title="Dress & align selected players into a crisp vertical Column"
+                        className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer hover:border-emerald-500"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        | Col
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => straightenSelectedLine('auto')}
+                        title="Straighten selected players evenly along a clean line/diagonal"
+                        className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer hover:border-emerald-500"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        ⟋ Line
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-1">
                   <div className="text-[10px] font-semibold" style={{ color: 'var(--text-secondary)' }}>

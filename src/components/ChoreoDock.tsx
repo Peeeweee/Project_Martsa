@@ -93,6 +93,7 @@ export const ChoreoDock: React.FC = () => {
     snakeChainIds,
     snakeSpacing,
     snakeWidth,
+    followTrailIds,
     lastChoreoLabel,
     copiedSpots,
     applyFormation,
@@ -104,6 +105,12 @@ export const ChoreoDock: React.FC = () => {
     clearSnakeChain,
     setSnakeSpacing,
     setSnakeWidth,
+    startFollowTrail,
+    startFollowTrailByMode,
+    straightenSelectedLine,
+    reverseFollowTrail,
+    finishFollowTrail,
+    cancelFollowTrail,
     copySelectedSpots,
     pasteCopiedSpots,
     mirrorCloneLeftToRight,
@@ -483,9 +490,158 @@ export const ChoreoDock: React.FC = () => {
           </>
         )}
 
-        {/* === TAB 2: HEAD-TO-TAIL SNAKE CHAIN & CURVES === */}
+        {/* === TAB 2: FOLLOW TRAIL (EXACT S-PATH) + HEAD-TO-TAIL SNAKE CHAIN === */}
         {tab === 'snake' && (
           <div className="space-y-3">
+            {/* NEW: True Follow-the-Leader ("Follow Trail") — Players STAY PUT & follow exact S-curve turns! */}
+            <div
+              className="p-2.5 rounded-2xl border-2 space-y-2"
+              style={{
+                backgroundColor:
+                  followTrailIds.length >= 2 ? 'rgba(6, 182, 212, 0.12)' : 'var(--bg-card)',
+                borderColor: followTrailIds.length >= 2 ? '#06b6d4' : 'var(--border-color)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                  {followTrailIds.length >= 2
+                    ? `FOLLOW TRAIL (${followTrailIds.length})`
+                    : 'FOLLOW TRAIL (EXACT S-PATH)'}
+                </span>
+                {followTrailIds.length >= 2 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => finishFollowTrail()}
+                      className="text-[10px] font-extrabold text-emerald-500 hover:underline cursor-pointer"
+                    >
+                      ✓ Apply
+                    </button>
+                    <button
+                      onClick={() => cancelFollowTrail()}
+                      className="text-[10px] font-bold text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Revert
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                {followTrailIds.length >= 2
+                  ? 'Drag the glowing cyan LEADER in an "S" or curve — everyone stays put and marches through the exact turns!'
+                  : 'Players stay put in their current spots. Drag the Leader to draw an exact "S" and everyone follows through every turn:'}
+              </p>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => startFollowTrailByMode('row')}
+                  title="Connect the current Row into a Follow Trail without moving anyone until you drag the Leader"
+                  className="btn-tactile py-1.5 px-2 rounded-xl border text-[11px] font-bold cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: '#06b6d4' }}
+                >
+                  Connect Row
+                </button>
+                <button
+                  onClick={() => startFollowTrailByMode('col')}
+                  title="Connect the current Column into a Follow Trail without moving anyone until you drag the Leader"
+                  className="btn-tactile py-1.5 px-2 rounded-xl border text-[11px] font-bold cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: '#06b6d4' }}
+                >
+                  Connect Col
+                </button>
+                <button
+                  onClick={() => startFollowTrail(selectedPerformerIds)}
+                  disabled={selectedPerformerIds.length < 2}
+                  className="btn-tactile py-1.5 px-2 rounded-xl border text-[11px] font-bold cursor-pointer disabled:opacity-35"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  Selected ({selectedPerformerIds.length})
+                </button>
+                <button
+                  onClick={() => startFollowTrail(targetPerformers.map((p) => p.id))}
+                  disabled={targetPerformers.length < 2}
+                  className="btn-tactile py-1.5 px-2 rounded-xl border text-[11px] font-bold cursor-pointer disabled:opacity-35"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  Whole Band
+                </button>
+              </div>
+
+              {/* Straighten Follow Trail into a crisp Row, Column, or Diagonal Line */}
+              <div className="space-y-1 pt-1 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                <div className="font-mono-meta text-[9px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Straighten Line ({followTrailIds.length >= 2 ? followTrailIds.length : selectedPerformerIds.length})
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={(followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'row',
+                        followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Follow Trail into a crisp horizontal Row"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-cyan-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    — Row
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'col',
+                        followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Follow Trail into a crisp vertical Column"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-cyan-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    | Col
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'auto',
+                        followTrailIds.length >= 2 ? followTrailIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Follow Trail evenly along a diagonal/straight line"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-cyan-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    ⟋ Line
+                  </button>
+                </div>
+              </div>
+
+              {followTrailIds.length >= 2 && (
+                <div className="space-y-1.5">
+                  <button
+                    onClick={() => reverseFollowTrail()}
+                    className="w-full py-1.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>Swap Leader / Tail</span>
+                  </button>
+                  <button
+                    onClick={() => finishFollowTrail(true)}
+                    title="End the Follow Trail right here and start the next Set so every player can be assigned to their own drill!"
+                    className="btn-tactile w-full py-1.5 px-2 rounded-xl text-[11px] font-extrabold cursor-pointer bg-emerald-600 text-white"
+                  >
+                    🔓 Stop Trail &amp; Free Band (Next Set)
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* 1. LIVE HEAD-TO-TAIL SNAKE CHAIN (Drag the Head & Everyone Follows!) */}
             <div
               className="p-3 rounded-2xl border space-y-2.5"
@@ -556,6 +712,60 @@ export const ChoreoDock: React.FC = () => {
                 >
                   Whole Band
                 </button>
+              </div>
+
+              {/* Straighten Connected Snake into a crisp Row, Column, or Diagonal Line */}
+              <div className="space-y-1 pt-1 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                <div className="font-mono-meta text-[9px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Straighten Snake ({snakeChainIds.length >= 2 ? snakeChainIds.length : selectedPerformerIds.length})
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={(snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'row',
+                        snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Snake into a crisp horizontal Row"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-emerald-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    — Row
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'col',
+                        snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Snake into a crisp vertical Column"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-emerald-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    | Col
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds).length < 2}
+                    onClick={() =>
+                      straightenSelectedLine(
+                        'auto',
+                        snakeChainIds.length >= 2 ? snakeChainIds : selectedPerformerIds
+                      )
+                    }
+                    title="Straighten Snake evenly along a diagonal/straight line"
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-emerald-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    ⟋ Line
+                  </button>
+                </div>
               </div>
 
               {/* Length (Spacing) & Width (Files Wide) Controls */}

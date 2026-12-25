@@ -22,6 +22,7 @@ import {
   Orbit,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { EmptyDrillCard } from './EmptyDrillCard';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
 import { DEFAULT_VENUES, FIELD_THEMES, VENUE_LABELS } from '../data/themes';
 import {
@@ -132,6 +133,8 @@ export const FieldCanvas: React.FC = () => {
     snakePath,
     snakeChainIds,
     snakeWidth,
+    followTrailIds,
+    followTrailDrawnPath,
     transitionTick,
     setSelectedPerformers,
     selectByCategory,
@@ -150,6 +153,10 @@ export const FieldCanvas: React.FC = () => {
     setSnakePath,
     pullSnakeHead,
     clearSnakeChain,
+    advanceFollowTrailHead,
+    finishFollowTrail,
+    cancelFollowTrail,
+    autoFillUnplacedPerformers,
     applyFormation,
     previewFormation,
     pendingFormation,
@@ -299,6 +306,7 @@ export const FieldCanvas: React.FC = () => {
       | 'marquee'
       | 'snake'
       | 'snake-head'
+      | 'follow-trail-head'
       | 'transform-rotate'
       | 'transform-scale';
     startScreenX: number;
@@ -586,8 +594,11 @@ export const FieldCanvas: React.FC = () => {
       if (!ctx) return;
 
       const dpr = window.devicePixelRatio || 1;
-      const targetW = Math.floor(size.width * dpr);
-      const targetH = Math.floor(size.height * dpr);
+      const liveRect = containerRef.current?.getBoundingClientRect();
+      const drawW = liveRect && liveRect.width > 16 ? Math.round(liveRect.width) : size.width;
+      const drawH = liveRect && liveRect.height > 16 ? Math.round(liveRect.height) : size.height;
+      const targetW = Math.floor(drawW * dpr);
+      const targetH = Math.floor(drawH * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -629,8 +640,8 @@ export const FieldCanvas: React.FC = () => {
 
       if (stage3DMode) {
         const proj = drawStage3DInteractive(ctx, {
-          width: size.width,
-          height: size.height,
+          width: drawW,
+          height: drawH,
           cameraAngle: viewMode === 'top-down' ? 'top-down' : cameraAngle,
           zoom: camera.zoom,
           panX: camera.panX,
@@ -685,6 +696,64 @@ export const FieldCanvas: React.FC = () => {
       // 4a. Live Connected Head-to-Tail Snake Chain Overlay
       if (snakeChainIds.length >= 2) {
         drawSnakeChainOverlay(ctx, snakeChainIds, framePerformers, snakeWidth, vp);
+      }
+
+      // 4a-ii. Glowing Cyan Follow Trail Path & LEADER Badge!
+      if (followTrailIds.length >= 2) {
+        ctx.save();
+        if (followTrailDrawnPath.length >= 2) {
+          ctx.strokeStyle = '#06b6d4';
+          ctx.lineWidth = 3.5;
+          ctx.setLineDash([8, 5]);
+          ctx.beginPath();
+          followTrailDrawnPath.forEach((pt, idx) => {
+            const sp = projectPoint(pt.x, pt.y, vp);
+            if (idx === 0) ctx.moveTo(sp.sx, sp.sy);
+            else ctx.lineTo(sp.sx, sp.sy);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const leaderP = framePerformers.find((p) => p.id === followTrailIds[0]);
+        if (leaderP) {
+          const lp = projectPoint(leaderP.x, leaderP.y, vp);
+          const pulse = 1 + 0.14 * Math.sin(elapsedSec * 6);
+          ctx.strokeStyle = '#06b6d4';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(lp.sx, lp.sy, 17 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
+          const tag = 'DRAG LEADER (S-PATH)';
+          const tw = ctx.measureText(tag).width + 12;
+          ctx.fillStyle = '#0891b2';
+          ctx.beginPath();
+          ctx.roundRect(lp.sx - tw / 2, lp.sy - 38, tw, 17, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, lp.sx, lp.sy - 29.5);
+        }
+        ctx.restore();
+      }
+
+      // 4a-iii. Pulsing Amber Halos for Unplaced New Members!
+      const unplacedNow = framePerformers.filter((p) => p.isUnplaced && !p.isStationary);
+      if (unplacedNow.length > 0) {
+        ctx.save();
+        const pulse = 1 + 0.16 * Math.sin(elapsedSec * 5.5);
+        for (const u of unplacedNow) {
+          const up = projectPoint(u.x, u.y, vp);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(up.sx, up.sy, 14 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // 4b. Mid-Transition Overlap Hotspots when previewing a Set A -> Set B movement!
@@ -965,6 +1034,8 @@ export const FieldCanvas: React.FC = () => {
       fieldTheme,
       performers,
       props,
+      followTrailIds,
+      followTrailDrawnPath,
       selectedPerformerIds,
       selectedPropId,
       nodeDisplayMode,
@@ -999,6 +1070,8 @@ export const FieldCanvas: React.FC = () => {
       lastSetPosMap,
       hoveredPreviewIds,
       inspectedMarker,
+      isDrawingSnake,
+      activeSet?.counts,
     ]
   );
 
@@ -1267,6 +1340,21 @@ export const FieldCanvas: React.FC = () => {
 
     const hitP = hitTestPerformer(sx, sy, touchPad);
     if (hitP) {
+      // If Follow Trail is active and you grab the LEADER, trace the exact S-curve path!
+      if (followTrailIds.length >= 2 && hitP.id === followTrailIds[0]) {
+        dragRef.current = {
+          mode: 'follow-trail-head',
+          startScreenX: sx,
+          startScreenY: sy,
+          startFieldX: fx,
+          startFieldY: fy,
+          origPanX: camera.panX,
+          origPanY: camera.panY,
+          origPositions: [],
+        };
+        return;
+      }
+
       // If a Snake Chain is active and you grab the HEAD (any performer in the first rank), pull the whole snake!
       const headRankIds = snakeChainIds.slice(0, Math.max(1, snakeWidth));
       if (snakeChainIds.length >= 2 && headRankIds.includes(hitP.id)) {
@@ -1459,6 +1547,11 @@ export const FieldCanvas: React.FC = () => {
         }
         return prev;
       });
+      return;
+    }
+
+    if (drag.mode === 'follow-trail-head') {
+      advanceFollowTrailHead(fx, fy);
       return;
     }
 
@@ -1748,13 +1841,12 @@ export const FieldCanvas: React.FC = () => {
     setCamera({ zoom: 1, panX: 0, panY: 0, orbitYawDeg: 0, orbitTilt: 1 });
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 px-4 sm:px-6 pb-4">
-      {/* Larga-Style Framed Stage Card */}
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      {/* Flush Edge-to-Edge Pro Studio Stage */}
       <div
-        className="flex-1 flex flex-col min-h-0 rounded-3xl border-2 overflow-hidden shadow-sm relative"
+        className="flex-1 flex flex-col min-h-0 overflow-hidden relative"
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
         }}
       >
         {/* Crisp Editorial Top Metadata, Camera POV & Display Bar */}
@@ -1776,6 +1868,18 @@ export const FieldCanvas: React.FC = () => {
               >
                 <Users className="w-3 h-3" />
                 {performers.length} Performers
+              </button>
+              <button
+                onClick={() => setActiveStep('roster')}
+                title="Need to add new band members mid-drill? Jump to 01 Roster to add them, then drag or Auto-Fill them right into your formation!"
+                className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer hover:border-[#E5482B] transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                + New Members
               </button>
             </div>
 
@@ -2144,6 +2248,78 @@ export const FieldCanvas: React.FC = () => {
           {/* Floating Choreography Studio Dock (Left) & Responsive Performer Inspector (Right, locked safely between SOLO bar and Undo dock!) */}
           <ChoreoDock />
           <InspectorDrawer />
+
+          {/* Unplaced New Members Notifier Banner (appears when new band members are added mid-drill!) */}
+          {(() => {
+            const unplaced = performers.filter((p) => p.isUnplaced && !p.isStationary);
+            if (unplaced.length === 0) return null;
+            return (
+              <div
+                className="spring-pop absolute top-14 left-1/2 -translate-x-1/2 z-35 px-3.5 py-2 rounded-2xl border-2 shadow-xl flex flex-wrap items-center gap-2.5 text-xs font-bold select-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: '#f59e0b',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span className="text-amber-500 font-extrabold">
+                  👋 {unplaced.length} New Member{unplaced.length === 1 ? '' : 's'} Unplaced
+                </span>
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  ({unplaced.slice(0, 4).map((p) => p.code).join(', ')}{unplaced.length > 4 ? '…' : ''}) — Drag onto field or:
+                </span>
+                <button
+                  onClick={() => {
+                    const count = autoFillUnplacedPerformers();
+                    if (count > 0) setCaptureToast(`Auto-filled ${count} new member${count === 1 ? '' : 's'} into formation!`);
+                  }}
+                  className="btn-tactile px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer"
+                  style={{ backgroundColor: '#10b981', color: '#ffffff' }}
+                >
+                  ✨ Auto-Fill Into Formation
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Empty Drill Notice when no players are on the field yet */}
+          {performers.length === 0 && <EmptyDrillCard context="stage" placement="floating" />}
+
+          {/* Active Follow Trail Floating Pill (when drawing an exact S-curve with the Leader!) */}
+          {followTrailIds.length >= 2 && (
+            <div
+              className="spring-pop absolute top-14 left-1/2 -translate-x-1/2 z-35 px-3.5 py-1.5 rounded-full border-2 shadow-xl flex items-center gap-2.5 text-xs font-bold select-none"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#06b6d4',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <span className="text-cyan-500 font-extrabold">
+                Follow Trail ({followTrailIds.length}) — Drag cyan LEADER in an S-curve
+              </span>
+              <button
+                onClick={() => finishFollowTrail(false)}
+                className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer"
+              >
+                ✓ Apply
+              </button>
+              <button
+                onClick={() => finishFollowTrail(true)}
+                title="Stop Follow Trail here and start the next Set so players can be assigned into independent drills"
+                className="px-2.5 py-0.5 rounded-full bg-sky-600 text-white text-[11px] font-extrabold cursor-pointer"
+              >
+                🔓 Stop &amp; Free Band
+              </button>
+              <button
+                onClick={() => cancelFollowTrail()}
+                className="px-2.5 py-0.5 rounded-full border text-[11px] font-bold text-rose-500 cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Revert
+              </button>
+            </div>
+          )}
 
           {/* Clicked Marker Alignment Inspector Pill (shows who is On Line ✓ vs Slightly Off + 1-Click Snap!) */}
           {inspectedMarker && (() => {

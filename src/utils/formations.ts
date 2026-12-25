@@ -1396,3 +1396,145 @@ export function bendPerformersIntoCurve(
     };
   });
 }
+
+export interface FollowTrailPose {
+  id: string;
+  x: number;
+  y: number;
+  facingAngle: number;
+  waypoints: Array<{ x: number; y: number; moveStyle: 'straight' }>;
+}
+
+/**
+ * True Marching Band Follow-the-Leader ("Follow Trail") Choreography:
+ * - Players NEVER jump closer to the head when activated; they stay put at `startPoints`.
+ * - As the Leader (index 0) is dragged along any custom path `leaderPath` (e.g., an exact "S"),
+ *   every follower `k` advances by the EXACT arc-length `D` the leader traveled along the chained
+ *   track `[start_k, start_{k-1}, ..., start_0, ...leaderPath]`.
+ * - Returns each player's new `(x, y)`, tangent `facingAngle`, AND clean intermediate `waypoints`
+ *   so 03 Timeline & Preview march every single follower through the exact turns!
+ */
+export function computeFollowTrailPositions(
+  orderedIds: string[],
+  startPoints: Point2D[],
+  leaderPath: Point2D[],
+  venue: VenueConfig
+): FollowTrailPose[] {
+  if (orderedIds.length === 0 || startPoints.length !== orderedIds.length) return [];
+
+  // Compute cumulative arc length traveled by the leader along `leaderPath`
+  const leaderPts: Point2D[] =
+    leaderPath.length > 0 ? leaderPath : [startPoints[0]];
+  let leaderTravelDist = 0;
+  for (let i = 1; i < leaderPts.length; i++) {
+    leaderTravelDist += Math.hypot(
+      leaderPts[i].x - leaderPts[i - 1].x,
+      leaderPts[i].y - leaderPts[i - 1].y
+    );
+  }
+
+  const extra = venue.extraSpace;
+  const minX = -(extra?.left ?? 0) + 1.5;
+  const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+  const minY = -(extra?.back ?? 0) + 1.5;
+  const maxY = venue.height + (extra?.front ?? 0) - 1.5;
+
+  return orderedIds.map((id, k) => {
+    // Build this follower's exact chained track: their start -> each person ahead -> leader's drawn S-curve
+    const track: Point2D[] = [];
+    for (let j = k; j >= 0; j--) {
+      track.push(startPoints[j]);
+    }
+    for (let i = 1; i < leaderPts.length; i++) {
+      track.push(leaderPts[i]);
+    }
+
+    if (leaderTravelDist < 0.05 || track.length < 2) {
+      return {
+        id,
+        x: Number(clamp(startPoints[k].x, minX, maxX).toFixed(2)),
+        y: Number(clamp(startPoints[k].y, minY, maxY).toFixed(2)),
+        facingAngle: Math.PI / 2,
+        waypoints: [],
+      };
+    }
+
+    // Walk exactly `leaderTravelDist` along `track`, collecting intermediate corner points for Timeline waypoints
+    let remaining = leaderTravelDist;
+    let finalX = track[0].x;
+    let finalY = track[0].y;
+    let dirX = 0;
+    let dirY = 1;
+    const rawVisited: Point2D[] = [track[0]];
+
+    for (let i = 1; i < track.length; i++) {
+      const a = track[i - 1];
+      const b = track[i];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.0001) continue;
+
+      if (remaining <= segLen) {
+        const frac = remaining / segLen;
+        finalX = a.x + (b.x - a.x) * frac;
+        finalY = a.y + (b.y - a.y) * frac;
+        dirX = b.x - a.x;
+        dirY = b.y - a.y;
+        rawVisited.push({ x: finalX, y: finalY });
+        remaining = 0;
+        break;
+      } else {
+        remaining -= segLen;
+        finalX = b.x;
+        finalY = b.y;
+        dirX = b.x - a.x;
+        dirY = b.y - a.y;
+        rawVisited.push(b);
+      }
+    }
+
+    // Preserve the EXACT S-curve turns along `rawVisited` (no shortcut cutting!):
+    // Sample evenly every ~2.5 yds (up to 32 waypoints) while always keeping sharp turn corners!
+    const waypoints: Array<{ x: number; y: number; moveStyle: 'straight' }> = [];
+    if (rawVisited.length > 2) {
+      const inner = rawVisited.slice(1, -1);
+      const minGap = Math.max(2.0, leaderTravelDist / 32);
+      let lastKept = rawVisited[0];
+      for (let i = 0; i < inner.length; i++) {
+        const pt = inner[i];
+        const distFromLast = Math.hypot(pt.x - lastKept.x, pt.y - lastKept.y);
+        // Check if this point is a sharp turn corner (> 22° bend)
+        let isSharpTurn = false;
+        if (i + 1 < inner.length && distFromLast >= 1.0) {
+          const nextPt = inner[i + 1];
+          const v1x = pt.x - lastKept.x;
+          const v1y = pt.y - lastKept.y;
+          const v2x = nextPt.x - pt.x;
+          const v2y = nextPt.y - pt.y;
+          const m1 = Math.hypot(v1x, v1y);
+          const m2 = Math.hypot(v2x, v2y);
+          if (m1 > 0.1 && m2 > 0.1) {
+            const dot = (v1x * v2x + v1y * v2y) / (m1 * m2);
+            if (dot < 0.92) isSharpTurn = true;
+          }
+        }
+        if ((distFromLast >= minGap || isSharpTurn) && waypoints.length < 32) {
+          waypoints.push({
+            x: Number(clamp(pt.x, minX, maxX).toFixed(2)),
+            y: Number(clamp(pt.y, minY, maxY).toFixed(2)),
+            moveStyle: 'straight',
+          });
+          lastKept = pt;
+        }
+      }
+    }
+
+    const angle = Math.hypot(dirX, dirY) > 0.01 ? Math.atan2(dirY, dirX) : Math.PI / 2;
+    return {
+      id,
+      x: Number(clamp(finalX, minX, maxX).toFixed(2)),
+      y: Number(clamp(finalY, minY, maxY).toFixed(2)),
+      facingAngle: angle,
+      waypoints,
+    };
+  });
+}

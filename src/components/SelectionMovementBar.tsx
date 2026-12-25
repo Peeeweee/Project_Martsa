@@ -75,6 +75,7 @@ export const SelectionMovementBar: React.FC<Props> = ({
     performers,
     venue,
     selectedPerformerIds,
+    straightenSelectedLine,
     setPerformersMoveStyle,
     setPerformersAction,
     setPerformersTiming,
@@ -197,6 +198,39 @@ export const SelectionMovementBar: React.FC<Props> = ({
           >
             ▶ Preview
           </button>
+        )}
+
+        {selectedList.length >= 2 && (
+          <div
+            className="flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            title="Straighten selected players into an even Row, Column, or Line"
+          >
+            <button
+              type="button"
+              onClick={() => straightenSelectedLine('row')}
+              title="Straighten into a clean Horizontal Row"
+              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
+            >
+              — Row
+            </button>
+            <button
+              type="button"
+              onClick={() => straightenSelectedLine('col')}
+              title="Straighten into a clean Vertical Column"
+              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
+            >
+              | Col
+            </button>
+            <button
+              type="button"
+              onClick={() => straightenSelectedLine('auto')}
+              title="Straighten evenly along a Diagonal / Straight Line"
+              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
+            >
+              ⟋ Line
+            </button>
+          </div>
         )}
 
         <button
