@@ -1,5 +1,6 @@
 import { DEFAULT_VENUES, type FieldThemePalette } from '../data/themes';
 import { getBakedMarcherSprite } from '../three/MarcherSpriteBaker';
+import type { Stage3DProjector } from '../three/BandScene3D';
 import type {
   CameraAngleId,
   InstrumentDefinition,
@@ -24,6 +25,8 @@ export interface ViewportTransform {
   /** Vertical perspective tilt (0 = pure Top-Down Bird's Eye, 1 = classic 2.5D Stadium Bleachers) */
   orbitTilt?: number;
   venue: VenueConfig;
+  /** Optional True 3D Three.js projector/raycaster for 02 Stage 3D Stadium Mode */
+  stage3DProjector?: Stage3DProjector | null;
 }
 
 export interface ProjectedPoint {
@@ -146,6 +149,9 @@ export function projectPoint(
   fy: number,
   vp: ViewportTransform
 ): ProjectedPoint {
+  if (vp.stage3DProjector) {
+    return vp.stage3DProjector.project(fx, fy);
+  }
   const { baseUnit, tiltY, perspK, centerX, centerY, orbitYaw } = getCameraProjectionParams(vp);
   const { rx, ry } = fieldToCameraWorld(fx, fy, vp.venue, vp.cameraAngle, orbitYaw);
   const denom = Math.max(0.35, 1 - perspK * ry);
@@ -167,6 +173,9 @@ export function unprojectPoint(
   sy: number,
   vp: ViewportTransform
 ): { x: number; y: number } {
+  if (vp.stage3DProjector) {
+    return vp.stage3DProjector.unproject(sx, sy);
+  }
   const { baseUnit, tiltY, perspK, centerX, centerY, orbitYaw } = getCameraProjectionParams(vp);
   const dy = sy - centerY;
   const ryDenom = baseUnit * tiltY + dy * perspK;
@@ -1020,6 +1029,143 @@ export function drawPropObject(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(pr.label, labelX, labelY);
+}
+
+/**
+ * Draws crisp 2D HUD overlays (Name/Code pill, Avatar bubble, Facing Arrow, Absent Hole ring)
+ * directly over a real Three.js 3D marcher in True 3D `02 Stage` mode!
+ */
+export function drawPerformer3DOverlay(
+  ctx: CanvasRenderingContext2D,
+  p: Performer,
+  inst: InstrumentDefinition | undefined,
+  vp: ViewportTransform,
+  isSelected: boolean,
+  displayMode: NodeDisplayMode,
+  showFacingArrow: boolean,
+  avatarImg: HTMLImageElement | undefined,
+  placedLabels?: Array<{ x: number; y: number; w: number; h: number }>
+) {
+  const pt = projectPoint(p.x, p.y, vp);
+  const color = inst?.defaultColor ?? '#f59e0b';
+  const s = Math.max(0.62, Math.min(2.2, pt.scale / 11));
+  const x = pt.sx;
+  const y = pt.sy;
+
+  if (showFacingArrow) {
+    const visualAngle = p.facingAngle + getCameraYaw(vp.cameraAngle, vp.orbitYawDeg ?? 0);
+    const len = 18 * s;
+    const tipX = x + Math.cos(visualAngle) * len;
+    const tipY = y + Math.sin(visualAngle) * len * 0.65;
+    ctx.save();
+    ctx.strokeStyle = '#fde047';
+    ctx.fillStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+    const headAngle = Math.atan2(tipY - y, tipX - x);
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - Math.cos(headAngle - 0.5) * 6 * s, tipY - Math.sin(headAngle - 0.5) * 6 * s);
+    ctx.lineTo(tipX - Math.cos(headAngle + 0.5) * 6 * s, tipY - Math.sin(headAngle + 0.5) * 6 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (p.isAbsent) {
+    ctx.save();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.ellipse(x, y, 11 * s, 5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  if (displayMode === 'avatar') {
+    const r = Math.max(9, 10.5 * s);
+    const ay = y - 34 * s;
+    if (avatarImg && avatarImg.complete) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, ay, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(avatarImg, x - r, ay - r, r * 2, r * 2);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(x, ay, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${Math.max(7.5, r * 0.72)}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const initials = p.name
+        ? p.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+        : p.code.replace('-', '').slice(0, 3);
+      ctx.fillText(initials, x, ay + 0.5);
+    }
+    ctx.beginPath();
+    ctx.arc(x, ay, r, 0, Math.PI * 2);
+    ctx.strokeStyle = isSelected ? '#ffffff' : color;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+
+  if (displayMode === 'code' || displayMode === 'name' || (displayMode === 'avatar' && p.name)) {
+    const baseText = displayMode === 'code' ? p.code : p.name ? p.name : p.code;
+    const text = p.isStationary ? `🔒 ${baseText}` : baseText;
+    const fontSize = Math.max(8.5, Math.min(16, Math.round(9.5 * s)));
+    ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+    const padX = Math.max(4, Math.round(fontSize * 0.45));
+    const pillH = Math.max(12, Math.round(fontSize * 1.35));
+    const tw = ctx.measureText(text).width + padX * 2;
+    const ly = y + Math.max(8, 10 * s);
+
+    // Smart Google-Maps-style collision culling: never pile unreadable overlapping pills on top of each other!
+    // Selected players ALWAYS show; unselected overlapping labels appear automatically as you zoom in!
+    if (placedLabels && !isSelected) {
+      const collides = placedLabels.some(
+        (b) => Math.abs(x - b.x) < (tw + b.w) * 0.48 && Math.abs(ly - b.y) < (pillH + b.h) * 0.52
+      );
+      if (collides) return;
+    }
+    if (placedLabels) {
+      placedLabels.push({ x, y: ly, w: tw, h: pillH });
+    }
+
+    if (isSelected || p.isStationary) {
+      // Crisp high-contrast pill for Selected & Stationary Pit players
+      ctx.fillStyle = isSelected ? '#e5482b' : 'rgba(14, 116, 144, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(x - tw / 2, ly - pillH / 2, tw, pillH, Math.min(8, pillH / 2));
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, ly + 0.5);
+    } else {
+      // Clean, airy, zero-clutter outlined label directly on the turf (no heavy black blob!)
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(9, 10, 12, 0.82)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(text, x, ly + 0.5);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+      ctx.fillText(text, x, ly + 0.5);
+      ctx.restore();
+    }
+  }
 }
 
 /**
@@ -2165,7 +2311,8 @@ export function drawHoverPreviewLine(
   ctx: CanvasRenderingContext2D,
   previewIds: string[],
   performers: Performer[],
-  vp: ViewportTransform
+  vp: ViewportTransform,
+  elapsedSec = 0
 ) {
   if (previewIds.length === 0) return;
   const perfMap = new Map(performers.map((p) => [p.id, p]));
@@ -2177,10 +2324,20 @@ export function drawHoverPreviewLine(
   if (pts.length === 0) return;
 
   ctx.save();
-  // Bright neon cyan + white glowing connecting beam
+  // Animated glowing energy beam connecting the hovered Row / Column
   if (pts.length >= 2) {
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
-    ctx.lineWidth = 10;
+    const beamGrad = ctx.createLinearGradient(
+      pts[0].sx,
+      pts[0].sy,
+      pts[pts.length - 1].sx,
+      pts[pts.length - 1].sy
+    );
+    beamGrad.addColorStop(0, 'rgba(229, 72, 43, 0.72)');
+    beamGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.78)');
+    beamGrad.addColorStop(1, 'rgba(16, 185, 129, 0.78)');
+
+    ctx.strokeStyle = beamGrad;
+    ctx.lineWidth = 9;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -2188,9 +2345,11 @@ export function drawHoverPreviewLine(
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
     ctx.stroke();
 
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.8;
-    ctx.setLineDash([7, 5]);
+    // Smooth flowing light dashes gliding along the row/column!
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 8]);
+    ctx.lineDashOffset = -elapsedSec * 46;
     ctx.beginPath();
     ctx.moveTo(pts[0].sx, pts[0].sy);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
@@ -2198,17 +2357,47 @@ export function drawHoverPreviewLine(
     ctx.setLineDash([]);
   }
 
-  // Bright cyan + white spotlight ring around every player in the hovered range
-  for (const pt of pts) {
-    const rx = Math.max(13, pt.scale * 1.55);
-    const ry = vp.viewMode === 'stadium-25d' ? rx * 0.55 : rx;
+  // Cascading animated ripple wave + crisp order numbers (1, 2, 3...) along the hovered line!
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i];
+    const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 5.2 - i * 0.55);
+    const rx = Math.max(12, pt.scale * 1.45) * (0.94 + wave * 0.22);
+    const ry = vp.viewMode === 'stadium-25d' ? rx * 0.5 : rx;
+
+    // Outer expanding sonar ripple
+    const rippleT = ((elapsedSec * 1.35 - i * 0.14) % 1 + 1) % 1;
+    const rippleRx = rx * (1 + rippleT * 0.65);
+    const rippleRy = ry * (1 + rippleT * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(pt.sx, pt.sy, rippleRx, rippleRy, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${((1 - rippleT) * 0.65).toFixed(2)})`;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Core luminous ring
     ctx.beginPath();
     ctx.ellipse(pt.sx, pt.sy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(34, 211, 238, 0.35)';
+    ctx.fillStyle = i === 0 ? 'rgba(229, 72, 43, 0.32)' : 'rgba(34, 211, 238, 0.28)';
     ctx.fill();
-    ctx.strokeStyle = '#22d3ee';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = i === 0 ? '#f06449' : '#38bdf8';
+    ctx.lineWidth = 2.6;
     ctx.stroke();
+
+    // Crisp sequence number badge (1, 2, 3...)
+    const bx = pt.sx;
+    const by = pt.sy - Math.max(22, pt.scale * 2.2);
+    ctx.fillStyle = i === 0 ? '#e5482b' : '#0284c7';
+    ctx.beginPath();
+    ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 8.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), bx, by + 0.5);
   }
 
   // Clear floating "START → END (N PLAYERS)" badge above the end player
@@ -2361,70 +2550,88 @@ export function computeSelectionTransformBox(
 }
 
 /**
- * Renders the interactive On-Canvas Transform Box (dashed cyan frame, top circular
- * Drag-to-Rotate handle, and 4 corner Resize/Spacing handles + live angle/scale readout!).
+ * Renders a sleek, box-free 3D-native group selection indicator:
+ * - Warm Brass Vermilion luminous ground rings under every selected performer
+ * - Subtle translucent turf tether linking the group along the grass (ZERO clunky 2D box!)
+ * - Minimal floating `↻` Rotate knob + discreet corner stretch pips for instant rotation/spacing!
  */
 export function drawSelectionTransformBox(
   ctx: CanvasRenderingContext2D,
   box: SelectionTransformBox,
-  liveReadout?: string | null
+  liveReadout?: string | null,
+  selectedPerformers?: Performer[],
+  vp?: ViewportTransform
 ) {
   ctx.save();
-  // Dashed cyan bounding box
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([6, 4]);
-  ctx.strokeRect(box.minX, box.minY, box.maxX - box.minX, box.maxY - box.minY);
-  ctx.setLineDash([]);
 
-  // Stem line to Rotate Handle
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(box.centerX, box.minY);
-  ctx.lineTo(box.rotateHandle.x, box.rotateHandle.y);
-  ctx.stroke();
+  // 1. Sleek ground-level luminous selection rings + subtle turf tether (NO ugly dashed box!)
+  if (selectedPerformers && vp && selectedPerformers.length > 0) {
+    const pts = selectedPerformers.map((p) => projectPoint(p.x, p.y, vp));
 
-  // Top Circular Rotate Handle (↻)
-  ctx.fillStyle = '#0284c7';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2;
+    if (pts.length >= 2) {
+      ctx.strokeStyle = 'rgba(240, 100, 73, 0.42)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].sx, pts[0].sy);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
+      ctx.stroke();
+    }
+
+    for (const pt of pts) {
+      const rx = Math.max(11, pt.scale * 1.25);
+      const ry = vp.viewMode === 'stadium-25d' ? rx * 0.48 : rx;
+      ctx.beginPath();
+      ctx.ellipse(pt.sx, pt.sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(240, 100, 73, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = '#f06449';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+  }
+
+  // 2. Minimal floating Rotate Handle (↻) cleanly above the group (no stem line, no box!)
+  ctx.fillStyle = 'rgba(17, 19, 23, 0.88)';
+  ctx.strokeStyle = '#f06449';
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(box.rotateHandle.x, box.rotateHandle.y, 9, 0, Math.PI * 2);
+  ctx.arc(box.rotateHandle.x, box.rotateHandle.y, 10, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 10px sans-serif';
+  ctx.font = '800 10.5px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('↻', box.rotateHandle.x, box.rotateHandle.y + 0.5);
 
-  // 4 Corner Stretch / Spacing Handles
+  // 3. Discreet 4px corner stretch pips (subtle dots instead of bulky squares, keeping corner-stretch active!)
   for (const c of box.corners) {
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#0284c7';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.strokeStyle = 'rgba(240, 100, 73, 0.85)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(c.x - 5, c.y - 5, 10, 10, 3);
+    ctx.arc(c.x, c.y, 3.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
   // Live Angle / Scale Readout Pill while actively transforming!
   if (liveReadout) {
-    ctx.font = '800 10.5px ui-monospace, SFMono-Regular, monospace';
+    ctx.font = '800 10.5px "JetBrains Mono", ui-monospace, monospace';
     const tw = ctx.measureText(liveReadout).width + 14;
     const rx = box.rotateHandle.x + 16;
     const ry = box.rotateHandle.y - 10;
-    ctx.fillStyle = '#09090b';
-    ctx.strokeStyle = '#38bdf8';
+    ctx.fillStyle = 'rgba(17, 19, 23, 0.92)';
+    ctx.strokeStyle = '#f06449';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(rx, ry, tw, 20, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(liveReadout, rx + 7, ry + 10.5);
