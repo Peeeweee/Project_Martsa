@@ -711,7 +711,7 @@ export class BandScene3D {
     uniformColors: UniformColors
   ) {
     const sig = `${uniformColors.jacket}:${uniformColors.trousers}:${uniformColors.plume}:${uniformColors.bib}:${uniformColors.flag}|${performers
-      .map((p) => `${p.id}:${p.instrumentId}:${p.isStationary ? 1 : 0}`)
+      .map((p) => `${p.id}:${p.instrumentId}:${p.isStationary ? 1 : 0}:${p.gender ?? ''}`)
       .join(',')}`;
     if (this.rigSignature === sig) return;
     this.rigSignature = sig;
@@ -721,7 +721,7 @@ export class BandScene3D {
 
     for (const p of performers) {
       const inst = instMap.get(p.instrumentId);
-      const rig = createMarcherRig(inst, uniformColors, Boolean(p.isStationary));
+      const rig = createMarcherRig(inst, uniformColors, Boolean(p.isStationary), p.gender);
       this.rigs.set(p.id, rig);
       this.performersGroup.add(rig.root);
     }
