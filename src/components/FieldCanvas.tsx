@@ -229,6 +229,8 @@ export const FieldCanvas: React.FC = () => {
   const [transformReadout, setTransformReadout] = useState<string | null>(null);
   const [inspectedMarker, setInspectedMarker] = useState<InteractiveFieldMarker | null>(null);
   const [showHealthModal, setShowHealthModal] = useState(false);
+  const [showStepHeatmap, setShowStepHeatmap] = useState(false);
+  const [soloSectionMode, setSoloSectionMode] = useState(false);
 
   // Universal Pro Keyboard Shortcuts on 02 Stage:
   // Arrow keys nudge selected players by 0.5 steps (Shift+Arrow = 2.0 steps), Esc clears selection, L toggles Pit Lock!
@@ -644,6 +646,33 @@ export const FieldCanvas: React.FC = () => {
         }
       }
 
+      // 5a-2. Live Step-Size Heatmap Overlay (Emerald = 8-to-5 easy, Amber = 6-to-5 brisk, Vermilion = Sprint!)
+      if (showStepHeatmap && !isAnimating && !previewOverride && previousSet) {
+        const prevMap = new Map(previousSet.performers.map((sp) => [sp.id, sp]));
+        const counts = Math.max(1, activeSet?.counts || 8);
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (const p of framePerformers) {
+          const prev = prevMap.get(p.id);
+          if (!prev) continue;
+          const distYds = Math.hypot(p.x - prev.x, p.y - prev.y);
+          if (distYds < 0.35) continue;
+          const ydsPerStep = distYds / counts;
+          const xTo5 = 5 / Math.max(0.01, ydsPerStep);
+          const color =
+            xTo5 >= 7.5 ? 'rgba(16, 185, 129, 0.85)' : xTo5 >= 5.5 ? 'rgba(245, 158, 11, 0.9)' : 'rgba(229, 72, 43, 0.95)';
+          const p0 = projectPoint(prev.x, prev.y, vp);
+          const p1 = projectPoint(p.x, p.y, vp);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = xTo5 < 5.5 ? 3.2 : 2.2;
+          ctx.beginPath();
+          ctx.moveTo(p0.sx, p0.sy);
+          ctx.lineTo(p1.sx, p1.sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // 5b. Animated Ground Movement Arrows below selected performers (Systematic 90° vs Direct)
       if (!isAnimating && !previewOverride && selectedPerformerIds.length > 0) {
         const selSet = new Set(selectedPerformerIds);
@@ -706,10 +735,17 @@ export const FieldCanvas: React.FC = () => {
           const p = item.data;
           const avatarImg = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
           const isHovered = hoveredSet.has(p.id);
+          const instCat = instMap.get(p.instrumentId)?.category;
+          const isDimmedBySolo =
+            soloSectionMode &&
+            activeQuickSection !== 'all' &&
+            instCat !== activeQuickSection;
           ctx.save();
-          // Dim non-hovered players while hovering a Select Line choice so the target line POPS!
+          // Dim non-hovered players while hovering a Select Line choice OR non-solo sections in Solo Spotlight!
           if (isHoveringLine && !isHovered) {
             ctx.globalAlpha = 0.25;
+          } else if (isDimmedBySolo) {
+            ctx.globalAlpha = 0.16;
           }
           drawPerformerSprite(
             ctx,
@@ -2032,21 +2068,29 @@ export const FieldCanvas: React.FC = () => {
             )
           )}
 
-          {/* Section Quick-Select Chips Strip (Top-Right inside canvas, 1-tap section targeting!) */}
+          {/* Section Quick-Select Chips Strip (Top-Right inside canvas, with Solo Spotlight!) */}
           {presentSections.length > 0 && (
             <div
-              className="hidden lg:flex items-center gap-1 absolute top-4 right-4 z-20 p-1 rounded-full border shadow-md backdrop-blur-md select-none"
-              style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderColor: 'var(--border-strong)',
-              }}
+              className="glass-panel hidden lg:flex items-center gap-1 absolute top-4 right-4 z-20 p-1 rounded-xl select-none"
             >
+              <button
+                onClick={() => setSoloSectionMode((v) => !v)}
+                title="Section Solo / Spotlight: dims all other sections so you can clean one section at a time!"
+                className="px-2 py-1 rounded-lg text-[10px] font-mono-meta font-bold cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: soloSectionMode ? 'var(--accent-color)' : 'transparent',
+                  color: soloSectionMode ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                SOLO
+              </button>
+              <span className="w-px h-3.5" style={{ backgroundColor: 'var(--border-color)' }} />
               <button
                 onClick={() => {
                   setActiveQuickSection('all');
                   selectByCategory('all');
                 }}
-                className="px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
                 style={{
                   backgroundColor:
                     activeQuickSection === 'all' && selectedPerformerIds.length === 0
@@ -2133,13 +2177,9 @@ export const FieldCanvas: React.FC = () => {
             </div>
           )}
 
-          {/* Centered Floating Minimal Action Pill (Always includes 1-click Undo/Redo!) */}
+          {/* Centered Floating Minimal Action Pill (Frosted Hardware Glass!) */}
           <div
-            className="absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1.5 rounded-full border-2 shadow-lg select-none"
-            style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
-            }}
+            className="glass-panel absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-2xl select-none"
           >
             <button
               onClick={undo}
@@ -2191,7 +2231,7 @@ export const FieldCanvas: React.FC = () => {
             <button
               onClick={toggleGhostOnionSkin}
               title="Ghost Onion-Skin: shows translucent silhouettes of Previous Set (cyan) & Next Set (violet) for easy alignment!"
-              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 rounded-xl text-xs font-medium flex items-center gap-1 cursor-pointer"
               style={{
                 backgroundColor: showGhostOnionSkin ? '#0284c7' : 'transparent',
                 color: showGhostOnionSkin ? '#ffffff' : 'var(--text-secondary)',
@@ -2199,6 +2239,19 @@ export const FieldCanvas: React.FC = () => {
             >
               <Ghost className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Ghost</span>
+            </button>
+
+            <button
+              onClick={() => setShowStepHeatmap((v) => !v)}
+              title="Step-Size Heatmap: color-codes every transition path Emerald (8-to-5 easy), Amber (6-to-5 brisk), or Vermilion (sprint!)"
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: showStepHeatmap ? 'var(--accent-color)' : 'transparent',
+                color: showStepHeatmap ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showStepHeatmap ? '#ffffff' : '#e5482b' }} />
+              <span className="hidden sm:inline">Heatmap</span>
             </button>
 
             <button
