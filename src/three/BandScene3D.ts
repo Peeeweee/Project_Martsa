@@ -14,6 +14,8 @@ import {
   type MarcherRigHandle,
 } from './MarcherRig';
 
+export type LightingMood = 'golden' | 'midday' | 'night';
+
 export interface ProjectedLabel {
   id: string;
   text: string;
@@ -134,7 +136,9 @@ export class BandScene3D {
   private rigs = new Map<string, MarcherRigHandle>();
   private rigSignature = '';
   private fieldSignature = '';
-  private lastSunlight: boolean | null = null;
+  private lastLightingKey = '';
+  private smoothCamPos = new THREE.Vector3();
+  private camInitialized = false;
 
   private nextSpotBeam: THREE.Mesh;
   private nextSpotRing: THREE.Mesh;
@@ -230,12 +234,23 @@ export class BandScene3D {
     }
   }
 
-  private syncLighting(sunlightMode: boolean, venue: VenueConfig) {
-    if (this.lastSunlight === sunlightMode) return;
-    this.lastSunlight = sunlightMode;
+  private syncLighting(mood: LightingMood, venue: VenueConfig) {
+    const key = `${mood}:${venue.width}:${venue.height}`;
+    if (this.lastLightingKey === key) return;
+    this.lastLightingKey = key;
     this.sunLight.target.position.set(venue.width / 2, 0, venue.height / 2);
 
-    if (sunlightMode) {
+    if (mood === 'golden') {
+      // Dramatic Golden Hour Sunset Stadium Atmosphere!
+      this.scene.background = new THREE.Color('#d97757');
+      this.scene.fog = new THREE.Fog('#e69a73', 90, 270);
+      this.hemiLight.color.set('#fde68a');
+      this.hemiLight.groundColor.set('#14532d');
+      this.hemiLight.intensity = 0.95;
+      this.sunLight.color.set('#fed7aa');
+      this.sunLight.intensity = 1.85;
+      this.sunLight.position.set(venue.width + 26, 20, venue.height * 0.35);
+    } else if (mood === 'midday') {
       this.scene.background = new THREE.Color('#7dd3fc');
       this.scene.fog = new THREE.Fog('#bae6fd', 95, 280);
       this.hemiLight.color.set('#e0f2fe');
@@ -243,14 +258,17 @@ export class BandScene3D {
       this.hemiLight.intensity = 1.05;
       this.sunLight.color.set('#fffbeb');
       this.sunLight.intensity = 1.65;
+      this.sunLight.position.set(45, 58, 42);
     } else {
-      this.scene.background = new THREE.Color('#0f172a');
-      this.scene.fog = new THREE.Fog('#0f172a', 85, 250);
+      // Friday Night Stadium Lights!
+      this.scene.background = new THREE.Color('#090d16');
+      this.scene.fog = new THREE.Fog('#0b1120', 85, 250);
       this.hemiLight.color.set('#93c5fd');
       this.hemiLight.groundColor.set('#0f291e');
       this.hemiLight.intensity = 0.72;
       this.sunLight.color.set('#fef3c7');
-      this.sunLight.intensity = 1.35;
+      this.sunLight.intensity = 1.4;
+      this.sunLight.position.set(45, 58, 42);
     }
   }
 
@@ -452,7 +470,7 @@ export class BandScene3D {
     } = opts;
 
     this.resize(width, height);
-    this.syncLighting(sunlightMode, venue);
+    this.syncLighting(sunlightMode ? 'midday' : 'night', venue);
     this.syncFieldAndStadium(venue, fieldTheme, sunlightMode);
     this.syncPerformers(allPerformers, instMap, uniformColors);
 
@@ -565,7 +583,8 @@ export class BandScene3D {
     elapsedSec: number;
     bpm: number;
     isMoving: boolean;
-    sunlightMode?: boolean;
+    lightingMood?: LightingMood;
+    orbitYawDeg?: number;
   }) {
     const {
       width,
@@ -579,12 +598,13 @@ export class BandScene3D {
       elapsedSec,
       bpm,
       isMoving,
-      sunlightMode = true,
+      lightingMood = 'golden',
+      orbitYawDeg = 0,
     } = opts;
 
     this.resize(width, height);
-    this.syncLighting(sunlightMode, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, sunlightMode);
+    this.syncLighting(lightingMood, venue);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night');
     this.syncPerformers(performers, instMap, uniformColors);
     this.beaconGroup.visible = false;
 
@@ -592,21 +612,39 @@ export class BandScene3D {
     const cz = venue.height / 2;
     this.camera.fov = 44;
 
+    const targetPos = new THREE.Vector3();
     if (cameraAngle === 'top-down') {
-      this.camera.position.set(cx, Math.max(venue.width, venue.height) * 0.92, cz + 0.01);
+      targetPos.set(cx, Math.max(venue.width, venue.height) * 0.92, cz + 0.01);
     } else if (cameraAngle === 'high-bleachers') {
-      this.camera.position.set(cx, 38, venue.height + 44);
+      targetPos.set(cx, 38, venue.height + 44);
     } else if (cameraAngle === 'back-field') {
-      this.camera.position.set(cx, 24, -36);
+      targetPos.set(cx, 24, -36);
     } else if (cameraAngle === 'left-sideline') {
-      this.camera.position.set(-34, 20, cz + 14);
+      targetPos.set(-34, 20, cz + 14);
     } else if (cameraAngle === 'right-sideline') {
-      this.camera.position.set(venue.width + 34, 20, cz + 14);
+      targetPos.set(venue.width + 34, 20, cz + 14);
     } else {
-      // front-press (Classic Pyware Press Box 3D Real View!)
-      this.camera.position.set(cx, 24, venue.height + 38);
+      targetPos.set(cx, 24, venue.height + 38);
     }
 
+    // Apply optional live 3D orbit offset around field center!
+    if (Math.abs(orbitYawDeg) > 0.1 && cameraAngle !== 'top-down') {
+      const rad = (orbitYawDeg * Math.PI) / 180;
+      const dx = targetPos.x - cx;
+      const dz = targetPos.z - cz;
+      targetPos.x = cx + dx * Math.cos(rad) - dz * Math.sin(rad);
+      targetPos.z = cz + dx * Math.sin(rad) + dz * Math.cos(rad);
+    }
+
+    // Smooth damped 3D camera swoop between angles!
+    if (!this.camInitialized || this.smoothCamPos.distanceTo(targetPos) > 140) {
+      this.smoothCamPos.copy(targetPos);
+      this.camInitialized = true;
+    } else {
+      this.smoothCamPos.lerp(targetPos, 0.16);
+    }
+
+    this.camera.position.copy(this.smoothCamPos);
     this.camera.lookAt(cx, 0.8, cz);
     this.camera.updateProjectionMatrix();
 
