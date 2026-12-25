@@ -41,6 +41,7 @@ export const TopBar: React.FC = () => {
     setCustomVenueSize,
     updateVenueMarkers,
     updateVenueExtraSpace,
+    updateVenueTarp,
     uniformColors,
     setUniformColors,
     uiTheme,
@@ -552,6 +553,78 @@ export const TopBar: React.FC = () => {
                     </div>
                   );
                 })()}
+
+                {/* Custom Floor Tarp / School Court Logo Upload (OpenMarch / Pyware Indoor style!) */}
+                <div
+                  className="mt-3 p-3.5 rounded-2xl border space-y-2"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <div className="text-xs font-extrabold">
+                        Custom Floor Tarp / School Court Logo
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        Overlay your real indoor tarp design or school gym logo right onto the field.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label
+                        className="px-3 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-85"
+                        style={{
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-strong)',
+                        }}
+                      >
+                        <span>{venue.tarpImageUrl ? 'Replace Image' : '+ Upload Tarp / Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                updateVenueTarp({
+                                  tarpImageUrl: reader.result,
+                                  tarpOpacity: venue.tarpOpacity ?? 0.55,
+                                });
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {venue.tarpImageUrl && (
+                        <button
+                          onClick={() => updateVenueTarp({ tarpImageUrl: undefined })}
+                          className="px-2.5 py-1 rounded-full border text-[11px] font-bold text-rose-500 border-rose-500/40 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {venue.tarpImageUrl && (
+                    <label className="flex items-center gap-3 text-[11px] pt-1">
+                      <span className="font-bold shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                        Tarp Opacity ({Math.round((venue.tarpOpacity ?? 0.55) * 100)}%)
+                      </span>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={1}
+                        step={0.05}
+                        value={venue.tarpOpacity ?? 0.55}
+                        onChange={(e) => updateVenueTarp({ tarpOpacity: Number(e.target.value) })}
+                        className="flex-1 accent-sky-500 cursor-pointer"
+                      />
+                    </label>
+                  )}
+                </div>
                 </div>
               </div>
 
