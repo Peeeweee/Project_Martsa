@@ -239,7 +239,7 @@ export function drawFirstPerson3DPOV(
       ctx.textBaseline = 'middle';
       ctx.fillText(hud, width / 2, 24);
     }
-    return;
+    return labels;
   }
 
   // === FALLBACK (Only if WebGL is unavailable on device) ===
