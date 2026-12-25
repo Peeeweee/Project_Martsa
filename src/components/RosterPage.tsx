@@ -82,9 +82,11 @@ type PendingRosterChange =
       templateBadge: string;
     };
 
-export const RosterPage: React.FC = () => {
+export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStartNewDrill }) => {
   const {
     showName,
+    bandName,
+    setBandName,
     activeDrillPurpose,
     activeDrillVenueName,
     activeDrillDate,
@@ -105,6 +107,7 @@ export const RosterPage: React.FC = () => {
     deleteProp,
     placeStationaryPerformersInZone,
     arrangePitSectionLayout,
+    createNewDrill,
     setActiveStep,
   } = useBandStore();
 
@@ -113,6 +116,7 @@ export const RosterPage: React.FC = () => {
 
   const [activeFilter, setActiveFilter] = useState<SectionCategory | 'all'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showNewDrillWarn, setShowNewDrillWarn] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [pendingRosterChange, setPendingRosterChange] = useState<PendingRosterChange | null>(null);
 
@@ -412,6 +416,24 @@ export const RosterPage: React.FC = () => {
                 <span>{summary.support} PROPS &amp; LEAD</span>
               </div>
 
+              {bandName && (
+                <div className="pt-0.5">
+                  <button
+                    onClick={handleOpenEditDetails}
+                    title="Your Marching Band Name — click to edit details"
+                    className="band-crest-badge inline-flex items-center gap-2 px-3.5 py-1 rounded-full border cursor-pointer transition-transform hover:scale-[1.01]"
+                  >
+                    <span className="relative flex h-2 w-2 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E5482B] opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E5482B]" />
+                    </span>
+                    <span className="band-crest-text font-display text-sm sm:text-base font-extrabold tracking-tight">
+                      {bandName}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {!isRenamingShow ? (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2.5 flex-wrap">
@@ -534,6 +556,20 @@ export const RosterPage: React.FC = () => {
                   Total Players
                 </span>
               </div>
+
+              <button
+                onClick={() => setShowNewDrillWarn(true)}
+                title="Save current drill and start a brand-new Band Drill from scratch"
+                className="btn-tactile px-4 py-3 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer border"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  borderColor: 'var(--border-color)',
+                }}
+              >
+                <Plus className="w-3.5 h-3.5 text-[#E5482B]" />
+                <span>New Drill</span>
+              </button>
 
               <button
                 onClick={() => setActiveStep('stage')}
@@ -1913,6 +1949,68 @@ export const RosterPage: React.FC = () => {
                 }}
               >
                 Save Drill Details
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === NEW DRILL WARNING NOTIFIER CARD === */}
+      {showNewDrillWarn && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/18 backdrop-blur-sm"
+          onClick={() => setShowNewDrillWarn(false)}
+        >
+          <div
+            className="spring-pop glass-panel w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl"
+            style={{ color: 'var(--text-primary)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0 text-amber-500">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-mono-meta text-[10px] font-bold uppercase tracking-widest text-amber-500">
+                  CONFIRM NEW BAND DRILL
+                </div>
+                <h3 className="font-display font-bold text-base">
+                  Start a brand-new Band Drill?
+                </h3>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Your current show <strong style={{ color: 'var(--text-primary)' }}>&ldquo;{showName}&rdquo;</strong> ({sets.length}{' '}
+                  {sets.length === 1 ? 'set' : 'sets'}, {performers.length} players) will be{' '}
+                  <strong>safely auto-saved</strong> to your Drills Library before opening a fresh Drill Blueprint.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                onClick={() => setShowNewDrillWarn(false)}
+                className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer hover:opacity-80"
+                style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-card)' }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  saveCurrentDrillToLibrary();
+                  setBandName('');
+                  createNewDrill({
+                    name: '',
+                    purpose: 'competition',
+                    venueName: '',
+                    eventDate: '',
+                    notes: '',
+                  });
+                  setShowNewDrillWarn(false);
+                  if (onStartNewDrill) onStartNewDrill();
+                }}
+                className="btn-tactile px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer"
+                style={{ backgroundColor: 'var(--accent-color)', color: '#ffffff' }}
+              >
+                Save Current &amp; Start New →
               </button>
             </div>
           </div>
