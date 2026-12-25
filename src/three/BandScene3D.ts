@@ -5,6 +5,8 @@ import type {
   FieldThemeId,
   InstrumentDefinition,
   Performer,
+  PropObject,
+  SectionCategory,
   UniformColors,
   VenueConfig,
 } from '../types/band';
@@ -16,6 +18,11 @@ import {
 
 export type LightingMood = 'golden' | 'midday' | 'night';
 
+export interface Stage3DProjector {
+  project: (wx: number, wy: number) => { sx: number; sy: number; scale: number };
+  unproject: (sx: number, sy: number) => { x: number; y: number };
+}
+
 export interface ProjectedLabel {
   id: string;
   text: string;
@@ -26,70 +33,161 @@ export interface ProjectedLabel {
 }
 
 /**
- * Generates a crisp high-resolution 2D CanvasTexture for the 3D field floor:
- * mowed turf stripes (or asphalt/gym court), major/minor yard lines, hashes, and sidelines.
+ * Generates a crisp high-resolution 2D CanvasTexture covering the FULL arena
+ * (main field + Extra Competition Space: Front Pit, Back Backdrop, Left/Right Wings),
+ * rendering 100% of 2D marker & grid settings: horizontal/vertical grid lines,
+ * Side Markers (5..45), Mid-Markers (15/25/35/45), Front Marker Position (inside/on-zero/outside),
+ * Hashes, Center Mark, Zone Labels, and Custom Floor Tarp / School Logo!
  */
-function buildFieldTexture(venue: VenueConfig, fieldTheme: FieldThemeId, sunlightMode: boolean): THREE.CanvasTexture {
+function buildFieldTexture(
+  venue: VenueConfig,
+  fieldTheme: FieldThemeId,
+  sunlightMode: boolean,
+  tarpImg?: HTMLImageElement | null
+): { tex: THREE.CanvasTexture; totalW: number; totalH: number; offsetX: number; offsetZ: number } {
+  const extra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
+  const padL = Math.max(4, extra.left);
+  const padR = Math.max(4, extra.right);
+  const padB = Math.max(4, extra.back);
+  const padF = Math.max(6, extra.front);
+
+  const totalW = venue.width + padL + padR;
+  const totalH = venue.height + padB + padF;
   const texW = 2048;
-  const texH = 1024;
+  const texH = Math.max(768, Math.min(2048, Math.round((totalH / totalW) * texW)));
+
   const c = document.createElement('canvas');
   c.width = texW;
   c.height = texH;
   const ctx = c.getContext('2d')!;
   const theme = FIELD_THEMES[fieldTheme] ?? FIELD_THEMES['turf-green'];
+  const markers = venue.markers;
 
-  // Base surface + mowed 5-yard stripes
-  const baseA = sunlightMode ? '#16a34a' : theme.surface;
-  const baseB = sunlightMode ? '#15803d' : theme.surfaceAlt;
+  const toX = (wx: number) => ((wx + padL) / totalW) * texW;
+  const toY = (wy: number) => ((wy + padB) / totalH) * texH;
+
+  // 1. Outer Apron Background
+  ctx.fillStyle = sunlightMode ? '#14532d' : theme.outsideBg;
+  ctx.fillRect(0, 0, texW, texH);
+
+  // 2. Extra Competition Space Dashed Zones (Front Pit, Back Backdrop, Left/Right Wings)
+  const drawExtraZone = (x1: number, y1: number, x2: number, y2: number, label: string) => {
+    const px1 = toX(x1);
+    const py1 = toY(y1);
+    const px2 = toX(x2);
+    const py2 = toY(y2);
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fillRect(px1, py1, px2 - px1, py2 - py1);
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 10]);
+    ctx.strokeRect(px1, py1, px2 - px1, py2 - py1);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,255,255,0.58)';
+    ctx.font = '700 20px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, (px1 + px2) / 2, (py1 + py2) / 2);
+  };
+
+  if (extra.front > 0) {
+    drawExtraZone(0, venue.height, venue.width, venue.height + extra.front, 'FRONT PIT · STATIONARY MARIMBA / TABLE LYRE ZONE');
+  }
+  if (extra.back > 0) {
+    drawExtraZone(0, -extra.back, venue.width, 0, 'BACKDROP & STAGING SPACE');
+  }
+  if (extra.left > 0) {
+    drawExtraZone(-extra.left, 0, 0, venue.height, 'LEFT WING');
+  }
+  if (extra.right > 0) {
+    drawExtraZone(venue.width, 0, venue.width + extra.right, venue.height, 'RIGHT WING');
+  }
+
+  // 3. Main Playable Field Surface + Mowed Stripes
+  const fx0 = toX(0);
+  const fy0 = toY(0);
+  const fw = toX(venue.width) - fx0;
+  const fh = toY(venue.height) - fy0;
+  const baseA = sunlightMode ? '#1e7a3d' : theme.surface;
+  const baseB = sunlightMode ? '#186a34' : theme.surfaceAlt;
   const cols = Math.max(8, Math.round(venue.width / 5));
-  const stripeW = texW / cols;
+  const stripeW = fw / cols;
   for (let i = 0; i < cols; i++) {
     ctx.fillStyle = i % 2 === 0 ? baseA : baseB;
-    ctx.fillRect(i * stripeW, 0, stripeW + 1, texH);
+    ctx.fillRect(fx0 + i * stripeW, fy0, stripeW + 1, fh);
   }
 
-  // Subtle turf grain
-  ctx.fillStyle = 'rgba(255,255,255,0.025)';
-  for (let i = 0; i < 600; i++) {
-    ctx.fillRect((i * 197) % texW, (i * 353) % texH, 3, 2);
+  // 3b. Custom Floor Tarp / School Court Logo Overlay!
+  if (tarpImg && tarpImg.complete && tarpImg.naturalWidth > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.15, Math.min(1, venue.tarpOpacity ?? 0.55));
+    ctx.drawImage(tarpImg, fx0, fy0, fw, fh);
+    ctx.restore();
   }
 
-  const toX = (wx: number) => (wx / venue.width) * texW;
-  const toY = (wy: number) => (wy / venue.height) * texH;
+  // 4. Horizontal & Vertical Precision Grid Lines (`markers.showGrid` & `markers.gridStep`)
+  const step = Math.max(2, markers?.gridStep || 5);
+  if (markers?.showGrid !== false) {
+    // Horizontal lines (front-to-back steps!)
+    for (let gy = step; gy < venue.height; gy += step) {
+      const isMajorY = gy % 10 === 0;
+      ctx.strokeStyle = isMajorY ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.11)';
+      ctx.lineWidth = isMajorY ? 2.2 : 1.4;
+      ctx.beginPath();
+      ctx.moveTo(fx0, toY(gy));
+      ctx.lineTo(fx0 + fw, toY(gy));
+      ctx.stroke();
+    }
+  }
 
-  // Yard lines every 5 yards
-  for (let gx = 0; gx <= venue.width; gx += 5) {
+  // Vertical yard lines every `step` yards
+  for (let gx = 0; gx <= venue.width; gx += step) {
     const isMajor = gx % 10 === 0;
-    ctx.strokeStyle = isMajor ? 'rgba(255,255,255,0.82)' : 'rgba(250,204,21,0.48)';
-    ctx.lineWidth = isMajor ? 4 : 2;
+    ctx.strokeStyle = isMajor ? 'rgba(255,255,255,0.85)' : 'rgba(250,204,21,0.52)';
+    ctx.lineWidth = isMajor ? 3.8 : 2.2;
     if (!isMajor) ctx.setLineDash([12, 10]);
     else ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.moveTo(toX(gx), 0);
-    ctx.lineTo(toX(gx), texH);
+    ctx.moveTo(toX(gx), fy0);
+    ctx.lineTo(toX(gx), fy0 + fh);
     ctx.stroke();
   }
   ctx.setLineDash([]);
 
-  // Outer sidelines
-  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, texW - 6, texH - 6);
+  // 5. Crisp Outer Sidelines
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(fx0, fy0, fw, fh);
 
-  // Front & Back Hashes
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([16, 16]);
-  for (const frac of [0.35, 0.65]) {
+  // 6. Front & Back Hashes (`markers.showHashes`)
+  if (markers?.showHashes !== false) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 14]);
+    for (const frac of [0.35, 0.65]) {
+      ctx.beginPath();
+      ctx.moveTo(fx0, toY(venue.height * frac));
+      ctx.lineTo(fx0 + fw, toY(venue.height * frac));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // 7. Center 50-Yard Mark (`markers.showCenterMark`)
+  if (markers?.showCenterMark !== false) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 4;
+    const cxPx = toX(venue.width / 2);
+    const cyPx = toY(venue.height / 2);
     ctx.beginPath();
-    ctx.moveTo(0, toY(venue.height * frac));
-    ctx.lineTo(texW, toY(venue.height * frac));
+    ctx.moveTo(cxPx - 16, cyPx);
+    ctx.lineTo(cxPx + 16, cyPx);
+    ctx.moveTo(cxPx, cyPx - 16);
+    ctx.lineTo(cxPx, cyPx + 16);
     ctx.stroke();
   }
-  ctx.setLineDash([]);
 
-  // Crisp painted yard numbers along front & back sidelines
-  const markers = venue.markers;
+  // 8. Front & Back Yard Numbers + Mid-Markers (15/25/35/45) respecting `frontMarkerPosition`!
   const frontMax = Math.max(20, Math.min(100, markers?.frontMarkerMax ?? 50));
   const markerCount = Math.max(1, Math.min(21, Math.round(frontMax / 10) * 2 - 1));
   const startX = venue.type === 'football' ? 10 : 0;
@@ -97,22 +195,80 @@ function buildFieldTexture(venue: VenueConfig, fieldTheme: FieldThemeId, sunligh
   const playableW = endX - startX;
   const intervals = markerCount + 1;
 
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.font = '800 36px ui-monospace, SFMono-Regular, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (let i = 1; i <= markerCount; i++) {
-    const wx = startX + (playableW * i) / intervals;
-    const distFromCenter = Math.abs(i - Math.ceil(markerCount / 2));
-    const val = Math.max(5, frontMax - distFromCenter * 10);
-    ctx.fillText(String(val), toX(wx), texH * 0.88);
-    ctx.fillText(String(val), toX(wx), texH * 0.12);
+  const frontPos = markers?.frontMarkerPosition ?? 'inside';
+  const frontNumY =
+    frontPos === 'outside'
+      ? venue.height + 2.2
+      : frontPos === 'on-zero'
+      ? venue.height
+      : venue.height - 3.6;
+  const backNumY = frontPos === 'outside' ? -2.2 : frontPos === 'on-zero' ? 0 : 3.6;
+
+  if (markers?.showNumbers !== false) {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '800 32px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 1; i <= markerCount; i++) {
+      const wx = startX + (playableW * i) / intervals;
+      const distFromCenter = Math.abs(i - Math.ceil(markerCount / 2));
+      const val = Math.max(5, frontMax - distFromCenter * 10);
+      ctx.fillText(String(val), toX(wx), toY(frontNumY));
+      ctx.fillText(String(val), toX(wx), toY(backNumY));
+    }
+  }
+
+  // Mid-Yard Markers (15, 25, 35, 45 in `midMarkerColor`!)
+  if (markers?.showMidMarkers) {
+    ctx.fillStyle = markers.midMarkerColor || '#facc15';
+    ctx.font = '800 26px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const midYFront = frontPos === 'outside' ? venue.height + 4.4 : venue.height - 6.8;
+    const midYBack = frontPos === 'outside' ? -4.4 : 6.8;
+    for (let i = 1; i < markerCount; i++) {
+      const wx1 = startX + (playableW * i) / intervals;
+      const wx2 = startX + (playableW * (i + 1)) / intervals;
+      const midWx = (wx1 + wx2) / 2;
+      const d1 = Math.abs(i - Math.ceil(markerCount / 2));
+      const d2 = Math.abs(i + 1 - Math.ceil(markerCount / 2));
+      const v1 = Math.max(5, frontMax - d1 * 10);
+      const v2 = Math.max(5, frontMax - d2 * 10);
+      const midVal = Math.round((v1 + v2) / 2);
+      ctx.fillText(String(midVal), toX(midWx), toY(midYFront));
+      ctx.fillText(String(midVal), toX(midWx), toY(midYBack));
+    }
+  }
+
+  // 9. Side Markers along Left & Right Edges (`5, 10, 15..45`)!
+  if (markers?.showSideMarkers) {
+    const sMax = Math.max(5, markers.sideMarkerMax || 45);
+    const sStep = Math.max(1, markers.sideMarkerStep || 5);
+    const stepsCount = Math.floor(sMax / sStep);
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = '800 24px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'middle';
+    for (let i = 1; i <= stepsCount; i++) {
+      const val = i * sStep;
+      const wy = venue.height - (val / sMax) * venue.height;
+      const py = toY(wy);
+      ctx.textAlign = 'right';
+      ctx.fillText(String(val), toX(-1.0), py);
+      ctx.textAlign = 'left';
+      ctx.fillText(String(val), toX(venue.width + 1.0), py);
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return {
+    tex,
+    totalW,
+    totalH,
+    offsetX: (padR - padL) / 2,
+    offsetZ: (padF - padB) / 2,
+  };
 }
 
 /**
@@ -125,20 +281,26 @@ export class BandScene3D {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
+  private frontFillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  private tarpCache = new Map<string, HTMLImageElement>();
 
   private fieldGroup = new THREE.Group();
   private markersGroup = new THREE.Group();
   private stadiumGroup = new THREE.Group();
   private performersGroup = new THREE.Group();
+  private propsGroup = new THREE.Group();
   private beaconGroup = new THREE.Group();
 
   private rigs = new Map<string, MarcherRigHandle>();
   private rigSignature = '';
+  private propSignature = '';
   private fieldSignature = '';
   private lastLightingKey = '';
   private smoothCamPos = new THREE.Vector3();
   private camInitialized = false;
+  private raycaster = new THREE.Raycaster();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   private nextSpotBeam: THREE.Mesh;
   private nextSpotRing: THREE.Mesh;
@@ -166,9 +328,13 @@ export class BandScene3D {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, width / Math.max(1, height), 0.2, 420);
 
-    // Lighting
-    this.hemiLight = new THREE.HemisphereLight('#bae6fd', '#14532d', 0.85);
+    // Lighting: Hemisphere + Sun Shadow Light + Bright Front Fill Light (keeps marchers vivid & never dim!)
+    this.hemiLight = new THREE.HemisphereLight('#ffffff', '#14532d', 1.15);
     this.scene.add(this.hemiLight);
+
+    this.frontFillLight = new THREE.DirectionalLight('#fffdf8', 0.95);
+    this.frontFillLight.position.set(50, 32, 95);
+    this.scene.add(this.frontFillLight);
 
     this.sunLight = new THREE.DirectionalLight('#fffbeb', 1.35);
     this.sunLight.position.set(45, 58, 42);
@@ -190,6 +356,7 @@ export class BandScene3D {
       this.markersGroup,
       this.stadiumGroup,
       this.performersGroup,
+      this.propsGroup,
       this.beaconGroup
     );
 
@@ -273,7 +440,7 @@ export class BandScene3D {
   }
 
   private syncFieldAndStadium(venue: VenueConfig, fieldTheme: FieldThemeId, sunlightMode: boolean) {
-    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${JSON.stringify(venue.markers ?? {})}`;
+    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
     if (this.fieldSignature === sig) return;
     this.fieldSignature = sig;
 
@@ -284,27 +451,43 @@ export class BandScene3D {
     const W = venue.width;
     const H = venue.height;
 
+    // Load custom Floor Tarp / School Logo image if configured
+    let tarpImg: HTMLImageElement | null = null;
+    if (venue.tarpImageUrl) {
+      const existingTarp = this.tarpCache.get(venue.tarpImageUrl);
+      if (existingTarp) {
+        tarpImg = existingTarp;
+      } else {
+        const img = new Image();
+        img.onload = () => {
+          this.fieldSignature = '';
+        };
+        img.src = venue.tarpImageUrl;
+        this.tarpCache.set(venue.tarpImageUrl, img);
+      }
+    }
+
     // 1. Outer Stadium Apron Ground
     const apron = new THREE.Mesh(
-      new THREE.PlaneGeometry(W + 90, H + 90),
+      new THREE.PlaneGeometry(W + 120, H + 120),
       new THREE.MeshStandardMaterial({
         color: sunlightMode ? '#14532d' : '#0b2418',
         roughness: 0.92,
       })
     );
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(W / 2, -0.02, H / 2);
+    apron.position.set(W / 2, -0.03, H / 2);
     apron.receiveShadow = true;
     this.fieldGroup.add(apron);
 
-    // 2. Main Textured Field Surface
-    const tex = buildFieldTexture(venue, fieldTheme, sunlightMode);
+    // 2. Full Arena Textured Surface (Field + Extra Competition Space + All Markers + Tarp!)
+    const built = buildFieldTexture(venue, fieldTheme, sunlightMode, tarpImg);
     const fieldMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(W, H),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.02 })
+      new THREE.PlaneGeometry(built.totalW, built.totalH),
+      new THREE.MeshStandardMaterial({ map: built.tex, roughness: 0.85, metalness: 0.02 })
     );
     fieldMesh.rotation.x = -Math.PI / 2;
-    fieldMesh.position.set(W / 2, 0, H / 2);
+    fieldMesh.position.set(W / 2 + built.offsetX, 0, H / 2 + built.offsetZ);
     fieldMesh.receiveShadow = true;
     this.fieldGroup.add(fieldMesh);
 
@@ -375,7 +558,8 @@ export class BandScene3D {
       }
     }
 
-    // 4. Stadium Bleachers & Light Towers (Front Press Box & Back Stands)
+    // 4. Back Stadium Bleachers & Light Towers (kept strictly behind the back backdrop so poles NEVER block the Front Pit!)
+    const extraBack = venue.extraSpace?.back ?? 0;
     const standMat = new THREE.MeshStandardMaterial({
       color: sunlightMode ? '#475569' : '#1e293b',
       roughness: 0.85,
@@ -384,27 +568,22 @@ export class BandScene3D {
       color: sunlightMode ? '#64748b' : '#334155',
       roughness: 0.8,
     });
-    for (const side of [-1, 1]) {
-      const zBase = side === 1 ? H + 14 : -14;
-      for (let t = 0; t < 4; t++) {
-        const tier = new THREE.Mesh(new THREE.BoxGeometry(W + 12, 1.6, 3.2), t % 2 === 0 ? standMat : tierMat);
-        tier.position.set(W / 2, 0.8 + t * 1.5, zBase + side * t * 3.0);
-        this.stadiumGroup.add(tier);
-      }
-      // 3 Stadium Floodlight Towers per side
-      for (const fx of [W * 0.2, W * 0.5, W * 0.8]) {
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.32, 0.45, 22, 8),
-          standMat
-        );
-        pole.position.set(fx, 11, zBase + side * 13);
-        const lamp = new THREE.Mesh(
-          new THREE.BoxGeometry(4.2, 1.4, 0.6),
-          new THREE.MeshBasicMaterial({ color: sunlightMode ? '#f8fafc' : '#fef9c3' })
-        );
-        lamp.position.set(fx, 22, zBase + side * 12.6);
-        this.stadiumGroup.add(pole, lamp);
-      }
+    const zBack = -(extraBack + 14);
+    for (let t = 0; t < 4; t++) {
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(W + 14, 1.6, 3.2), t % 2 === 0 ? standMat : tierMat);
+      tier.position.set(W / 2, 0.8 + t * 1.5, zBack - t * 3.0);
+      this.stadiumGroup.add(tier);
+    }
+    // 3 Back Stadium Floodlight Towers
+    for (const fx of [W * 0.2, W * 0.5, W * 0.8]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 22, 8), standMat);
+      pole.position.set(fx, 11, zBack - 13);
+      const lamp = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 1.4, 0.6),
+        new THREE.MeshBasicMaterial({ color: sunlightMode ? '#f8fafc' : '#fef9c3' })
+      );
+      lamp.position.set(fx, 22, zBack - 12.6);
+      this.stadiumGroup.add(pole, lamp);
     }
   }
 
@@ -450,6 +629,8 @@ export class BandScene3D {
     bpm: number;
     isMoving: boolean;
     sunlightMode: boolean;
+    lightingMood?: LightingMood;
+    props?: PropObject[];
   }): ProjectedLabel[] {
     const {
       width,
@@ -467,12 +648,16 @@ export class BandScene3D {
       bpm,
       isMoving,
       sunlightMode,
+      lightingMood,
+      props = [],
     } = opts;
 
+    const resolvedMood: LightingMood = lightingMood ?? (sunlightMode ? 'midday' : 'night');
     this.resize(width, height);
-    this.syncLighting(sunlightMode ? 'midday' : 'night', venue);
-    this.syncFieldAndStadium(venue, fieldTheme, sunlightMode);
+    this.syncLighting(resolvedMood, venue);
+    this.syncFieldAndStadium(venue, fieldTheme, resolvedMood !== 'night');
     this.syncPerformers(allPerformers, instMap, uniformColors);
+    this.syncProps(props, null);
 
     // Position camera inside `me`'s eyes (1.68m eye height)
     const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
@@ -492,6 +677,7 @@ export class BandScene3D {
       if (!rig.root.visible) continue;
 
       rig.root.position.set(p.x, 0, p.y);
+      rig.root.scale.setScalar(1.0);
       const isBass = p.instrumentId.toLowerCase().includes('bass') || p.instrumentId.toLowerCase().includes('bombo');
       const normA = (((p.facingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
       const effA = isBass && Math.abs(normA - Math.PI / 2) < 0.35 ? 0 : p.facingAngle;
@@ -585,6 +771,7 @@ export class BandScene3D {
     isMoving: boolean;
     lightingMood?: LightingMood;
     orbitYawDeg?: number;
+    orbitTilt?: number;
   }) {
     const {
       width,
@@ -600,6 +787,7 @@ export class BandScene3D {
       isMoving,
       lightingMood = 'golden',
       orbitYawDeg = 0,
+      orbitTilt = 1,
     } = opts;
 
     this.resize(width, height);
@@ -627,13 +815,17 @@ export class BandScene3D {
       targetPos.set(cx, 24, venue.height + 38);
     }
 
-    // Apply optional live 3D orbit offset around field center!
-    if (Math.abs(orbitYawDeg) > 0.1 && cameraAngle !== 'top-down') {
-      const rad = (orbitYawDeg * Math.PI) / 180;
-      const dx = targetPos.x - cx;
-      const dz = targetPos.z - cz;
-      targetPos.x = cx + dx * Math.cos(rad) - dz * Math.sin(rad);
-      targetPos.z = cz + dx * Math.sin(rad) + dz * Math.cos(rad);
+    // Apply full 360° horizontal orbit + vertical tilt (low portrait <-> bird's-eye) around field center!
+    if (cameraAngle !== 'top-down') {
+      const clampedTilt = Math.max(0.22, Math.min(2.0, orbitTilt));
+      targetPos.y = Math.max(2.6, targetPos.y * clampedTilt);
+      if (Math.abs(orbitYawDeg) > 0.05) {
+        const rad = (orbitYawDeg * Math.PI) / 180;
+        const dx = targetPos.x - cx;
+        const dz = targetPos.z - cz;
+        targetPos.x = cx + dx * Math.cos(rad) - dz * Math.sin(rad);
+        targetPos.z = cz + dx * Math.sin(rad) + dz * Math.cos(rad);
+      }
     }
 
     // Smooth damped 3D camera swoop between angles!
@@ -655,6 +847,8 @@ export class BandScene3D {
       if (!rig.root.visible) continue;
 
       rig.root.position.set(p.x, 0, p.y);
+      // Scale marchers 1.55x on the full-field 3D Stage so uniforms, faces & instruments stay super clear and vivid!
+      rig.root.scale.setScalar(1.55);
       const isBass = p.instrumentId.toLowerCase().includes('bass') || p.instrumentId.toLowerCase().includes('bombo');
       const normA = (((p.facingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
       const effA = isBass && Math.abs(normA - Math.PI / 2) < 0.35 ? 0 : p.facingAngle;
@@ -670,6 +864,242 @@ export class BandScene3D {
     }
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private syncProps(props: PropObject[], selectedPropId: string | null) {
+    const sig = `${selectedPropId ?? ''}|${props
+      .map((pr) => `${pr.id}:${pr.x.toFixed(2)}:${pr.y.toFixed(2)}:${pr.width}:${pr.height}:${pr.wallHeight ?? 3}:${pr.rotation}:${pr.color}`)
+      .join(',')}`;
+    if (this.propSignature === sig) return;
+    this.propSignature = sig;
+
+    this.propsGroup.clear();
+    for (const pr of props) {
+      const h = Math.max(0.8, pr.wallHeight ?? 3.2);
+      const isSel = pr.id === selectedPropId;
+      const mat = new THREE.MeshStandardMaterial({
+        color: pr.color || '#a855f7',
+        roughness: 0.55,
+        metalness: 0.1,
+        emissive: isSel ? '#38bdf8' : '#000000',
+        emissiveIntensity: isSel ? 0.3 : 0,
+      });
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.8, pr.width), h, Math.max(0.6, pr.height)),
+        mat
+      );
+      mesh.position.set(pr.x, h / 2, pr.y);
+      mesh.rotation.y = -(pr.rotation || 0);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.propsGroup.add(mesh);
+    }
+  }
+
+  /**
+   * Renders the interactive True 3D Stadium for `02 Stage` (FieldCanvas) with
+   * smooth zoom & pan, real 3D props, glowing selection rings, Solo Spotlight,
+   * and returns exact 3D projection & ground-plane raycast functions!
+   */
+  public renderStage3D(opts: {
+    width: number;
+    height: number;
+    cameraAngle: CameraAngleId;
+    zoom: number;
+    panX: number;
+    panY: number;
+    orbitYawDeg?: number;
+    orbitTilt?: number;
+    performers: Performer[];
+    props: PropObject[];
+    selectedPropId: string | null;
+    selectedIds: Set<string>;
+    hoveredIds: Set<string>;
+    soloCategory: SectionCategory | 'all' | null;
+    instMap: Map<string, InstrumentDefinition>;
+    venue: VenueConfig;
+    fieldTheme: FieldThemeId;
+    uniformColors: UniformColors;
+    elapsedSec: number;
+    isAnimating: boolean;
+    lightingMood: LightingMood;
+    focusWorldPos?: { x: number; y: number } | null;
+    selfId?: string | null;
+  }): Stage3DProjector {
+    const {
+      width,
+      height,
+      cameraAngle,
+      zoom,
+      panX,
+      panY,
+      orbitYawDeg = 0,
+      orbitTilt = 1,
+      performers,
+      props,
+      selectedPropId,
+      selectedIds,
+      hoveredIds,
+      soloCategory,
+      instMap,
+      venue,
+      fieldTheme,
+      uniformColors,
+      elapsedSec,
+      isAnimating,
+      lightingMood,
+      focusWorldPos,
+      selfId,
+    } = opts;
+
+    this.resize(width, height);
+    this.syncLighting(lightingMood, venue);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night');
+    this.syncPerformers(performers, instMap, uniformColors);
+    this.syncProps(props, selectedPropId);
+    this.beaconGroup.visible = false;
+
+    const safeZoom = Math.max(0.45, Math.min(4.5, zoom));
+    const cx = venue.width / 2;
+    const cz = venue.height / 2;
+
+    // Map screen pan pixels smoothly into world yard offsets (intuitive 2D pan over 3D turf!)
+    const yardsPerPx = (venue.width / Math.max(320, width)) / safeZoom;
+    let panWorldX = -panX * yardsPerPx;
+    let panWorldZ = -panY * yardsPerPx;
+    if (cameraAngle === 'back-field') {
+      panWorldX = -panWorldX;
+      panWorldZ = -panWorldZ;
+    } else if (cameraAngle === 'left-sideline') {
+      const tmp = panWorldX;
+      panWorldX = -panWorldZ;
+      panWorldZ = tmp;
+    } else if (cameraAngle === 'right-sideline') {
+      const tmp = panWorldX;
+      panWorldX = panWorldZ;
+      panWorldZ = -tmp;
+    }
+
+    const tx = focusWorldPos ? focusWorldPos.x : cx + panWorldX;
+    const tz = focusWorldPos ? focusWorldPos.y : cz + panWorldZ;
+
+    // Base camera offset vector scaled smoothly by 1 / zoom so scrolling in dollies closer!
+    let offX = 0;
+    let offY = 26;
+    let offZ = 42;
+    if (cameraAngle === 'top-down') {
+      offX = 0;
+      offY = Math.max(venue.width, venue.height) * 0.92;
+      offZ = 0.02;
+    } else if (cameraAngle === 'high-bleachers') {
+      offX = 0;
+      offY = 40;
+      offZ = 46;
+    } else if (cameraAngle === 'back-field') {
+      offX = 0;
+      offY = 26;
+      offZ = -42;
+    } else if (cameraAngle === 'left-sideline') {
+      offX = -46;
+      offY = 22;
+      offZ = 10;
+    } else if (cameraAngle === 'right-sideline') {
+      offX = 46;
+      offY = 22;
+      offZ = 10;
+    }
+
+    // Apply interactive 3D Orbit Yaw (rotate around band to view sideways/profile/back!) & Tilt (low portrait <-> bird's-eye!)
+    if (cameraAngle !== 'top-down') {
+      const clampedTilt = Math.max(0.22, Math.min(2.1, orbitTilt));
+      offY *= clampedTilt;
+      if (Math.abs(orbitYawDeg) > 0.05) {
+        const rad = (orbitYawDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const rx = offX * cos - offZ * sin;
+        const rz = offX * sin + offZ * cos;
+        offX = rx;
+        offZ = rz;
+      }
+    }
+
+    this.camera.fov = 44;
+    this.camera.position.set(
+      tx + offX / safeZoom,
+      Math.max(2.6, offY / safeZoom),
+      tz + offZ / safeZoom
+    );
+    this.camera.lookAt(tx, 0.5, tz);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+
+    for (const p of performers) {
+      const rig = this.rigs.get(p.id);
+      if (!rig) continue;
+      const instCat = instMap.get(p.instrumentId)?.category;
+      const dimmedBySolo =
+        soloCategory && soloCategory !== 'all' && instCat !== soloCategory;
+      // Keep ALL players visible during Row/Col hover so no performer is ever hidden or forgotten!
+      rig.root.visible = !p.isAbsent && !dimmedBySolo;
+      if (!rig.root.visible) continue;
+
+      rig.root.position.set(p.x, 0, p.y);
+      // Scale marchers 1.55x on the full-field 3D Stage so uniforms, faces & instruments stay super clear and vivid!
+      rig.root.scale.setScalar(1.55);
+      const isBass =
+        p.instrumentId.toLowerCase().includes('bass') ||
+        p.instrumentId.toLowerCase().includes('bombo');
+      const normA = (((p.facingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
+      // Stationary Front Pit / Wing / Back Ensemble players always face Front toward the audience!
+      const effA = p.isStationary
+        ? Math.PI / 2
+        : isBass && Math.abs(normA - Math.PI / 2) < 0.35
+        ? 0
+        : p.facingAngle;
+      rig.root.rotation.y = Math.atan2(Math.cos(effA), Math.sin(effA));
+
+      const isSel = selectedIds.has(p.id) || hoveredIds.has(p.id);
+      animateMarcherRig(rig, {
+        elapsedSec,
+        bpm: 120,
+        isMoving: isAnimating,
+        action: p.currentAction,
+        isNeighbor: isSel,
+        isSelf: selfId === p.id,
+      });
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    const cam = this.camera;
+    const rc = this.raycaster;
+    const plane = this.groundPlane;
+    const tmpProj = new THREE.Vector3();
+    const tmpHit = new THREE.Vector3();
+    const tmpNdc = new THREE.Vector2();
+    const focalPx = (height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+
+    return {
+      project: (wx: number, wy: number) => {
+        tmpProj.set(wx, 0, wy);
+        const dist = Math.max(1, tmpProj.distanceTo(cam.position));
+        tmpProj.project(cam);
+        return {
+          sx: (tmpProj.x * 0.5 + 0.5) * width,
+          sy: (-tmpProj.y * 0.5 + 0.5) * height,
+          scale: focalPx / dist,
+        };
+      },
+      unproject: (sx: number, sy: number) => {
+        tmpNdc.set((sx / Math.max(1, width)) * 2 - 1, -(sy / Math.max(1, height)) * 2 + 1);
+        rc.setFromCamera(tmpNdc, cam);
+        if (rc.ray.intersectPlane(plane, tmpHit)) {
+          return { x: tmpHit.x, y: tmpHit.z };
+        }
+        return { x: cx, y: cz };
+      },
+    };
   }
 
   public dispose() {
