@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
+  Pause,
   Square,
   Trash2,
   CheckCircle2,
@@ -13,9 +14,18 @@ import {
   ChevronRight,
   Pencil,
   X,
+  Music,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { detectMidTransitionOverlaps } from '../utils/transitions';
+import {
+  clearSharedShowAudio,
+  computeSetStartSeconds,
+  formatAudioClock,
+  getSharedShowAudio,
+  loadSharedShowAudio,
+  subscribeSharedShowAudio,
+} from '../utils/showAudio';
 import type { DrillSet } from '../types/band';
 
 interface Props {
@@ -170,6 +180,96 @@ export const StageSetStrip: React.FC<Props> = ({
 
   const isPlayingActive = activeIdx > 0 && previewingPairIdx === activeIdx - 1;
 
+  // Shared Show Music Track on 02 Stage (auto-seeks to active Set's timestamp & syncs with Preview!)
+  const musicInputRef = useRef<HTMLInputElement>(null);
+  const [musicName, setMusicName] = useState<string | null>(() => getSharedShowAudio().fileName);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicTime, setMusicTime] = useState(0);
+  const [musicDuration, setMusicDuration] = useState<number>(() => getSharedShowAudio().duration);
+
+  const activeSetStartSec = useMemo(
+    () => computeSetStartSeconds(sets, activeIdx),
+    [sets, activeIdx]
+  );
+
+  useEffect(() => {
+    const syncAudioListeners = () => {
+      const shared = getSharedShowAudio();
+      setMusicName(shared.fileName);
+      setMusicDuration(shared.duration);
+      const a = shared.audio;
+      if (!a) {
+        setMusicPlaying(false);
+        setMusicTime(0);
+        return () => {};
+      }
+      setMusicPlaying(!a.paused);
+      setMusicTime(a.currentTime || 0);
+      const onTime = () => setMusicTime(a.currentTime || 0);
+      const onPlay = () => setMusicPlaying(true);
+      const onPause = () => setMusicPlaying(false);
+      const onEnded = () => setMusicPlaying(false);
+      a.addEventListener('timeupdate', onTime);
+      a.addEventListener('play', onPlay);
+      a.addEventListener('pause', onPause);
+      a.addEventListener('ended', onEnded);
+      return () => {
+        a.removeEventListener('timeupdate', onTime);
+        a.removeEventListener('play', onPlay);
+        a.removeEventListener('pause', onPause);
+        a.removeEventListener('ended', onEnded);
+      };
+    };
+
+    let cleanupAudio = syncAudioListeners();
+    const unsub = subscribeSharedShowAudio(() => {
+      cleanupAudio();
+      cleanupAudio = syncAudioListeners();
+    });
+    return () => {
+      cleanupAudio();
+      unsub();
+    };
+  }, []);
+
+  // Automatically sync music playback when clicking "Preview Set X -> Set Y" on 02 Stage!
+  useEffect(() => {
+    const a = getSharedShowAudio().audio;
+    if (!a) return;
+    if (previewingPairIdx !== null) {
+      const targetStart = computeSetStartSeconds(sets, previewingPairIdx + 1);
+      if (Number.isFinite(a.duration) && a.duration > 0) {
+        a.currentTime = Math.min(targetStart, Math.max(0, a.duration - 0.1));
+      }
+      a.play().catch(() => {});
+    } else if (!a.paused) {
+      a.pause();
+    }
+  }, [previewingPairIdx, sets]);
+
+  const handleStageMusicUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    loadSharedShowAudio(file);
+    e.target.value = '';
+  };
+
+  const handleToggleStageMusic = () => {
+    const a = getSharedShowAudio().audio;
+    if (!a) {
+      musicInputRef.current?.click();
+      return;
+    }
+    if (a.paused) {
+      if (Number.isFinite(a.duration) && a.duration > 0) {
+        a.currentTime = Math.min(activeSetStartSec, Math.max(0, a.duration - 0.1));
+      }
+      a.play().catch(() => {});
+    } else {
+      a.pause();
+    }
+  };
+
   return (
     <div
       className="px-4 py-2 border-t flex items-center justify-between gap-3 shrink-0 select-none"
@@ -229,25 +329,31 @@ export const StageSetStrip: React.FC<Props> = ({
                 </button>
                 {isSetDone && (
                   <span title={`All players done for ${s.name}`}>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <CheckCircle2
+                      className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`}
+                    />
                   </span>
                 )}
                 {/* Edit Button on EVERY Set (opens Warning Notifier Card first!) */}
                 <button
                   onClick={() => openEditNotifier(s, idx)}
                   title={`Edit ${s.name} (Name, Counts, BPM, Notes & Formation)`}
-                  className="p-0.5 rounded hover:bg-amber-500/20 text-amber-500 cursor-pointer"
+                  className={`p-0.5 rounded cursor-pointer transition-colors ${
+                    isActive
+                      ? 'text-white/95 hover:bg-white/20'
+                      : 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/20'
+                  }`}
                 >
                   <Pencil className="w-3 h-3" />
                 </button>
                 {/* Quick Set Actions on the Active Set: Reorder ←/→ & Duplicate */}
                 {isActive && (
-                  <div className="flex items-center gap-0.5 pl-0.5 border-l border-current/20">
+                  <div className="flex items-center gap-0.5 pl-0.5 border-l border-white/25">
                     {!isOpening && idx > 1 && (
                       <button
                         onClick={() => moveSetOrder(s.id, 'left')}
                         title="Move Set earlier in the show"
-                        className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                        className="p-0.5 rounded text-white/95 hover:bg-white/20 cursor-pointer"
                       >
                         <ChevronLeft className="w-3 h-3" />
                       </button>
@@ -256,7 +362,7 @@ export const StageSetStrip: React.FC<Props> = ({
                       <button
                         onClick={() => moveSetOrder(s.id, 'right')}
                         title="Move Set later in the show"
-                        className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                        className="p-0.5 rounded text-white/95 hover:bg-white/20 cursor-pointer"
                       >
                         <ChevronRight className="w-3 h-3" />
                       </button>
@@ -264,7 +370,7 @@ export const StageSetStrip: React.FC<Props> = ({
                     <button
                       onClick={() => duplicateSet(s.id)}
                       title={`Duplicate ${s.name}`}
-                      className="p-0.5 rounded hover:bg-white/15 cursor-pointer"
+                      className="p-0.5 rounded text-white/95 hover:bg-white/20 cursor-pointer"
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -274,7 +380,11 @@ export const StageSetStrip: React.FC<Props> = ({
                   <button
                     onClick={() => deleteSet(s.id)}
                     title={`Delete ${s.name}`}
-                    className="p-0.5 rounded-full hover:bg-red-500/20 text-red-400 cursor-pointer"
+                    className={`p-0.5 rounded-full cursor-pointer transition-colors ${
+                      isActive
+                        ? 'text-white/95 hover:bg-white/20'
+                        : 'text-rose-600 dark:text-rose-400 hover:bg-rose-500/20'
+                    }`}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -298,19 +408,88 @@ export const StageSetStrip: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Right: Single Clear "Preview Walk" Button for the Active Set (Set 2+) */}
-      {activeIdx > 0 && (
-        <div className="flex items-center gap-2 shrink-0">
-          {activeTransitionOverlaps > 0 && (
+      {/* Right: Synced Music Timing Pill + Crossings Auto-Fix + Preview Walk */}
+      <div className="flex items-center gap-2 shrink-0">
+        <input
+          ref={musicInputRef}
+          type="file"
+          accept="audio/*"
+          onChange={handleStageMusicUpload}
+          className="hidden"
+        />
+
+        {musicName ? (
+          <div
+            className="flex items-center gap-1.5 pl-1.5 pr-2 py-0.5 rounded-full border text-[11px] font-bold"
+            style={{
+              backgroundColor: musicPlaying ? 'rgba(14, 165, 233, 0.14)' : 'var(--bg-card)',
+              borderColor: musicPlaying ? '#0ea5e9' : 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
+          >
             <button
-              onClick={() => autoFixActiveSetCrossings()}
-              title={`${activeTransitionOverlaps} path crossings detected into ${sets[activeIdx].name}. Click to auto-untangle by swapping same-instrument paths or curving around!`}
-              className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+              onClick={handleToggleStageMusic}
+              title={
+                musicPlaying
+                  ? 'Pause Show Music'
+                  : `Play Music synced to ${sets[activeIdx]?.name ?? 'Set'} (${formatAudioClock(activeSetStartSec)})`
+              }
+              className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                backgroundColor: musicPlaying ? '#0284c7' : 'var(--accent-color)',
+                color: '#ffffff',
+              }}
             >
-              <AlertTriangle className="w-3 h-3" />
-              <span>{activeTransitionOverlaps} Crossings · Auto-Fix</span>
+              {musicPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 ml-0.5" />}
             </button>
-          )}
+            <span className="font-mono-meta text-[10px] text-sky-500 whitespace-nowrap">
+              {formatAudioClock(musicTime)}
+              {musicDuration > 0 ? ` / ${formatAudioClock(musicDuration)}` : ''}
+            </span>
+            <button
+              onClick={() => musicInputRef.current?.click()}
+              title={`Loaded: ${musicName} — Click to replace music track`}
+              className="hidden xl:inline max-w-[110px] truncate text-[10px] cursor-pointer hover:underline"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {musicName}
+            </button>
+            <button
+              onClick={() => clearSharedShowAudio()}
+              title="Remove Music Track"
+              className="p-0.5 rounded-full hover:bg-rose-500/20 text-rose-500 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => musicInputRef.current?.click()}
+            title="Upload your show music (MP3/WAV) to match choreography counts & timing on 02 Stage!"
+            className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85 whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Music className="w-3.5 h-3.5 text-sky-500" />
+            <span>Add Music</span>
+          </button>
+        )}
+
+        {activeIdx > 0 && activeTransitionOverlaps > 0 && (
+          <button
+            onClick={() => autoFixActiveSetCrossings()}
+            title={`${activeTransitionOverlaps} path crossings detected into ${sets[activeIdx].name}. Click to auto-untangle by swapping same-instrument paths or curving around!`}
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+          >
+            <AlertTriangle className="w-3 h-3" />
+            <span>{activeTransitionOverlaps} Crossings · Auto-Fix</span>
+          </button>
+        )}
+
+        {activeIdx > 0 && (
           <button
             onClick={() =>
               isPlayingActive
@@ -338,8 +517,8 @@ export const StageSetStrip: React.FC<Props> = ({
               </>
             )}
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {/* Edit Set Warning Notifier & Editor UI Card (Single-Surface, Airy Frosted Backdrop) */}
       {editModal && (
         <div
