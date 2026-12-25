@@ -16,11 +16,11 @@ import {
   Check,
   CloudUpload,
   Link2,
-  Sun,
   Repeat,
   LayoutGrid,
   CheckCircle2,
   Square,
+  Orbit,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useBandStore } from '../store/useBandStore';
@@ -37,7 +37,8 @@ import {
 } from '../utils/stadiumRenderer';
 import { interpolatePerformersBetweenSets } from '../utils/transitions';
 import { formatMarchingCoordinate } from '../utils/coordinates';
-import { drawFirstPerson3DPOV } from '../utils/firstPerson3D';
+import { drawFirstPerson3DPOV, drawStage3DInteractive } from '../utils/firstPerson3D';
+import type { LightingMood } from '../three/BandScene3D';
 import {
   buildSharedShowPayload,
   encodeShowToToken,
@@ -93,9 +94,32 @@ export const PlayerPOVPage: React.FC = () => {
   const [isPublishingCloud, setIsPublishingCloud] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [offlineQrDataUrl, setOfflineQrDataUrl] = useState<string>('');
-  const [povCameraMode, setPovCameraMode] = useState<'quad' | '25d' | 'top-down' | '3d-eye'>('quad');
-  const [sunlightMode, setSunlightMode] = useState(false);
+  const [povCameraMode, setPovCameraMode] = useState<'hero' | 'quad' | '25d' | 'top-down'>('hero');
+  const [povLightingMood, setPovLightingMood] = useState<LightingMood>('golden');
+  const sunlightMode = povLightingMood !== 'night';
   const [lookYawDeg, setLookYawDeg] = useState(0);
+  const [quadOrbitYawDeg, setQuadOrbitYawDeg] = useState(0);
+  const [quadOrbitTilt, setQuadOrbitTilt] = useState(1);
+  const [autoQuadOrbit, setAutoQuadOrbit] = useState(false);
+  const [sheetCollapsed, setSheetCollapsed] = useState(false);
+  const [isDraggingLook, setIsDraggingLook] = useState(false);
+  const lookDragRef = useRef<{
+    active: boolean;
+    mode: 'look' | 'orbit';
+    startX: number;
+    startY: number;
+    startYaw: number;
+    startTilt: number;
+    moved: boolean;
+  }>({
+    active: false,
+    mode: 'look',
+    startX: 0,
+    startY: 0,
+    startYaw: 0,
+    startTilt: 1,
+    moved: false,
+  });
   const [playSpeed, setPlaySpeed] = useState<0.5 | 0.75 | 1>(1);
   const [loopMove, setLoopMove] = useState(false);
   const [scrubFraction, setScrubFraction] = useState<number>(0);
@@ -565,24 +589,105 @@ export const PlayerPOVPage: React.FC = () => {
           }
         : null;
 
-      // === PYWARE-BEATING 4-CAMERA QUAD REAL VIEW (Sky + Blimp + Ground Close-Up + Marcher 3D POV!) ===
+      // Helper to render a True 3D Real View camera pane (SKY CAM or GROUND CAM) with crisp projected player/neighbor badges!
+      const render3DCameraPane = (
+        ox: number,
+        oy: number,
+        pw: number,
+        ph: number,
+        camAngle: 'high-bleachers' | 'front-press',
+        zoomLevel: number,
+        focusPos: { x: number; y: number } | null,
+        badgeLabel: string
+      ) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ox, oy, pw, ph);
+        ctx.clip();
+        ctx.translate(ox, oy);
+
+        const proj = drawStage3DInteractive(ctx, {
+          width: pw,
+          height: ph,
+          cameraAngle: camAngle,
+          zoom: zoomLevel,
+          panX: 0,
+          panY: 0,
+          orbitYawDeg: quadOrbitYawDeg + (autoQuadOrbit ? elapsedSec * 22 : 0),
+          orbitTilt: quadOrbitTilt,
+          performers: activePerfs,
+          props,
+          selectedPropId: null,
+          selectedIds: neighborIds,
+          hoveredIds: new Set<string>(),
+          soloCategory: null,
+          instMap,
+          venue,
+          fieldTheme,
+          uniformColors,
+          elapsedSec,
+          isAnimating: isPlayingMove,
+          lightingMood: povLightingMood,
+          focusWorldPos: focusPos,
+          selfId: liveMe?.id ?? null,
+        });
+
+        if (proj && liveMe) {
+          // Draw crisp projected labels for ME + Nearest Bandmates + Next-Set Arrow
+          if (myNextSpot && Math.hypot(myNextSpot.x - liveMe.x, myNextSpot.y - liveMe.y) > 0.4) {
+            const p0 = proj.project(liveMe.x, liveMe.y);
+            const p1 = proj.project(myNextSpot.x, myNextSpot.y);
+            ctx.strokeStyle = '#34d399';
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(p0.sx, p0.sy);
+            ctx.lineTo(p1.sx, p1.sy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          for (const p of activePerfs) {
+            const isMe = p.id === liveMe.id;
+            const isNb = neighborIds.has(p.id);
+            if (!isMe && !isNb) continue;
+            const pt = proj.project(p.x, p.y);
+            ctx.font = `800 ${isMe ? 10.5 : 9.5}px "JetBrains Mono", ui-monospace, monospace`;
+            const txt = p.code;
+            const tw = ctx.measureText(txt).width + 10;
+            const ly = isMe ? pt.sy - 24 : pt.sy + 12;
+            ctx.fillStyle = isMe ? '#e5482b' : 'rgba(2, 132, 199, 0.9)';
+            ctx.beginPath();
+            ctx.roundRect(pt.sx - tw / 2, ly - 8, tw, 16, 6);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(txt, pt.sx, ly + 0.5);
+          }
+        }
+
+        // Crisp Corner Camera Label
+        ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
+        const bw = ctx.measureText(badgeLabel).width + 14;
+        ctx.fillStyle = 'rgba(9, 10, 12, 0.8)';
+        ctx.beginPath();
+        ctx.roundRect(10, 10, bw, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeLabel, 17, 20);
+        ctx.restore();
+      };
+
+      // === PYWARE-BEATING 4-CAMERA QUAD REAL VIEW (True 3D Sky + Blimp Blueprint + True 3D Ground Close-Up + True 3D Marcher POV!) ===
       if (povCameraMode === 'quad' && liveMe && smoothMe) {
         const hw = Math.floor(size.width / 2);
         const hh = Math.floor(size.height / 2);
 
-        // 1. Top-Left: SKY CAM (High Bleachers 2.5D)
-        renderCameraPane(
-          ctx,
-          0,
-          0,
-          hw,
-          hh,
-          { width: hw, height: hh, zoom: 1, panX: 0, panY: 0, viewMode: 'stadium-25d', cameraAngle: 'high-bleachers', venue },
-          activePerfs,
-          neighborIds,
-          elapsedSec,
-          'SKY CAM · PRESS BOX'
-        );
+        // 1. Top-Left: SKY CAM (True 3D High Bleachers Stadium!)
+        render3DCameraPane(0, 0, hw, hh, 'high-bleachers', 0.96, null, 'SKY CAM · 3D PRESS BOX');
 
         // 2. Bottom-Left: BLIMP CAM (Crisp Top-Down Blueprint)
         renderCameraPane(
@@ -598,37 +703,19 @@ export const PlayerPOVPage: React.FC = () => {
           'BLIMP CAM · TOP-DOWN'
         );
 
-        // 3. Top-Right: GROUND CAM (Smoothly glides across the field to center on the selected player!)
-        const groundBaseVp: ViewportTransform = {
-          width: size.width - hw,
-          height: hh,
-          zoom: 2.15,
-          panX: 0,
-          panY: 0,
-          viewMode: 'stadium-25d',
-          cameraAngle: 'front-press',
-          venue,
-        };
-        const mePt = projectPoint(smoothMe.x, smoothMe.y, groundBaseVp);
-        const groundCenteredVp: ViewportTransform = {
-          ...groundBaseVp,
-          panX: (size.width - hw) / 2 - mePt.sx,
-          panY: hh * 0.56 - mePt.sy,
-        };
-        renderCameraPane(
-          ctx,
+        // 3. Top-Right: GROUND CAM (True 3D Close-Up smoothly gliding to follow the selected player!)
+        render3DCameraPane(
           hw,
           0,
           size.width - hw,
           hh,
-          groundCenteredVp,
-          activePerfs,
-          neighborIds,
-          elapsedSec,
-          `GROUND CAM · ${liveMe.name || liveMe.code}`
+          'front-press',
+          2.35,
+          { x: smoothMe.x, y: smoothMe.y },
+          `GROUND CAM · 3D · ${liveMe.name || liveMe.code}`
         );
 
-        // 4. Bottom-Right: MARCHER CAM (Smoothly glides into the new player's 3D Eye-Level POV!)
+        // 4. Bottom-Right: MARCHER CAM (True 3D Eye-Level POV!)
         ctx.save();
         ctx.beginPath();
         ctx.rect(hw, hh, size.width - hw, size.height - hh);
@@ -650,12 +737,14 @@ export const PlayerPOVPage: React.FC = () => {
           sunlightMode,
           fieldTheme,
           nextSet?.bpm ?? currentSet?.bpm ?? 120,
-          isPlayingMove
+          isPlayingMove,
+          povLightingMood,
+          props
         );
-        ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
-        const mLabel = `MARCHER CAM · 3D EYE-LEVEL`;
+        ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
+        const mLabel = `MARCHER CAM · ${liveMe.code} · 3D EYE`;
         const mbw = ctx.measureText(mLabel).width + 14;
-        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.fillStyle = 'rgba(9, 10, 12, 0.8)';
         ctx.beginPath();
         ctx.roundRect(10, 10, mbw, 20, 6);
         ctx.fill();
@@ -677,8 +766,8 @@ export const PlayerPOVPage: React.FC = () => {
         return;
       }
 
-      // === TRUE 3D FIRST-PERSON EYE-LEVEL POV MODE ===
-      if (povCameraMode === '3d-eye' && smoothMe) {
+      // === V4 HERO-FIRST 3D EYE-LEVEL POV + FLOATING PiP BLIMP MINI-MAP ===
+      if (povCameraMode === 'hero' && smoothMe) {
         drawFirstPerson3DPOV(
           ctx,
           size.width,
@@ -695,8 +784,77 @@ export const PlayerPOVPage: React.FC = () => {
           sunlightMode,
           fieldTheme,
           nextSet?.bpm ?? currentSet?.bpm ?? 120,
-          isPlayingMove
+          isPlayingMove,
+          povLightingMood,
+          props
         );
+
+        // Floating Picture-in-Picture (PiP) Blimp Mini-Map in top-right corner
+        if (size.width >= 380 && size.height >= 260) {
+          const pipW = Math.min(220, Math.round(size.width * 0.28));
+          const pipH = Math.min(138, Math.round(size.height * 0.28));
+          const pipX = size.width - pipW - 14;
+          const pipY = 14;
+
+          ctx.save();
+          // Subtle drop shadow + rounded clip for frosted PiP frame
+          ctx.shadowColor = 'rgba(0,0,0,0.45)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetY = 6;
+          ctx.fillStyle = '#0c1118';
+          ctx.beginPath();
+          ctx.roundRect(pipX, pipY, pipW, pipH, 14);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+
+          ctx.beginPath();
+          ctx.roundRect(pipX, pipY, pipW, pipH, 14);
+          ctx.clip();
+
+          renderCameraPane(
+            ctx,
+            pipX,
+            pipY,
+            pipW,
+            pipH,
+            {
+              width: pipW,
+              height: pipH,
+              zoom: 1,
+              panX: 0,
+              panY: 0,
+              viewMode: 'top-down',
+              cameraAngle: 'top-down',
+              venue,
+            },
+            activePerfs,
+            neighborIds,
+            elapsedSec
+          );
+
+          // PiP Corner Hint Badge
+          ctx.font = '800 9px "JetBrains Mono", ui-monospace, monospace';
+          const pipLabel = 'BLIMP · TAP TO EXPAND';
+          const plw = ctx.measureText(pipLabel).width + 12;
+          ctx.fillStyle = 'rgba(9, 10, 12, 0.78)';
+          ctx.beginPath();
+          ctx.roundRect(pipX + 8, pipY + pipH - 24, plw, 16, 6);
+          ctx.fill();
+          ctx.fillStyle = '#38bdf8';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pipLabel, pipX + 14, pipY + pipH - 16);
+          ctx.restore();
+
+          // Crisp frosted border around PiP
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(pipX, pipY, pipW, pipH, 14);
+          ctx.stroke();
+          ctx.restore();
+        }
         return;
       }
 
@@ -726,6 +884,9 @@ export const PlayerPOVPage: React.FC = () => {
       uniformColors,
       povCameraMode,
       lookYawDeg,
+      quadOrbitYawDeg,
+      quadOrbitTilt,
+      autoQuadOrbit,
       selectedId,
       venue,
       scrubFraction,
@@ -745,12 +906,120 @@ export const PlayerPOVPage: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [drawPOVFrame]);
 
-  // Tap ANY player directly on the field (works in Single Cam AND all 3 map panes of Quad Real View!)
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Drag on Hero 3D Eye OR Quad View (360° Orbit on SKY/GROUND Cams, Look Left/Right on MARCHER Cam!)
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+
+    if (povCameraMode === 'hero') {
+      // Ignore drag start if pointer is inside the top-right PiP Blimp mini-map
+      if (size.width >= 380 && size.height >= 260) {
+        const pipW = Math.min(220, Math.round(size.width * 0.28));
+        const pipH = Math.min(138, Math.round(size.height * 0.28));
+        const pipX = size.width - pipW - 14;
+        const pipY = 14;
+        if (sx >= pipX && sx <= pipX + pipW && sy >= pipY && sy <= pipY + pipH) {
+          return;
+        }
+      }
+      lookDragRef.current = {
+        active: true,
+        mode: 'look',
+        startX: e.clientX,
+        startY: e.clientY,
+        startYaw: lookYawDeg,
+        startTilt: quadOrbitTilt,
+        moved: false,
+      };
+      setIsDraggingLook(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (povCameraMode === 'quad') {
+      const hw = Math.floor(size.width / 2);
+      const hh = Math.floor(size.height / 2);
+      // Top-Left (SKY CAM) or Top-Right (GROUND CAM): 360° Orbit + Vertical Tilt!
+      if (sy < hh) {
+        lookDragRef.current = {
+          active: true,
+          mode: 'orbit',
+          startX: e.clientX,
+          startY: e.clientY,
+          startYaw: quadOrbitYawDeg,
+          startTilt: quadOrbitTilt,
+          moved: false,
+        };
+        setIsDraggingLook(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+      // Bottom-Right (MARCHER CAM): Drag to Look Left / Right!
+      if (sx >= hw && sy >= hh) {
+        lookDragRef.current = {
+          active: true,
+          mode: 'look',
+          startX: e.clientX,
+          startY: e.clientY,
+          startYaw: lookYawDeg,
+          startTilt: quadOrbitTilt,
+          moved: false,
+        };
+        setIsDraggingLook(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!lookDragRef.current.active) return;
+    const dx = e.clientX - lookDragRef.current.startX;
+    const dy = e.clientY - lookDragRef.current.startY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) lookDragRef.current.moved = true;
+    if (lookDragRef.current.mode === 'orbit') {
+      setQuadOrbitYawDeg(lookDragRef.current.startYaw + dx * 0.45);
+      setQuadOrbitTilt(Math.max(0.28, Math.min(1.65, lookDragRef.current.startTilt + dy * 0.006)));
+    } else {
+      const nextYaw = Math.max(-180, Math.min(180, lookDragRef.current.startYaw + dx * 0.45));
+      setLookYawDeg(nextYaw);
+    }
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!lookDragRef.current.active) return;
+    lookDragRef.current.active = false;
+    setIsDraggingLook(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  // Tap ANY player directly on the field (works in Single Cam, Quad Real View, and PiP expand!)
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (lookDragRef.current.moved) {
+      lookDragRef.current.moved = false;
+      return;
+    }
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    // In Hero 3D Eye mode, clicking the top-right PiP Blimp expands into Quad Real View!
+    if (povCameraMode === 'hero') {
+      if (size.width >= 380 && size.height >= 260) {
+        const pipW = Math.min(220, Math.round(size.width * 0.28));
+        const pipH = Math.min(138, Math.round(size.height * 0.28));
+        const pipX = size.width - pipW - 14;
+        const pipY = 14;
+        if (sx >= pipX && sx <= pipX + pipW && sy >= pipY && sy <= pipY + pipH) {
+          setPovCameraMode('quad');
+        }
+      }
+      return;
+    }
 
     let hitVp: ViewportTransform = vp;
     let localX = sx;
@@ -789,8 +1058,6 @@ export const PlayerPOVPage: React.FC = () => {
         // Bottom-Right: MARCHER 3D CAM
         return;
       }
-    } else if (povCameraMode === '3d-eye') {
-      return;
     }
 
     const hitPad = hitVp.zoom > 1.5 ? 24 : 16;
@@ -881,17 +1148,17 @@ export const PlayerPOVPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Pyware-Beating 4-Mode Camera Switcher: Quad Real View / 2.5D / Top-Down / 3D Eye-Level */}
+            {/* V4 Hero-First 4-Mode Camera Switcher: 3D Eye + PiP / Quad Real View / 2.5D / Blimp */}
             <div
               className="flex items-center p-0.5 rounded-full border text-[11px] font-bold"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
             >
               {(
                 [
-                  { id: 'quad', label: 'Quad Real View', icon: LayoutGrid },
+                  { id: 'hero', label: '3D Eye', icon: Eye },
+                  { id: 'quad', label: 'Quad View', icon: LayoutGrid },
                   { id: '25d', label: '2.5D', icon: null },
                   { id: 'top-down', label: 'Blimp', icon: null },
-                  { id: '3d-eye', label: '3D Eye', icon: Eye },
                 ] as const
               ).map((m) => {
                 const active = povCameraMode === m.id;
@@ -903,11 +1170,11 @@ export const PlayerPOVPage: React.FC = () => {
                     className="px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors"
                     style={{
                       backgroundColor: active
-                        ? m.id === 'quad'
+                        ? m.id === 'hero'
+                          ? 'var(--accent-color)'
+                          : m.id === 'quad'
                           ? '#10b981'
-                          : m.id === '3d-eye'
-                          ? '#0284c7'
-                          : 'var(--accent-color)'
+                          : '#0284c7'
                         : 'transparent',
                       color: active ? '#ffffff' : 'var(--text-secondary)',
                     }}
@@ -919,20 +1186,69 @@ export const PlayerPOVPage: React.FC = () => {
               })}
             </div>
 
-            {/* Outdoor Sunlight High-Contrast Mode Toggle */}
-            <button
-              onClick={() => setSunlightMode((v) => !v)}
-              title="Outdoor Sunlight Mode: high-contrast bright turf & yellow spotlight for reading your phone in midday sun!"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: sunlightMode ? '#facc15' : 'var(--bg-card)',
-                borderColor: sunlightMode ? '#ca8a04' : 'var(--border-strong)',
-                color: sunlightMode ? '#09090b' : 'var(--text-primary)',
-              }}
+            {/* 360° Orbit Toggle for Quad View (auto-orbits SKY & GROUND cams around the marcher!) */}
+            {povCameraMode === 'quad' && (
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setAutoQuadOrbit((v) => !v)}
+                  title="Auto-orbit 360° around your marcher in Sky & Ground Cams (or drag directly on either 3D pane!)"
+                  className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: autoQuadOrbit ? '#0284c7' : 'var(--bg-card)',
+                    borderColor: autoQuadOrbit ? '#0369a1' : 'var(--border-strong)',
+                    color: autoQuadOrbit ? '#ffffff' : 'var(--text-primary)',
+                  }}
+                >
+                  <Orbit className={`w-3.5 h-3.5 ${autoQuadOrbit ? 'animate-spin' : ''}`} />
+                  <span>360° Orbit</span>
+                </button>
+                {(Math.abs(quadOrbitYawDeg) > 4 || Math.abs(quadOrbitTilt - 1) > 0.08 || Math.abs(lookYawDeg) > 4) && (
+                  <button
+                    onClick={() => {
+                      setAutoQuadOrbit(false);
+                      setQuadOrbitYawDeg(0);
+                      setQuadOrbitTilt(1);
+                      setLookYawDeg(0);
+                    }}
+                    title="Reset Quad 3D Orbit & Head Look back to Front"
+                    className="px-2 py-1 rounded-full border text-[10px] font-bold cursor-pointer hover:opacity-80"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 3D Stadium Lighting Mood Switcher (Golden Hour / Midday Sun / Night Lights) */}
+            <div
+              className="flex items-center p-0.5 rounded-full border text-[10px] font-mono-meta font-bold"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
-              <Sun className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{sunlightMode ? 'Sun ON' : 'Sun'}</span>
-            </button>
+              {(
+                [
+                  { id: 'golden', label: 'Golden' },
+                  { id: 'midday', label: 'Midday' },
+                  { id: 'night', label: 'Night' },
+                ] as Array<{ id: LightingMood; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setPovLightingMood(m.id)}
+                  className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: povLightingMood === m.id ? 'var(--accent-color)' : 'transparent',
+                    color: povLightingMood === m.id ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
 
             {/* Quick Prev / Select / Next Player Switcher */}
             <div
@@ -1007,50 +1323,67 @@ export const PlayerPOVPage: React.FC = () => {
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
           <canvas
             ref={canvasRef}
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            onPointerCancel={handleCanvasPointerUp}
             onClick={handleCanvasClick}
-            className="w-full h-full block cursor-pointer"
+            className={`w-full h-full block ${
+              povCameraMode === 'hero' || povCameraMode === 'quad'
+                ? isDraggingLook
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab'
+                : 'cursor-pointer'
+            }`}
           />
 
-          {/* 3D Eye-Level Head-Turn Slider (Look Left / Front / Right) */}
-          {povCameraMode === '3d-eye' && (
-            <div
-              className="absolute top-12 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1.5 rounded-full border shadow-lg text-[11px] font-bold select-none"
-              style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
-            >
-              <span style={{ color: 'var(--text-secondary)' }}>Look:</span>
-              <button
-                onClick={() => setLookYawDeg(-90)}
-                className="px-2 py-0.5 rounded-full border text-[10px] cursor-pointer"
-                style={{ borderColor: 'var(--border-color)' }}
+          {/* Compact Non-Intrusive Head-Turn Reset Pill (only appears after dragging to look!) */}
+          {povCameraMode === 'hero' && (
+            <div className="absolute top-3.5 left-3.5 flex items-center gap-1.5 select-none pointer-events-auto">
+              <div
+                className="px-2.5 py-1 rounded-full text-[10px] font-mono-meta font-bold border shadow-sm backdrop-blur-md"
+                style={{
+                  backgroundColor: 'rgba(12, 16, 23, 0.72)',
+                  borderColor: 'rgba(255,255,255,0.2)',
+                  color: '#e2e8f0',
+                }}
               >
-                ← Left
-              </button>
-              <input
-                type="range"
-                min={-180}
-                max={180}
-                step={5}
-                value={lookYawDeg}
-                onChange={(e) => setLookYawDeg(Number(e.target.value))}
-                className="w-28 accent-sky-500 cursor-pointer"
-              />
-              <button
-                onClick={() => setLookYawDeg(0)}
-                className="px-2 py-0.5 rounded-full border text-[10px] cursor-pointer"
-                style={{ borderColor: 'var(--border-color)' }}
-              >
-                Center
-              </button>
-              <button
-                onClick={() => setLookYawDeg(90)}
-                className="px-2 py-0.5 rounded-full border text-[10px] cursor-pointer"
-                style={{ borderColor: 'var(--border-color)' }}
-              >
-                Right →
-              </button>
+                {Math.abs(lookYawDeg) > 4
+                  ? `LOOK ${lookYawDeg > 0 ? '+' : ''}${Math.round(lookYawDeg)}°`
+                  : 'DRAG TO LOOK LEFT / RIGHT'}
+              </div>
+              {Math.abs(lookYawDeg) > 4 && (
+                <button
+                  onClick={() => setLookYawDeg(0)}
+                  className="px-2.5 py-1 rounded-full text-[10px] font-bold border shadow-sm cursor-pointer hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--accent-color)',
+                    borderColor: 'rgba(255,255,255,0.25)',
+                    color: '#ffffff',
+                  }}
+                >
+                  Center
+                </button>
+              )}
             </div>
           )}
 
+          {/* Re-open Student Sheet Pill when collapsed (full-screen 3D POV mode!) */}
+          {sheetCollapsed && myPerformer && (
+            <button
+              onClick={() => setSheetCollapsed(false)}
+              title="Open Student Dot Sheet"
+              className="absolute bottom-3.5 right-3.5 px-3 py-1.5 rounded-full border shadow-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer hover:scale-[1.02] transition-transform"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>{myPerformer.code} Sheet</span>
+            </button>
+          )}
         </div>
 
         {/* Docked Bottom Transport Bar (Never overlaps BLIMP CAM or MARCHER CAM!) */}
@@ -1176,215 +1509,418 @@ export const PlayerPOVPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Right: "My Next To-Do" Student Dashboard Card */}
-      {myPerformer && (
-        <div
-          className="w-full lg:w-84 shrink-0 rounded-3xl border-2 p-5 overflow-y-auto space-y-4 shadow-sm"
-          style={{
-            backgroundColor: 'var(--bg-panel)',
-            borderColor: 'var(--border-strong)',
-          }}
-        >
-          {/* Identity Card */}
-          <div className="flex items-center gap-3.5">
-            <div
-              className="w-14 h-14 rounded-full overflow-hidden border-2 flex items-center justify-center shrink-0"
+      {/* Right: Relatable & Beginner-Friendly Marcher Coach Sheet */}
+      {myPerformer && !sheetCollapsed && (() => {
+        const coord = formatMarchingCoordinate(myPerformer.x, myPerformer.y, venue);
+        const facingDeg = ((((myPerformer.facingAngle * 180) / Math.PI) % 360) + 360) % 360;
+        const facingLabel =
+          facingDeg >= 45 && facingDeg < 135
+            ? 'Facing Front (Audience)'
+            : facingDeg >= 135 && facingDeg < 225
+            ? 'Facing Left Sideline'
+            : facingDeg >= 225 && facingDeg < 315
+            ? 'Facing Back Field'
+            : 'Facing Right Sideline';
+
+        const moveArrow = !moveInfo || moveInfo.steps === 0
+          ? '●'
+          : moveInfo.direction === 'Forward'
+          ? '↓'
+          : moveInfo.direction === 'Backward'
+          ? '↑'
+          : moveInfo.direction === 'Left'
+          ? '←'
+          : moveInfo.direction === 'Right'
+          ? '→'
+          : moveInfo.direction === 'Forward-Left'
+          ? '↙'
+          : moveInfo.direction === 'Forward-Right'
+          ? '↘'
+          : moveInfo.direction === 'Backward-Left'
+          ? '↖'
+          : '↗';
+
+        const renderNeighborTile = (
+          label: string,
+          nb: Performer | null,
+          align: 'center' | 'left' = 'center'
+        ) => {
+          const nbInst = nb ? instMap.get(nb.instrumentId) : null;
+          const stepsAway = nb
+            ? (Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6).toFixed(1)
+            : null;
+          return (
+            <button
+              type="button"
+              disabled={!nb}
+              onClick={() => nb && setSelectedId(nb.id)}
+              title={nb ? `Tap to step into ${nb.name || nb.code}'s 3D view` : 'Open space on field'}
+              className={`w-full px-2.5 py-2 rounded-2xl border transition-all ${
+                align === 'center' ? 'text-center' : 'text-left'
+              } ${
+                nb
+                  ? 'cursor-pointer hover:border-sky-500 hover:shadow-sm active:scale-[0.98]'
+                  : 'opacity-50 cursor-default'
+              }`}
               style={{
-                borderColor: myInst?.defaultColor ?? '#10b981',
-                backgroundColor: 'var(--bg-card)',
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-color)',
               }}
             >
-              {myPerformer.avatarUrl ? (
-                <img src={myPerformer.avatarUrl} alt={myPerformer.code} className="w-full h-full object-cover" />
-              ) : (
-                <User className="w-6 h-6" style={{ color: 'var(--text-secondary)' }} />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: myInst?.defaultColor }}>
-                {myPerformer.code} · {myInst?.name}
+              <div
+                className="font-mono-meta text-[9px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {label}
               </div>
-              <h2 className="text-xl font-extrabold truncate">
-                {myPerformer.name || myPerformer.code}
-              </h2>
-            </div>
-          </div>
+              <div className="flex items-center justify-center gap-1 mt-0.5">
+                {nb && (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: nbInst?.defaultColor ?? '#0ea5e9' }}
+                  />
+                )}
+                <span className="font-extrabold text-[11px] truncate">
+                  {nb ? nb.name || nb.code : 'Open Space'}
+                </span>
+              </div>
+              <div className="text-[10px] font-semibold text-sky-500 mt-0.5">
+                {stepsAway ? `${stepsAway} steps` : 'No one here'}
+              </div>
+            </button>
+          );
+        };
 
-          {/* Current Spot */}
-          <div className="p-3.5 rounded-2xl border space-y-1" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
-            <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              <MapPin className="w-3.5 h-3.5" />
-              Where You Are Now ({currentSet?.name})
-            </div>
-            <div className="text-sm font-extrabold">
-              {formatFieldCoord(myPerformer.x, myPerformer.y, venue)}
-            </div>
-          </div>
-
-          {/* Action / Cue & Director Notes */}
-          <div className="p-3.5 rounded-2xl border space-y-1.5" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
-            <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider text-amber-500">
-              <Sparkles className="w-3.5 h-3.5" />
-              Your Action &amp; To-Dos
-            </div>
-            {myPerformer.currentAction ? (
-              <div className="inline-block px-3 py-1 rounded-full bg-amber-400 text-black font-extrabold text-xs">
-                {myPerformer.currentAction}
-              </div>
-            ) : (
-              <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                No special solo action on this set.
-              </div>
-            )}
-            {linkedProp && (
-              <div className="text-xs font-semibold pt-1">
-                Prop Task: Move <strong>{linkedProp.label}</strong> with crew.
-              </div>
-            )}
-            {currentSet?.notes && (
-              <div className="text-xs pt-1 border-t" style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}>
-                Director Note: <strong style={{ color: 'var(--text-primary)' }}>{currentSet.notes}</strong>
-              </div>
-            )}
-          </div>
-
-          {/* Next Move Instructions */}
-          <div className="p-3.5 rounded-2xl border space-y-1.5" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
-            <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider text-sky-500">
-              <Compass className="w-3.5 h-3.5" />
-              Next Formation Move
-            </div>
-            {moveInfo && nextSet ? (
-              <>
-                <div className="text-sm font-extrabold">
-                  {moveInfo.steps === 0
-                    ? `Hold spot into ${nextSet.name}`
-                    : `March ${moveInfo.direction} · ${moveInfo.steps} steps`}
+        return (
+          <div
+            className="w-full lg:w-80 shrink-0 rounded-3xl border-2 p-4 overflow-y-auto space-y-3 shadow-sm"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            {/* 1. Friendly Identity Header + Facing Direction */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-12 h-12 rounded-2xl overflow-hidden border-2 flex items-center justify-center shrink-0 shadow-xs"
+                  style={{
+                    borderColor: myInst?.defaultColor ?? '#10b981',
+                    backgroundColor: 'var(--bg-card)',
+                  }}
+                >
+                  {myPerformer.avatarUrl ? (
+                    <img src={myPerformer.avatarUrl} alt={myPerformer.code} className="w-full h-full object-cover" />
+                  ) : (
+                    <User className="w-5 h-5" style={{ color: 'var(--text-secondary)' }} />
+                  )}
                 </div>
-                <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Over <strong>{moveInfo.counts} counts</strong> ({moveInfo.seconds}s @ {moveInfo.bpm} BPM) · Style: <strong className="uppercase">{moveInfo.style}</strong>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="px-1.5 py-0.5 rounded-md font-mono-meta text-[9px] font-extrabold uppercase text-white"
+                      style={{ backgroundColor: myInst?.defaultColor ?? '#E5482B' }}
+                    >
+                      {myPerformer.code}
+                    </span>
+                    <span className="text-[11px] font-bold truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {myInst?.name}
+                    </span>
+                  </div>
+                  <h2 className="font-display text-base font-extrabold truncate leading-tight mt-0.5">
+                    {myPerformer.name || `Marcher ${myPerformer.code}`}
+                  </h2>
+                  <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    {facingLabel}
+                  </div>
                 </div>
-                {moveInfo.steps > 0 && (() => {
-                  const yds = moveInfo.steps * 0.625;
-                  const ratio = Number((5 / Math.max(0.01, yds / Math.max(1, moveInfo.counts))).toFixed(1));
-                  const isImpossible = ratio < 5.5;
-                  const isFast = ratio >= 5.5 && ratio < 7.5;
-                  return (
-                    <div
-                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border mt-1"
+              </div>
+              <button
+                onClick={() => setSheetCollapsed(true)}
+                title="Hide guide for full-screen 3D view"
+                className="p-1.5 rounded-full border shrink-0 cursor-pointer hover:opacity-75"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 2. WHERE YOU STAND CARD (Plain-English 2-Tile Guide + Practice Progress) */}
+            {currentSet && (() => {
+              const learnedCount = sets.filter(
+                (s) => learnedMap[`${showName}::${myPerformer.code}::${s.id}`]
+              ).length;
+              const isCurLearned = Boolean(
+                learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
+              );
+              return (
+                <div
+                  className="p-3.5 rounded-2xl border space-y-2.5"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Where You Stand</span>
+                    </span>
+                    <button
+                      onClick={() => toggleSetLearned(currentSet.id)}
+                      className="px-2.5 py-1 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-all active:scale-95"
                       style={{
-                        backgroundColor: isImpossible
-                          ? 'rgba(244, 63, 94, 0.14)'
-                          : isFast
-                          ? 'rgba(245, 158, 11, 0.14)'
-                          : 'rgba(16, 185, 129, 0.14)',
-                        borderColor: isImpossible
-                          ? 'rgba(244, 63, 94, 0.4)'
-                          : isFast
-                          ? 'rgba(245, 158, 11, 0.4)'
-                          : 'rgba(16, 185, 129, 0.4)',
-                        color: isImpossible ? '#f43f5e' : isFast ? '#d97706' : '#059669',
+                        backgroundColor: isCurLearned ? '#10b981' : 'var(--bg-panel)',
+                        borderColor: isCurLearned ? '#065f46' : 'var(--border-strong)',
+                        color: isCurLearned ? '#ffffff' : 'var(--text-primary)',
                       }}
                     >
-                      <span>
-                        Step Size: {ratio}-to-5 ·{' '}
-                        {isImpossible ? '⚠ Sprint!' : isFast ? 'Jazz Run' : 'Standard March'}
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{isCurLearned ? 'Got It! ✓' : 'Mark Practiced'}</span>
+                    </button>
+                  </div>
+
+                  {/* Two easy-to-read visual coordinate tiles */}
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <div
+                      className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                        ↔ Left / Right
+                      </span>
+                      <span className="text-xs font-extrabold text-right">
+                        {coord.sideToSide}
                       </span>
                     </div>
-                  );
-                })()}
-              </>
-            ) : (
-              <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Final formation of the show! Add more Sets on <strong>02 Stage</strong> to see your next move.
-              </div>
-            )}
-          </div>
-
-          {/* Student Mastery Progress Bar ("Learned ✓") & Personal Reminder */}
-          {currentSet && (() => {
-            const learnedCount = sets.filter(
-              (s) => learnedMap[`${showName}::${myPerformer.code}::${s.id}`]
-            ).length;
-            const isCurLearned = Boolean(
-              learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
-            );
-            const myNote =
-              studentNotesMap[`${showName}::${myPerformer.code}::${currentSet.id}`] ?? '';
-            return (
-              <div
-                className="p-3.5 rounded-2xl border space-y-2"
-                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-meta text-[10px] font-bold uppercase tracking-wider text-emerald-500">
-                    MY MASTERY · {learnedCount}/{sets.length} SETS
-                  </span>
-                  <button
-                    onClick={() => toggleSetLearned(currentSet.id)}
-                    className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: isCurLearned ? '#10b981' : 'transparent',
-                      borderColor: isCurLearned ? '#065f46' : 'var(--border-strong)',
-                      color: isCurLearned ? '#ffffff' : 'var(--text-primary)',
-                    }}
-                  >
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>{isCurLearned ? 'Learned ✓' : 'Mark Learned'}</span>
-                  </button>
-                </div>
-                <div className="h-1.5 rounded-full overflow-hidden bg-black/15 dark:bg-white/15">
-                  <div
-                    className="h-full bg-emerald-500 transition-all"
-                    style={{ width: `${Math.round((learnedCount / Math.max(1, sets.length)) * 100)}%` }}
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={myNote}
-                  onChange={(e) => updateStudentNote(currentSet.id, e.target.value)}
-                  placeholder={`Add personal reminder for ${currentSet.name}...`}
-                  className="w-full px-2.5 py-1.5 rounded-xl border bg-transparent text-[11px] outline-none"
-                  style={{ borderColor: 'var(--border-color)' }}
-                />
-              </div>
-            );
-          })()}
-
-          {/* Nearest Neighbors Radar (with Exact 8-to-5 Step Distances!) */}
-          <div className="p-3.5 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
-            <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-              <Users className="w-3.5 h-3.5" />
-              Nearest Bandmates (Step Distance)
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 text-xs">
-              {(
-                [
-                  ['Left ←', neighbors.left],
-                  ['Right →', neighbors.right],
-                  ['Front ↓', neighbors.front],
-                  ['Back ↑', neighbors.back],
-                ] as const
-              ).map(([dir, nb]) => {
-                const stepsAway = nb
-                  ? (Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6).toFixed(1)
-                  : null;
-                return (
-                  <div key={dir} className="p-2 rounded-xl border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
-                    <div className="font-mono-meta text-[9px] uppercase flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
-                      <span>{dir}</span>
-                      {stepsAway && <span className="text-sky-500 font-bold">{stepsAway} st</span>}
-                    </div>
-                    <div className="font-bold truncate">
-                      {nb ? `${nb.name || nb.code}` : 'Open Edge'}
+                    <div
+                      className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                        ↕ Front / Back
+                      </span>
+                      <span className="text-xs font-extrabold text-right">
+                        {coord.frontToBack}
+                      </span>
                     </div>
                   </div>
-                );
-              })}
+
+                  {/* Segmented Set Mastery Bar */}
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <div className="flex-1 flex items-center gap-1">
+                      {sets.map((s) => {
+                        const done = Boolean(learnedMap[`${showName}::${myPerformer.code}::${s.id}`]);
+                        const active = s.id === currentSet.id;
+                        return (
+                          <div
+                            key={s.id}
+                            className="h-1.5 flex-1 rounded-full transition-all"
+                            style={{
+                              backgroundColor: done
+                                ? '#10b981'
+                                : active
+                                ? 'var(--accent-color)'
+                                : 'rgba(148, 163, 184, 0.35)',
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="text-[10px] font-bold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                      {learnedCount} of {sets.length} ready
+                    </span>
+                  </div>
+
+                  {/* Action / Prop / Director Note (only if present) */}
+                  {(myPerformer.currentAction || linkedProp || currentSet.notes) && (
+                    <div
+                      className="pt-2 border-t space-y-1.5"
+                      style={{ borderColor: 'var(--border-color)' }}
+                    >
+                      {myPerformer.currentAction && (
+                        <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black font-extrabold text-[11px]">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Cue: {myPerformer.currentAction}</span>
+                        </div>
+                      )}
+                      {linkedProp && (
+                        <div className="text-[11px] font-semibold">
+                          Prop Crew: <strong>{linkedProp.label}</strong>
+                        </div>
+                      )}
+                      {currentSet.notes && (
+                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          Director Tip: <strong style={{ color: 'var(--text-primary)' }}>{currentSet.notes}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* 3. YOUR NEXT MOVE CARD (Visual Arrow + Human Pace Coach) */}
+            <div
+              className="p-3.5 rounded-2xl border space-y-2.5"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-extrabold">
+                  <Compass className="w-3.5 h-3.5 text-sky-500" />
+                  <span>Your Next Move</span>
+                </span>
+                {nextSet && (
+                  <button
+                    onClick={handleTogglePlayMove}
+                    className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: isPlayingMove ? '#ef4444' : '#0284c7',
+                      color: '#ffffff',
+                    }}
+                  >
+                    {isPlayingMove ? <Square className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                    <span>{isPlayingMove ? 'Stop' : 'Watch Move'}</span>
+                  </button>
+                )}
+              </div>
+
+              {moveInfo && nextSet ? (
+                <>
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="w-11 h-11 rounded-2xl flex items-center justify-center text-xl font-black shrink-0 border"
+                      style={{
+                        backgroundColor: moveInfo.steps === 0 ? 'rgba(16,185,129,0.14)' : 'rgba(14,165,233,0.14)',
+                        borderColor: moveInfo.steps === 0 ? 'rgba(16,185,129,0.35)' : 'rgba(14,165,233,0.35)',
+                        color: moveInfo.steps === 0 ? '#10b981' : '#0ea5e9',
+                      }}
+                    >
+                      {moveArrow}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold leading-snug">
+                        {moveInfo.steps === 0
+                          ? `Hold Your Spot`
+                          : `Walk ${moveInfo.direction}`}
+                      </div>
+                      <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                        {moveInfo.steps === 0
+                          ? `Stay put into ${nextSet.name} (${moveInfo.counts} counts)`
+                          : `${moveInfo.steps} steps in ${moveInfo.counts} counts · ${moveInfo.bpm} BPM`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {moveInfo.steps > 0 && (() => {
+                    const yds = moveInfo.steps * 0.625;
+                    const ratio = Number((5 / Math.max(0.01, yds / Math.max(1, moveInfo.counts))).toFixed(1));
+                    const isImpossible = ratio < 5.5;
+                    const isFast = ratio >= 5.5 && ratio < 7.5;
+                    return (
+                      <div
+                        className="px-3 py-1.5 rounded-xl text-[11px] font-bold border flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: isImpossible
+                            ? 'rgba(244, 63, 94, 0.13)'
+                            : isFast
+                            ? 'rgba(245, 158, 11, 0.13)'
+                            : 'rgba(16, 185, 129, 0.13)',
+                          borderColor: isImpossible
+                            ? 'rgba(244, 63, 94, 0.35)'
+                            : isFast
+                            ? 'rgba(245, 158, 11, 0.35)'
+                            : 'rgba(16, 185, 129, 0.35)',
+                          color: isImpossible ? '#f43f5e' : isFast ? '#d97706' : '#059669',
+                        }}
+                      >
+                        <span>
+                          {isImpossible
+                            ? 'Big Sprint — Take long fast strides!'
+                            : isFast
+                            ? 'Brisk Jazz Run — Keep your pace up'
+                            : 'Comfortable standard march'}
+                        </span>
+                        <span className="font-mono-meta text-[10px] opacity-80 shrink-0">
+                          {ratio}-to-5
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <div className="text-xs font-medium py-1" style={{ color: 'var(--text-secondary)' }}>
+                  You&rsquo;re on the final formation of the show!
+                </div>
+              )}
+            </div>
+
+            {/* 4. WHO'S AROUND YOU — VISUAL COMPASS RADAR (YOU IN THE CENTER!) */}
+            <div
+              className="p-3.5 rounded-2xl border space-y-2.5"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1.5 text-xs font-extrabold">
+                  <Users className="w-3.5 h-3.5 text-sky-500" />
+                  <span>Who&rsquo;s Around You</span>
+                </span>
+                <span className="text-[10px] font-bold text-sky-500">
+                  Tap anyone to view
+                </span>
+              </div>
+
+              {/* True Spatial Cross Layout with YOU in the center */}
+              <div className="space-y-1.5">
+                {/* Behind You (Top Center) */}
+                <div className="w-2/3 mx-auto">
+                  {renderNeighborTile('↑ Behind You', neighbors.back)}
+                </div>
+
+                {/* Left | YOU | Right */}
+                <div className="grid grid-cols-3 gap-1.5 items-center">
+                  <div>{renderNeighborTile('← Left', neighbors.left)}</div>
+                  <div
+                    className="py-2.5 px-1.5 rounded-2xl border-2 text-center shadow-xs"
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--accent-color) 14%, var(--bg-panel))',
+                      borderColor: 'var(--accent-color)',
+                    }}
+                  >
+                    <div
+                      className="font-mono-meta text-[8px] font-extrabold uppercase tracking-wider"
+                      style={{ color: 'var(--accent-color)' }}
+                    >
+                      YOU
+                    </div>
+                    <div className="font-display font-black text-xs truncate">
+                      {myPerformer.code}
+                    </div>
+                  </div>
+                  <div>{renderNeighborTile('Right →', neighbors.right)}</div>
+                </div>
+
+                {/* In Front of You (Bottom Center) */}
+                <div className="w-2/3 mx-auto">
+                  {renderNeighborTile('↓ In Front', neighbors.front)}
+                </div>
+              </div>
+
+              {/* Personal Reminder Input */}
+              {currentSet && (
+                <input
+                  type="text"
+                  value={studentNotesMap[`${showName}::${myPerformer.code}::${currentSet.id}`] ?? ''}
+                  onChange={(e) => updateStudentNote(currentSet.id, e.target.value)}
+                  placeholder={`Write a quick reminder for ${currentSet.name}...`}
+                  className="w-full px-3 py-2 rounded-xl border text-[11px] font-medium outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-panel)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                />
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Student Field Share Link & QR Code Modal (Instant Compressed + Optional Supabase Cloud) */}
       {showShareQR && myPerformer && (() => {
