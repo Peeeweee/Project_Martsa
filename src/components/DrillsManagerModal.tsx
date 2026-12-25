@@ -13,8 +13,11 @@ import {
   Users,
   ArrowLeft,
   Pencil,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { buildSharedShowPayload, type SharedShowPayload } from '../utils/shareDrill';
 import {
   detectMarkerPreset,
   PURPOSE_META,
@@ -58,7 +61,54 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose }) => {
     archiveDrill,
     restoreDrill,
     deleteDrillPermanently,
+    loadSharedShowPayload,
+    fieldTheme,
+    uniformColors,
+    instruments,
+    props,
   } = useBandStore();
+
+  const handleExportMartsaFile = () => {
+    const payload = buildSharedShowPayload({
+      showName,
+      venue,
+      fieldTheme,
+      uniformColors,
+      instruments,
+      performers,
+      props,
+      sets,
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${showName.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40) || 'martsa_drill'}.martsa.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg(`Exported "${showName}.martsa.json" backup file!`);
+  };
+
+  const handleImportMartsaFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as SharedShowPayload;
+        if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.performers)) {
+          setStatusMsg('Invalid .martsa.json file — please pick a valid Martsa! drill backup.');
+          return;
+        }
+        saveCurrentDrillToLibrary(false);
+        loadSharedShowPayload(parsed);
+        useBandStore.getState().setActiveStep('stage');
+        saveCurrentDrillToLibrary(true, parsed.showName || 'Imported Drill');
+        setStatusMsg(`Imported "${parsed.showName}" (${parsed.performers.length} players, ${parsed.sets.length} Sets)!`);
+      } catch {
+        setStatusMsg('Could not read file — make sure it is a .martsa.json file.');
+      }
+    };
+    reader.readAsText(file);
+  };
 
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [view, setView] = useState<'library' | 'create' | 'edit' | 'confirm'>('library');
@@ -521,13 +571,42 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose }) => {
               </p>
             </div>
           </div>
-          <button
-            onClick={handleClose}
-            className="p-2 rounded-full border cursor-pointer hover:opacity-80"
-            style={{ borderColor: 'var(--border-color)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleExportMartsaFile}
+              title="Download a portable .martsa.json backup file of your current drill"
+              className="px-2.5 py-1.5 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">Export .martsa</span>
+            </button>
+            <label
+              title="Import a .martsa.json drill file from another choreographer or backup"
+              className="px-2.5 py-1.5 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-500" />
+              <span className="hidden sm:inline">Import</span>
+              <input
+                type="file"
+                accept=".json,.martsa.json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleImportMartsaFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button
+              onClick={handleClose}
+              className="p-2 rounded-full border cursor-pointer hover:opacity-80"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Currently Active Drill Card */}
