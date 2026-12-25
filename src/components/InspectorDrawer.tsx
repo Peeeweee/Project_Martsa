@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Trash2,
@@ -11,6 +11,8 @@ import {
   ArrowRight,
   Rows3,
   Columns3,
+  ChevronRight,
+  ChevronLeft,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { resizeImageToAvatar } from '../utils/avatar';
@@ -38,7 +40,30 @@ export const InspectorDrawer: React.FC = () => {
   } = useBandStore();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const [lineAxis, setLineAxis] = useState<'row' | 'col'>('row');
+  const [collapsed, setCollapsed] = useState(false);
+  // Ghost-through mode while dragging players on the field -> ZERO cursor fight & ZERO vibration!
+  const [isFieldDragging, setIsFieldDragging] = useState(false);
+
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (drawerRef.current && drawerRef.current.contains(e.target as Node)) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'CANVAS') {
+        setIsFieldDragging(true);
+      }
+    };
+    const onPointerUp = () => setIsFieldDragging(false);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerUp, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerUp, true);
+    };
+  }, []);
 
   const instMap = useMemo(
     () => new Map(instruments.map((i) => [i.id, i])),
@@ -119,33 +144,79 @@ export const InspectorDrawer: React.FC = () => {
     }
   };
 
+  // Minimized pill tucked cleanly below the SOLO bar inside the field container (zero overlap at ANY zoom %!)
+  if (collapsed) {
+    return (
+      <div
+        ref={drawerRef}
+        className={`glass-panel absolute top-14 right-3 z-30 px-2.5 py-1.5 rounded-xl flex items-center gap-2 select-none transition-opacity duration-150 ${
+          isFieldDragging ? 'pointer-events-none opacity-35' : 'opacity-100'
+        }`}
+        style={{ color: 'var(--text-primary)' }}
+      >
+        <button
+          onClick={() => setCollapsed(false)}
+          title="Expand Inspector"
+          className="flex items-center gap-1.5 text-[11px] font-mono-meta font-bold cursor-pointer hover:opacity-80"
+        >
+          <ChevronLeft className="w-3.5 h-3.5 text-[#E5482B]" />
+          <span>
+            {selectedPerformer && selectedPerformer.code}
+            {selectedPerformerIds.length > 1 && `${selectedPerformerIds.length} SELECTED`}
+            {selectedProp && selectedProp.label}
+          </span>
+        </button>
+        <button
+          onClick={clearSelection}
+          title="Deselect"
+          className="p-0.5 rounded-md opacity-60 hover:opacity-100 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="fixed top-44 right-8 z-40 w-76 max-h-[calc(100vh-205px)] rounded-3xl border-2 shadow-xl flex flex-col overflow-hidden select-none"
+      ref={drawerRef}
+      className={`glass-panel absolute top-14 bottom-20 right-3 z-30 w-[clamp(210px,18vw,252px)] rounded-2xl flex flex-col overflow-hidden select-none transition-opacity duration-150 ${
+        isFieldDragging ? 'pointer-events-none opacity-35' : 'opacity-100'
+      }`}
       style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-strong)',
         color: 'var(--text-primary)',
       }}
     >
       {/* Header */}
       <div
-        className="px-4 py-3 border-b flex items-center justify-between"
+        className="px-3 py-2 border-b flex items-center justify-between shrink-0"
         style={{ borderColor: 'var(--border-color)' }}
       >
-        <div className="font-mono-meta text-[11px] uppercase tracking-wider font-semibold">
+        <div className="font-mono-meta text-[10.5px] uppercase tracking-wider font-extrabold truncate">
           {selectedPerformer && `PERFORMER · ${selectedPerformer.code}`}
           {selectedPerformerIds.length > 1 && `${selectedPerformerIds.length} SELECTED`}
           {selectedProp && `PROP · ${selectedProp.type.toUpperCase()}`}
         </div>
-        <button
-          onClick={clearSelection}
-          className="p-1 rounded-full border cursor-pointer hover:opacity-80"
-          style={{ borderColor: 'var(--border-color)' }}
-          aria-label="Close inspector"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => setCollapsed(true)}
+            title="Minimize panel"
+            className="p-1 rounded-lg border cursor-pointer hover:opacity-80"
+            style={{ borderColor: 'var(--border-color)' }}
+            aria-label="Minimize inspector"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={clearSelection}
+            title="Deselect & Close"
+            className="p-1 rounded-lg border cursor-pointer hover:opacity-80"
+            style={{ borderColor: 'var(--border-color)' }}
+            aria-label="Close inspector"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Body */}
