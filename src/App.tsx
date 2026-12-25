@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
+import { LandingPage } from './components/LandingPage';
 import { useBandStore } from './store/useBandStore';
 import { resolveUITheme } from './data/themes';
 import { decodeShowFromToken, fetchShowFromSupabase } from './utils/shareDrill';
@@ -28,6 +29,13 @@ export function App() {
   const uiTheme = useBandStore((s) => s.uiTheme);
   const schoolColors = useBandStore((s) => s.schoolColors);
   const [sharedBanner, setSharedBanner] = useState<string | null>(null);
+  const [showLanding, setShowLanding] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hasShared = Boolean(
+      params.get('pov') || params.get('cloud') || window.location.hash.includes('show=')
+    );
+    return !hasShared;
+  });
 
   // Auto-load Shared Show from Cloud (?cloud=ID) or Instant Compressed Link (#show=TOKEN)
   // and open 04 Player POV when opened from a Student Share Link / QR Code (?pov=CODE)
@@ -82,12 +90,27 @@ export function App() {
     root.style.setProperty('--accent-text', palette.accentText);
   }, [uiTheme, schoolColors]);
 
+  if (showLanding) {
+    return (
+      <LandingPage
+        onEnterRoster={() => {
+          setActiveStep('roster');
+          setShowLanding(false);
+        }}
+        onResumeStage={() => {
+          setActiveStep('stage');
+          setShowLanding(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className="h-screen w-screen flex flex-col overflow-hidden"
       style={{ color: 'var(--text-primary)' }}
     >
-      <TopBar />
+      <TopBar onReturnHome={() => setShowLanding(true)} />
 
       {sharedBanner && (
         <div className="px-4 py-1.5 bg-sky-500/15 border-b border-sky-500/30 flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-300 shrink-0">
