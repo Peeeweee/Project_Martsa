@@ -1,17 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Play, Sun, Moon } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LogOut, Moon, Play, RefreshCw, Sun } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { UI_THEMES } from '../data/themes';
 import { JiggyMartsaDrumIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
 import type { LightingMood } from '../three/BandScene3D';
+import {
+  captureSessionFromUrlHash,
+  fetchMyPrivateDrills,
+  fetchMyProfile,
+  getStoredCloudUser,
+  isCloudVaultConfigured,
+  logUsageEvent,
+  signInWithEmail,
+  signOutCloud,
+  signUpWithEmail,
+  touchMyProfile,
+  type CloudDrillSummary,
+  type CloudUser,
+  type UserProfile,
+} from '../utils/cloudVault';
 
 interface LandingPageProps {
   onEnterRoster: () => void;
   onResumeStage: () => void;
 }
-
-const SHOW_PURPOSES = ['Practice', 'Competition', 'Parade', 'Halftime'] as const;
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onEnterRoster,
@@ -19,7 +32,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const {
     showName,
-    setShowName,
+    bandName,
+    setBandName,
     savedDrills,
     performers,
     instruments,
@@ -29,18 +43,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     uniformColors,
     uiTheme,
     toggleDarkLight,
+    loadSharedShowPayload,
   } = useBandStore();
 
   const isDark = UI_THEMES[uiTheme]?.isDark ?? false;
   const [mood, setMood] = useState<LightingMood>('golden');
-  const [draftTitle, setDraftTitle] = useState<string>(showName || '');
-  const [purpose, setPurpose] = useState<string>('Competition');
   const [isEntering, setIsEntering] = useState(false);
 
+  // Live Supabase Private Band Auth state right inside the front-door glass card!
+  const [user, setUser] = useState<CloudUser | null>(() => getStoredCloudUser());
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [cloudDrills, setCloudDrills] = useState<CloudDrillSummary[]>([]);
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const configured = isCloudVaultConfigured();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const instMap = useMemo(() => new Map(instruments.map((i) => [i.id, i])), [instruments]);
 
-  // Interactive 3D mouse-parallax + drag-to-orbit camera
   const orbitRef = useRef({
     yaw: -14,
     targetYaw: -14,
@@ -49,6 +74,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     startYaw: -14,
     autoPhase: 0,
   });
+
+  // Auto-capture Supabase email confirmation redirect session
+  useEffect(() => {
+    captureSessionFromUrlHash().then((captured) => {
+      if (captured) {
+        setUser(captured);
+        touchMyProfile(captured, bandName);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Load signed-in director's profile & private cloud drills
+  useEffect(() => {
+    if (!user) return;
+    fetchMyProfile(user).then((p) => {
+      if (p) setProfile(p);
+    });
+    fetchMyPrivateDrills(user).then((res) => {
+      if (!res.error) setCloudDrills(res.drills);
+    });
+    touchMyProfile(user, bandName);
+  }, [user, bandName]);
 
   useEffect(() => {
     let rafId = 0;
@@ -102,13 +150,70 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const hasExistingProgress = savedDrills.length > 0 || sets.length > 1;
 
   const triggerCinematicEnter = (fn: () => void) => {
-    const cleaned = draftTitle.trim();
-    if (cleaned) {
-      setShowName(cleaned);
-    }
     setIsEntering(true);
     setTimeout(() => fn(), 260);
   };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setStatus(null);
+    if (!email.trim() || password.length < 6) {
+      setError('Enter a valid email and at least 6 characters for your password.');
+      return;
+    }
+    setLoading(true);
+    if (mode === 'signin') {
+      const res = await signInWithEmail(email, password);
+      setLoading(false);
+      if (res.error || !res.user) {
+        setError(
+          res.error?.toLowerCase().includes('not confirmed')
+            ? 'Email not confirmed yet — open the confirmation link in your inbox, then sign in.'
+            : res.error || 'Invalid email or password.'
+        );
+        return;
+      }
+      setUser(res.user);
+      touchMyProfile(res.user, bandName);
+      logUsageEvent(res.user, 'sign_in', { bandName });
+      triggerCinematicEnter(onEnterRoster);
+    } else {
+      const res = await signUpWithEmail(email, password);
+      setLoading(false);
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      if (res.needsConfirm) {
+        setStatus('Confirmation link sent — check your inbox, then sign in.');
+        setMode('signin');
+        return;
+      }
+      if (res.user) {
+        setUser(res.user);
+        touchMyProfile(res.user, bandName);
+        logUsageEvent(res.user, 'sign_up', { bandName });
+        triggerCinematicEnter(onEnterRoster);
+      }
+    }
+  };
+
+  const handleSignOut = () => {
+    signOutCloud();
+    setUser(null);
+    setProfile(null);
+    setCloudDrills([]);
+    setError(null);
+    setStatus(null);
+  };
+
+  const planLabel =
+    profile?.plan === 'corps'
+      ? 'CORPS PLAN'
+      : profile?.plan === 'pro'
+      ? 'PRO PLAN'
+      : 'FREE STARTER';
 
   return (
     <div
@@ -198,7 +303,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </header>
 
-      {/* MAIN CLEAN NEWBIE-FRIENDLY ENTRANCE CARD */}
+      {/* MAIN FULL-BLEED EDITORIAL LOGIN CARD */}
       <main className="relative z-20 h-[calc(100vh-128px)] px-6 sm:px-10 flex items-center">
         <div className="w-full max-w-md space-y-5 spring-pop">
           <div className="space-y-2.5">
@@ -213,101 +318,218 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </h1>
           </div>
 
-          {/* Clean Frosted Start Card */}
+          {/* Clean Frosted Login / Director Welcome Card */}
           <div
             className="glass-panel rounded-2xl p-5 space-y-4 shadow-2xl"
             style={{ color: 'var(--text-primary)' }}
           >
-            <label className="block space-y-1.5">
-              <span
-                className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Name Your Show or Band Drill
-              </span>
-              <input
-                type="text"
-                value={draftTitle}
-                onChange={(e) => setDraftTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') triggerCinematicEnter(onEnterRoster);
-                }}
-                placeholder="e.g., Fiesta Parade 2026, Halftime Show..."
-                className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none transition-colors focus:border-[#E5482B]"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-color)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
+            {user ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <span>{planLabel}</span>
+                    </div>
+                    <div className="text-sm font-extrabold truncate mt-0.5">{user.email}</div>
+                  </div>
+                  <button
+                    onClick={handleSignOut}
+                    className="px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-80 shrink-0"
+                    style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+                  >
+                    <LogOut className="w-3 h-3" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
 
-            {/* Beginner-Friendly Purpose Picker */}
-            <div className="space-y-1.5">
-              <span
-                className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                What is this drill for?
-              </span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {SHOW_PURPOSES.map((item) => {
-                  const active = purpose === item;
-                  return (
+                <div className="space-y-2">
+                  <button
+                    onClick={() => triggerCinematicEnter(onEnterRoster)}
+                    className="btn-tactile w-full py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                    style={{ backgroundColor: '#E5482B', color: '#ffffff' }}
+                  >
+                    <span>Start New Drill</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  {hasExistingProgress && (
                     <button
-                      key={item}
-                      onClick={() => setPurpose(item)}
-                      className="py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all"
+                      onClick={() => triggerCinematicEnter(onResumeStage)}
+                      className="w-full py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-85 transition-opacity"
                       style={{
-                        backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-card)',
-                        color: active ? '#ffffff' : 'var(--text-secondary)',
-                        borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
                       }}
                     >
-                      {item}
+                      <Play className="w-3 h-3 text-emerald-500" />
+                      <span className="truncate">Resume &ldquo;{showName}&rdquo; on Stage</span>
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {cloudDrills.length > 0 && (
+                  <div className="pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--border-color)' }}>
+                    <div className="font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                      Private Cloud Drills ({cloudDrills.length})
+                    </div>
+                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                      {cloudDrills.map((d) => (
+                        <button
+                          key={d.id}
+                          onClick={() => {
+                            if (d.band_name) setBandName(d.band_name);
+                            loadSharedShowPayload(d.payload);
+                            triggerCinematicEnter(onResumeStage);
+                          }}
+                          className="w-full px-3 py-1.5 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer hover:border-[#E5482B] transition-colors"
+                          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                        >
+                          <span className="text-xs font-bold truncate">{d.show_name}</span>
+                          <RefreshCw className="w-3 h-3 opacity-60 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            ) : (
+              <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold tracking-tight">
+                    {mode === 'signin' ? 'Sign in' : 'Create account'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode((m) => (m === 'signin' ? 'signup' : 'signin'));
+                      setError(null);
+                      setStatus(null);
+                    }}
+                    className="text-xs font-semibold cursor-pointer"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {mode === 'signin' ? (
+                      <>
+                        New band? <span className="font-bold text-[#E5482B] underline underline-offset-2">Sign up</span>
+                      </>
+                    ) : (
+                      <>
+                        Have an account? <span className="font-bold text-[#E5482B] underline underline-offset-2">Sign in</span>
+                      </>
+                    )}
+                  </button>
+                </div>
 
-            {/* Primary Start CTA */}
-            <div className="space-y-2 pt-1">
-              <button
-                onClick={() => triggerCinematicEnter(onEnterRoster)}
-                className="btn-tactile w-full py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-                style={{
-                  backgroundColor: '#E5482B',
-                  color: '#ffffff',
-                }}
-              >
-                <span>Start Designing</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+                {error && (
+                  <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 border-l-2 border-rose-500 pl-3 py-0.5 leading-relaxed">
+                    {error}
+                  </div>
+                )}
+                {status && (
+                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 border-l-2 border-emerald-500 pl-3 py-0.5 leading-relaxed">
+                    {status}
+                  </div>
+                )}
 
-              {hasExistingProgress && (
+                <label className="block space-y-1">
+                  <span
+                    className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Email
+                  </span>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="director@yourband.org"
+                    className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none transition-colors focus:border-[#E5482B]"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span
+                    className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Password
+                  </span>
+                  <div className="relative">
+                    <input
+                      type={showPass ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Minimum 6 characters"
+                      className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs font-semibold outline-none transition-colors focus:border-[#E5482B]"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 opacity-55 hover:opacity-100 cursor-pointer"
+                    >
+                      {showPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </label>
+
                 <button
-                  onClick={() => triggerCinematicEnter(onResumeStage)}
-                  className="w-full py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-85 transition-opacity"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-color)',
-                    color: 'var(--text-primary)',
-                  }}
+                  type="submit"
+                  disabled={loading || !configured}
+                  className="btn-tactile w-full py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
+                  style={{ backgroundColor: '#E5482B', color: '#ffffff' }}
                 >
-                  <Play className="w-3 h-3 text-emerald-500" />
-                  <span className="truncate">Resume &ldquo;{showName}&rdquo; on Stage</span>
+                  <span>
+                    {loading
+                      ? 'Authenticating…'
+                      : mode === 'signin'
+                      ? 'Sign In'
+                      : 'Create Account'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              )}
-            </div>
 
-            <div
-              className="pt-2.5 border-t flex items-center justify-between font-mono-meta text-[10px]"
-              style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
-            >
-              <span>No account needed</span>
-              <span>100% Offline Ready</span>
-            </div>
+                <div
+                  className="pt-2.5 border-t flex items-center justify-between font-mono-meta text-[10px]"
+                  style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => triggerCinematicEnter(onEnterRoster)}
+                    className="font-bold hover:underline cursor-pointer"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Continue offline →
+                  </button>
+                  {hasExistingProgress ? (
+                    <button
+                      type="button"
+                      onClick={() => triggerCinematicEnter(onResumeStage)}
+                      className="font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      Resume Stage
+                    </button>
+                  ) : (
+                    <span>100% Offline Ready</span>
+                  )}
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </main>

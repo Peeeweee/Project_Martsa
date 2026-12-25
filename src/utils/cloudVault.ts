@@ -13,6 +13,16 @@ export interface CloudUser {
   refreshToken: string;
 }
 
+export type MartsaPlan = 'free' | 'pro' | 'corps';
+
+export interface UserProfile {
+  id: string;
+  email: string | null;
+  band_name: string;
+  plan: MartsaPlan;
+  last_seen_at: string;
+}
+
 export interface CloudDrillSummary {
   id: string;
   local_drill_id: string;
@@ -62,6 +72,47 @@ export function signOutCloud(): void {
   saveCloudUser(null);
 }
 
+/**
+ * Automatically captures a Supabase Auth session when the user clicks
+ * an email confirmation link (`#access_token=...&refresh_token=...`).
+ */
+export async function captureSessionFromUrlHash(): Promise<CloudUser | null> {
+  if (typeof window === 'undefined' || !window.location.hash.includes('access_token=')) {
+    return null;
+  }
+  const env = getEnv();
+  if (!env) return null;
+  try {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token') || '';
+    if (!accessToken) return null;
+
+    const res = await fetch(`${env.url}/auth/v1/user`, {
+      headers: {
+        apikey: env.key,
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!res.ok) return null;
+    const u = await res.json();
+    if (!u?.id) return null;
+
+    const user: CloudUser = {
+      id: u.id,
+      email: u.email || '',
+      accessToken,
+      refreshToken,
+    };
+    saveCloudUser(user);
+    // Clean sensitive token fragment out of the browser address bar
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return user;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithEmail(
   email: string,
   password: string
@@ -105,13 +156,19 @@ export async function signUpWithEmail(
     return { user: null, error: 'Cloud Vault is not configured yet (add VITE_SUPABASE_URL & VITE_SUPABASE_PUBLISHABLE_KEY in .env.local).' };
   }
   try {
+    const redirectTo =
+      typeof window !== 'undefined' ? window.location.origin : undefined;
     const res = await fetch(`${env.url}/auth/v1/signup`, {
       method: 'POST',
       headers: {
         apikey: env.key,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ email: email.trim(), password }),
+      body: JSON.stringify({
+        email: email.trim(),
+        password,
+        ...(redirectTo ? { options: { emailRedirectTo: redirectTo } } : {}),
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -201,5 +258,77 @@ export async function fetchMyPrivateDrills(
     return { drills: Array.isArray(data) ? data : [] };
   } catch {
     return { drills: [], error: 'Could not load private cloud drills.' };
+  }
+}
+
+/** Reads the signed-in user's server-verified profile & plan tier (`free` | `pro` | `corps`) */
+export async function fetchMyProfile(user: CloudUser): Promise<UserProfile | null> {
+  const env = getEnv();
+  if (!env) return null;
+  try {
+    const res = await fetch(
+      `${env.url}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=id,email,band_name,plan,last_seen_at`,
+      {
+        headers: {
+          apikey: env.key,
+          Authorization: `Bearer ${user.accessToken}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as UserProfile[];
+    return rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Updates band_name & last_seen_at (RLS + DB trigger guarantees client can never tamper with `plan`) */
+export async function touchMyProfile(user: CloudUser, bandName?: string): Promise<void> {
+  const env = getEnv();
+  if (!env) return;
+  try {
+    const patch: Record<string, string> = { last_seen_at: new Date().toISOString() };
+    if (bandName && bandName.trim()) patch.band_name = bandName.trim();
+    await fetch(`${env.url}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}`, {
+      method: 'PATCH',
+      headers: {
+        apikey: env.key,
+        Authorization: `Bearer ${user.accessToken}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify(patch),
+    });
+  } catch {
+    // non-blocking telemetry
+  }
+}
+
+/** Logs a lightweight usage event (e.g., sign_in, sync_drill) to monitor active bands & features */
+export async function logUsageEvent(
+  user: CloudUser,
+  eventName: string,
+  meta: Record<string, unknown> = {}
+): Promise<void> {
+  const env = getEnv();
+  if (!env) return;
+  try {
+    await fetch(`${env.url}/rest/v1/usage_events`, {
+      method: 'POST',
+      headers: {
+        apikey: env.key,
+        Authorization: `Bearer ${user.accessToken}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        user_id: user.id,
+        event_name: eventName,
+        meta,
+      }),
+    });
+  } catch {
+    // non-blocking telemetry
   }
 }
