@@ -9,8 +9,6 @@ import {
   AlignVerticalJustifyCenter,
   Maximize2,
   Minimize2,
-  Undo2,
-  Redo2,
   Type,
   Trash2,
   Play,
@@ -99,8 +97,6 @@ export const ChoreoDock: React.FC = () => {
     snakeWidth,
     lastChoreoLabel,
     copiedSpots,
-    historyPast,
-    historyFuture,
     applyFormation,
     previewFormation,
     setIsDrawingSnake,
@@ -114,8 +110,6 @@ export const ChoreoDock: React.FC = () => {
     pasteCopiedSpots,
     mirrorCloneLeftToRight,
     selectSmartGroup,
-    undo,
-    redo,
   } = useBandStore();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -337,24 +331,6 @@ export const ChoreoDock: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            onClick={undo}
-            disabled={historyPast.length === 0}
-            title="Undo (Ctrl+Z)"
-            className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-            style={{ borderColor: 'var(--border-color)' }}
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={redo}
-            disabled={historyFuture.length === 0}
-            title="Redo (Ctrl+Y)"
-            className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-            style={{ borderColor: 'var(--border-color)' }}
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
           <button
             onClick={() => setCollapsed(true)}
             title="Minimize Dock"
