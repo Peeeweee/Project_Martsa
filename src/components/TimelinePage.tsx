@@ -27,9 +27,19 @@ import {
 } from 'lucide-react';
 import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
-import { getSharedShowAudio, loadSharedShowAudio } from '../utils/showAudio';
+import {
+  getSharedShowAudio,
+  loadSharedShowAudio,
+  pauseSharedAudio,
+  playSharedAudio,
+  seekSharedAudio,
+  subscribeSharedShowAudio,
+} from '../utils/showAudio';
+import { AudioTimelineTrack } from './AudioTimelineTrack';
+import { MusicStudioModal } from './MusicStudioModal';
 import type { LightingMood } from '../three/BandScene3D';
 import { useBandStore } from '../store/useBandStore';
+import { EmptyDrillCard } from './EmptyDrillCard';
 import { FIELD_THEMES } from '../data/themes';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
 import {
@@ -107,9 +117,9 @@ export const TimelinePage: React.FC = () => {
 
   const [showSectionLanes, setShowSectionLanes] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
-  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [showDirectorPacket, setShowDirectorPacket] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showMusicModal, setShowMusicModal] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -146,6 +156,17 @@ export const TimelinePage: React.FC = () => {
   const lastSpokenSetRef = useRef<number>(-1);
   const [audioName, setAudioName] = useState<string | null>(() => getSharedShowAudio().fileName);
   const audioRef = useRef<HTMLAudioElement | null>(getSharedShowAudio().audio);
+
+  // Stay synced whenever music is loaded/changed from 02 Stage, Persis Showdown, or CapCut track
+  useEffect(() => {
+    const sync = () => {
+      const shared = getSharedShowAudio();
+      audioRef.current = shared.audio;
+      setAudioName(shared.fileName);
+    };
+    sync();
+    return subscribeSharedShowAudio(sync);
+  }, []);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -536,7 +557,6 @@ export const TimelinePage: React.FC = () => {
       performers.length,
       uniformColors,
       sets,
-      totalDuration,
     ]
   );
 
@@ -548,15 +568,11 @@ export const TimelinePage: React.FC = () => {
   // 60 FPS Playback Loop
   useEffect(() => {
     if (!isPlaying) {
-      audioRef.current?.pause();
+      pauseSharedAudio();
       return;
     }
 
-    if (audioRef.current) {
-      audioRef.current.currentTime = currentTime;
-      audioRef.current.playbackRate = speed;
-      audioRef.current.play().catch(() => {});
-    }
+    playSharedAudio(currentTime, speed);
 
     let rafId = 0;
     let lastNow = performance.now();
@@ -705,33 +721,6 @@ export const TimelinePage: React.FC = () => {
     const sharedAudio = loadSharedShowAudio(file);
     audioRef.current = sharedAudio;
     setAudioName(file.name);
-
-    try {
-      const arrayBuf = await file.arrayBuffer();
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const decodeCtx = new Ctx();
-      const audioBuf = await decodeCtx.decodeAudioData(arrayBuf);
-      const raw = audioBuf.getChannelData(0);
-      const bars = 180;
-      const blockSize = Math.max(1, Math.floor(raw.length / bars));
-      const peaks: number[] = [];
-      let maxPeak = 0.01;
-      for (let i = 0; i < bars; i++) {
-        let sum = 0;
-        const start = i * blockSize;
-        for (let j = 0; j < blockSize; j += 4) {
-          sum = Math.max(sum, Math.abs(raw[start + j] || 0));
-        }
-        peaks.push(sum);
-        if (sum > maxPeak) maxPeak = sum;
-      }
-      setWaveformPeaks(peaks.map((p) => Math.max(0.08, p / maxPeak)));
-      decodeCtx.close().catch(() => {});
-    } catch {
-      setWaveformPeaks([]);
-    }
   };
 
   // Export & Import JSON Show File
@@ -827,16 +816,16 @@ export const TimelinePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 px-4 sm:px-6 pb-4 gap-3 overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden" style={{ backgroundColor: 'var(--bg-panel)' }}>
       <input ref={audioInputRef} type="file" accept="audio/*" onChange={handleAudioUpload} className="hidden" />
       <input ref={jsonInputRef} type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
 
-      {/* Top Framed 2.5D Simulation Monitor */}
+      {/* Flush Edge-to-Edge 3D Simulation Monitor */}
       <div
-        className="flex-1 flex flex-col min-h-0 rounded-3xl border-2 overflow-hidden shadow-sm"
+        className="flex-1 flex flex-col min-h-0 overflow-hidden border-b"
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
+          borderColor: 'var(--border-color)',
         }}
       >
         {/* Simulation Top Bar */}
@@ -894,7 +883,8 @@ export const TimelinePage: React.FC = () => {
                 <span>3D Real View</span>
               </button>
 
-              {realView3D && (
+              {performers.length === 0 && <EmptyDrillCard context="timeline" placement="floating" />}
+          {realView3D && (
                 <>
                   <button
                     onClick={() =>
@@ -964,9 +954,9 @@ export const TimelinePage: React.FC = () => {
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               <button
-                onClick={() => audioInputRef.current?.click()}
+                onClick={() => setShowMusicModal(true)}
                 className="px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-80"
-                title="Upload MP3/WAV song to sync with show playback"
+                title="Open Show Audio Studio (Upload MP3/WAV, Paste YouTube/URL, or Built-in Rehearsal Track)"
               >
                 <Music className="w-3.5 h-3.5 text-sky-500" />
                 <span className="max-w-[96px] truncate">{audioName ?? 'Music'}</span>
@@ -1126,6 +1116,7 @@ export const TimelinePage: React.FC = () => {
             }}
             className={`w-full h-full block ${realView3D ? 'cursor-grab active:cursor-grabbing' : ''}`}
           />
+          {performers.length === 0 && <EmptyDrillCard context="timeline" placement="floating" />}
           {realView3D && (
             <div
               className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-lg font-mono-meta text-[10px] glass-panel"
@@ -1270,82 +1261,34 @@ export const TimelinePage: React.FC = () => {
 
         {!cinemaMode && (
         <>
-        {/* Real Audio Waveform Bar + 1-Click "Sync Set to Music Drop" (shown when MP3/WAV uploaded!) */}
-        {waveformPeaks.length > 0 && (
-          <div
-            className="rounded-2xl border p-2 space-y-1.5"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-          >
-            <div className="flex items-center justify-between gap-2 text-[10px] font-mono-meta px-1">
-              <span className="font-bold flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
-                <Music className="w-3 h-3 text-emerald-500" />
-                AUDIO WAVEFORM · {audioName} · CLICK ANY BEAT TO SEEK
-              </span>
-              {selectedSetIdx > 0 && activeEditSet && (
-                <button
-                  onClick={() => {
-                    const seg = segments[selectedSetIdx];
-                    if (!seg) return;
-                    const newDur = Math.max(0.5, Number((currentTime - seg.startSec).toFixed(1)));
-                    const bpm = activeEditSet.bpm || 120;
-                    const newCounts = Math.max(1, Math.round((newDur * bpm) / 60));
-                    updateSet(activeEditSet.id, {
-                      durationSeconds: newDur,
-                      counts: newCounts,
-                    });
-                  }}
-                  title="Sets the selected Set's arrival beat right at the current music playhead!"
-                  className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white font-extrabold cursor-pointer hover:brightness-110"
-                >
-                  Sync &ldquo;{activeEditSet.name}&rdquo; Hit to Playhead ({currentTime.toFixed(1)}s)
-                </button>
-              )}
-            </div>
-            <div
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                setIsPlaying(false);
-                setCurrentTime(Number((frac * totalDuration).toFixed(2)));
-              }}
-              className="relative h-10 w-full rounded-xl overflow-hidden flex items-center gap-[1px] px-1 cursor-pointer select-none"
-              style={{ backgroundColor: 'var(--bg-panel)' }}
-            >
-              {waveformPeaks.map((pk, idx) => {
-                const barFrac = idx / waveformPeaks.length;
-                const playFrac = currentTime / Math.max(0.1, totalDuration);
-                const passed = barFrac <= playFrac;
-                return (
-                  <div
-                    key={idx}
-                    className="flex-1 rounded-full transition-colors"
-                    style={{
-                      height: `${Math.round(pk * 88)}%`,
-                      backgroundColor: passed ? '#10b981' : 'rgba(148, 163, 184, 0.45)',
-                    }}
-                  />
-                );
-              })}
-              {/* Set arrival markers on waveform */}
-              {segments.map((seg, idx) => {
-                if (idx === 0) return null;
-                const pct = Math.min(100, (seg.moveEndSec / Math.max(0.1, totalDuration)) * 100);
-                return (
-                  <div
-                    key={seg.setId}
-                    className="absolute top-0 bottom-0 w-0.5 bg-amber-400/80 pointer-events-none"
-                    style={{ left: `${pct}%` }}
-                  />
-                );
-              })}
-              {/* Playhead needle */}
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-white shadow pointer-events-none"
-                style={{ left: `${Math.min(100, (currentTime / Math.max(0.1, totalDuration)) * 100)}%` }}
-              />
-            </div>
-          </div>
+        {/* CapCut-Style Interactive Audio Waveform, Draggable Set Dividers, Beat Markers & Trim Offset */}
+        {audioName && (
+          <AudioTimelineTrack
+            sets={sets}
+            totalDuration={totalDuration}
+            currentTime={currentTime}
+            activeSetIdx={selectedSetIdx}
+            onSeek={(t) => {
+              setIsPlaying(false);
+              setCurrentTime(t);
+              seekSharedAudio(t);
+            }}
+            onUpdateSetDuration={(setId, nextDur) => {
+              const target = sets.find((s) => s.id === setId);
+              if (!target) return;
+              const bpm = target.bpm || 120;
+              const counts = Math.max(1, Math.round((nextDur * bpm) / 60));
+              updateSet(setId, { durationSeconds: nextDur, counts });
+            }}
+            onUploadMusicClick={() => setShowMusicModal(true)}
+          />
         )}
+
+        <MusicStudioModal
+          open={showMusicModal}
+          onClose={() => setShowMusicModal(false)}
+          sets={sets}
+        />
 
         {/* Visual Timeline Track Blocks */}
         <div className="flex items-center justify-between gap-2">

@@ -74,6 +74,8 @@ export interface Performer {
   isAbsent?: boolean; // Rehearsal Attendance: dims player into a dashed "ABSENT HOLE" without deleting their drill!
   isStationary?: boolean; // Stationary Front Pit / Fixed Spot (e.g., Marimba, Table Lyre, Drumset) — stays locked during whole-band shapes!
   stationaryZone?: 'front' | 'back' | 'left' | 'right';
+  /** Flagged true when a brand-new member is added after Sets already exist — highlights them on 02 Stage until dragged or auto-filled! */
+  isUnplaced?: boolean;
 }
 
 export type PropType = 'backdrop' | 'podium' | 'arch' | 'banner' | 'cart' | 'custom';
@@ -221,6 +223,16 @@ export type DrillPurpose =
   | 'exhibition'
   | 'draft';
 
+export interface DrillAudioConfig {
+  kind: 'file' | 'youtube' | 'url' | 'rehearsal';
+  title: string;
+  sourceUrl?: string;
+  rehearsalMode?: 'persis' | 'cadence';
+  localFileKey?: string;
+  offsetSeconds?: number;
+  beatMarkers?: number[];
+}
+
 export interface SavedBandDrill {
   id: string;
   name: string;
@@ -240,6 +252,8 @@ export interface SavedBandDrill {
   activeSetId: string;
   customSquads: CustomSquad[];
   customChoreos: CustomChoreo[];
+  /** Per-drill saved music track (YouTube URL, direct URL, built-in rehearsal synth, or cached local MP3/WAV) */
+  audioConfig?: DrillAudioConfig;
 }
 
 export type StudioStep = 'roster' | 'stage' | 'timeline' | 'pov';

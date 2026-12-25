@@ -21,9 +21,22 @@ import {
   CheckCircle2,
   Square,
   Orbit,
+  Music,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useBandStore } from '../store/useBandStore';
+import { EmptyDrillCard } from './EmptyDrillCard';
+import { MusicStudioModal } from './MusicStudioModal';
+import {
+  computeSetStartSeconds,
+  getSharedShowAudio,
+  hasActiveShowAudio,
+  pauseSharedAudio,
+  playSharedAudio,
+  subscribeSharedShowAudio,
+} from '../utils/showAudio';
 import { FIELD_THEMES } from '../data/themes';
 import {
   drawArenaBackdrop,
@@ -142,9 +155,7 @@ export const PlayerPOVPage: React.FC = () => {
 
   const playRafRef = useRef<number>(0);
   const loopMoveRef = useRef<boolean>(false);
-  loopMoveRef.current = loopMove;
   const playSpeedRef = useRef<number>(1);
-  playSpeedRef.current = playSpeed;
 
   // Smooth 60 FPS Broadcast Camera Glide & Expanding Selection Sonar Ring when switching players!
   const camFocusRef = useRef<{
@@ -161,10 +172,29 @@ export const PlayerPOVPage: React.FC = () => {
   const [size, setSize] = useState({ width: 760, height: 520 });
   // Track clickable 3D bandmate positions projected in 3D Eye & Quad Marcher Cam!
   const eyeClickTargetsRef = useRef<Array<{ id: string; sx: number; sy: number }>>([]);
-  const povUrlAppliedRef = useRef(false);
 
   // Live "Play My Move" animation state
   const [isPlayingMove, setIsPlayingMove] = useState(false);
+  const [musicSyncOn, setMusicSyncOn] = useState(true);
+  const [showMusicModal, setShowMusicModal] = useState(false);
+  const [audioName, setAudioName] = useState<string | null>(() => getSharedShowAudio().fileName);
+  const musicSyncRef = useRef(true);
+
+  useEffect(() => {
+    loopMoveRef.current = loopMove;
+    playSpeedRef.current = playSpeed;
+    musicSyncRef.current = musicSyncOn;
+  }, [loopMove, playSpeed, musicSyncOn]);
+
+  useEffect(() => {
+    const sync = () => setAudioName(getSharedShowAudio().fileName);
+    sync();
+    const unsub = subscribeSharedShowAudio(sync);
+    return () => {
+      unsub();
+      pauseSharedAudio();
+    };
+  }, []);
   const moveProgressRef = useRef<number | null>(null);
   const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
@@ -173,30 +203,17 @@ export const PlayerPOVPage: React.FC = () => {
     [instruments]
   );
 
-  // Apply ?pov=CODE ONLY ONCE on initial load (never override when user clicks another player!)
-  useEffect(() => {
-    if (!povUrlAppliedRef.current && performers.length > 0) {
-      const code = new URLSearchParams(window.location.search).get('pov');
-      if (code) {
-        const match = performers.find((p) => p.code.toLowerCase() === code.toLowerCase());
-        if (match) {
-          povUrlAppliedRef.current = true;
-          if (match.id !== selectedId) setSelectedId(match.id);
-          return;
-        }
-      }
-      povUrlAppliedRef.current = true;
-    }
-    if (performers.length > 0 && !performers.some((p) => p.id === selectedId)) {
-      setSelectedId(performers[0].id);
-    }
+  // Keep selectedId valid if performers change (e.g. after switching drills) without a cascading effect
+  const effectiveSelectedId = useMemo(() => {
+    if (performers.length === 0) return '';
+    if (performers.some((p) => p.id === selectedId)) return selectedId;
+    return performers[0].id;
   }, [performers, selectedId]);
 
   // Build compressed instant share token whenever the Share / QR modal opens
   useEffect(() => {
     if (!showShareQR) return;
     let cancelled = false;
-    setCloudError(null);
     const payload = buildSharedShowPayload({
       showName,
       venue,
@@ -262,8 +279,8 @@ export const PlayerPOVPage: React.FC = () => {
   }, [performers, currentSet]);
 
   const myPerformer = useMemo(
-    () => setPerformers.find((p) => p.id === selectedId) ?? setPerformers[0] ?? null,
-    [setPerformers, selectedId]
+    () => setPerformers.find((p) => p.id === effectiveSelectedId) ?? setPerformers[0] ?? null,
+    [setPerformers, effectiveSelectedId]
   );
 
   const myNextSpot = useMemo(() => {
@@ -342,13 +359,15 @@ export const PlayerPOVPage: React.FC = () => {
       .catch(() => setOfflineQrDataUrl(''));
   }, [showShareQR, myPerformer, shareScope, cloudShareId, instantToken]);
 
-  // Reset count scrubber when switching Sets
-  useEffect(() => {
-    setScrubFraction(0);
-    moveProgressRef.current = null;
-    setIsPlayingMove(false);
+  // Switch Set cleanly and reset count scrubber / playback
+  const goToSetIdx = useCallback((nextIdx: number) => {
     if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
-  }, [setIdx]);
+    moveProgressRef.current = null;
+    pauseSharedAudio();
+    setIsPlayingMove(false);
+    setScrubFraction(0);
+    setSetIdx(nextIdx);
+  }, []);
 
   const toggleSetLearned = (setId: string) => {
     if (!myPerformer) return;
@@ -904,6 +923,11 @@ export const PlayerPOVPage: React.FC = () => {
       venue,
       scrubFraction,
       renderCameraPane,
+      props,
+      povLightingMood,
+      sunlightMode,
+      isPlayingMove,
+      fieldTheme,
     ]
   );
 
@@ -1115,18 +1139,28 @@ export const PlayerPOVPage: React.FC = () => {
     }
   };
 
-  // Play/Stop MY move from currentSet -> nextSet with Slow-Mo (0.5x / 0.75x / 1x) & Loop support!
+  // Play/Stop MY move from currentSet -> nextSet with Slow-Mo (0.5x / 0.75x / 1x), Loop & 1:1 Music Sync!
   const handleTogglePlayMove = () => {
     if (!currentSet || !nextSet) return;
     if (isPlayingMove) {
       if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
       moveProgressRef.current = null;
+      pauseSharedAudio();
       setIsPlayingMove(false);
       return;
     }
     setIsPlayingMove(true);
     let start = performance.now();
-    const baseDur = Math.max(1400, Math.min(4500, (nextSet.durationSeconds || 4) * 550));
+    const useMusic = musicSyncRef.current && hasActiveShowAudio();
+    const setStartSec = computeSetStartSeconds(sets, setIdx);
+    // When music is synced, use the exact real Set duration (1:1 with BPM); otherwise brisk visual preview
+    const baseDur = useMusic
+      ? Math.max(800, (nextSet.durationSeconds || 4) * 1000)
+      : Math.max(1400, Math.min(4500, (nextSet.durationSeconds || 4) * 550));
+
+    if (useMusic) {
+      playSharedAudio(setStartSec, playSpeedRef.current);
+    }
 
     const step = (now: number) => {
       const dur = baseDur / playSpeedRef.current;
@@ -1139,9 +1173,13 @@ export const PlayerPOVPage: React.FC = () => {
         start = performance.now();
         moveProgressRef.current = 0;
         setScrubFraction(0);
+        if (musicSyncRef.current && hasActiveShowAudio()) {
+          playSharedAudio(setStartSec, playSpeedRef.current);
+        }
         playRafRef.current = requestAnimationFrame(step);
       } else {
         moveProgressRef.current = null;
+        pauseSharedAudio();
         setIsPlayingMove(false);
         setScrubFraction(0);
         setSetIdx((i) => Math.min(sets.length - 1, i + 1));
@@ -1172,13 +1210,15 @@ export const PlayerPOVPage: React.FC = () => {
   const myInst = myPerformer ? instMap.get(myPerformer.instrumentId) : null;
 
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 px-4 sm:px-6 pb-4 gap-4 overflow-hidden">
-      {/* Left: Tap-Your-Avatar Spotlight Stadium */}
+    <div
+      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-panel)' }}
+    >
+      {/* Left: Flush Edge-to-Edge 3D POV Stage */}
       <div
-        className="flex-1 flex flex-col min-h-0 rounded-3xl border-2 overflow-hidden shadow-sm"
+        className="flex-1 flex flex-col min-h-0 overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
         }}
       >
         <div
@@ -1335,7 +1375,10 @@ export const PlayerPOVPage: React.FC = () => {
             </div>
 
             <button
-              onClick={() => setShowShareQR(true)}
+              onClick={() => {
+                setCloudError(null);
+                setShowShareQR(true);
+              }}
               title="Get a direct Share Link & QR Code for this student's POV"
               className="px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85"
               style={{
@@ -1436,7 +1479,7 @@ export const PlayerPOVPage: React.FC = () => {
           {/* Set Stepper + Play + Speed + Loop */}
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
-              onClick={() => setSetIdx((i) => Math.max(0, i - 1))}
+              onClick={() => goToSetIdx(Math.max(0, setIdx - 1))}
               disabled={setIdx === 0}
               className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
               style={{ borderColor: 'var(--border-color)' }}
@@ -1449,7 +1492,7 @@ export const PlayerPOVPage: React.FC = () => {
             </span>
 
             <button
-              onClick={() => setSetIdx((i) => Math.min(sets.length - 1, i + 1))}
+              onClick={() => goToSetIdx(Math.min(sets.length - 1, setIdx + 1))}
               disabled={setIdx >= sets.length - 1}
               className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
               style={{ borderColor: 'var(--border-color)' }}
@@ -1501,6 +1544,60 @@ export const PlayerPOVPage: React.FC = () => {
                 </button>
               </>
             )}
+
+            {/* Minimalist Music Sync Control (ONLY the music — zero overlap, cleanly docked!) */}
+            <div
+              className="flex items-center gap-0.5 p-0.5 rounded-full border"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              {audioName ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMusicSyncOn((v) => {
+                        const next = !v;
+                        if (!next) pauseSharedAudio();
+                        return next;
+                      });
+                    }}
+                    title={
+                      musicSyncOn
+                        ? `Music Sync ON (${audioName}) — plays in tempo when you click Play My Move`
+                        : 'Music Muted — click to re-enable music sync'
+                    }
+                    className="px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: musicSyncOn ? 'rgba(14, 165, 233, 0.16)' : 'transparent',
+                      color: musicSyncOn ? '#0284c7' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {musicSyncOn ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+                    <span>{musicSyncOn ? 'Music ON' : 'Muted'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMusicModal(true)}
+                    title={`Loaded: ${audioName} — Click to switch or upload song`}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-semibold max-w-[110px] truncate hover:underline cursor-pointer"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {audioName}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowMusicModal(true)}
+                  title="Add show music so you can time your individual moves to the beat"
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Music className="w-3 h-3 text-sky-500" />
+                  <span>Add Music</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Count-by-Count Scrubber + Mid-Set Checkpoint */}
@@ -1551,6 +1648,9 @@ export const PlayerPOVPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Right: Empty Drill Notice when there are no performers yet */}
+      {performers.length === 0 && <EmptyDrillCard context="pov" placement="sidebar" />}
+
       {/* Right: Relatable & Beginner-Friendly Marcher Coach Sheet */}
       {myPerformer && !sheetCollapsed && (() => {
         const coord = formatMarchingCoordinate(myPerformer.x, myPerformer.y, venue);
@@ -1589,7 +1689,7 @@ export const PlayerPOVPage: React.FC = () => {
         ) => {
           const nbInst = nb ? instMap.get(nb.instrumentId) : null;
           const stepsAway = nb
-            ? (Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6).toFixed(1)
+            ? Math.round(Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6)
             : null;
           return (
             <button
@@ -1627,7 +1727,11 @@ export const PlayerPOVPage: React.FC = () => {
                 </span>
               </div>
               <div className="text-[10px] font-semibold text-sky-500 mt-0.5">
-                {stepsAway ? `${stepsAway} steps` : 'No one here'}
+                {stepsAway !== null
+                  ? stepsAway === 0
+                    ? 'Right beside you'
+                    : `${stepsAway} ${stepsAway === 1 ? 'step' : 'steps'}`
+                  : 'No one here'}
               </div>
             </button>
           );
@@ -1635,10 +1739,10 @@ export const PlayerPOVPage: React.FC = () => {
 
         return (
           <div
-            className="w-full lg:w-80 shrink-0 rounded-3xl border-2 p-4 overflow-y-auto space-y-3 shadow-sm"
+            className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l p-4 overflow-y-auto space-y-3"
             style={{
               backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              borderColor: 'var(--border-color)',
             }}
           >
             {/* 1. Friendly Identity Header + Facing Direction */}
@@ -1853,7 +1957,7 @@ export const PlayerPOVPage: React.FC = () => {
 
                   {moveInfo.steps > 0 && (() => {
                     const yds = moveInfo.steps * 0.625;
-                    const ratio = Number((5 / Math.max(0.01, yds / Math.max(1, moveInfo.counts))).toFixed(1));
+                    const ratio = Math.max(1, Math.round(5 / Math.max(0.01, yds / Math.max(1, moveInfo.counts))));
                     const isImpossible = ratio < 5.5;
                     const isFast = ratio >= 5.5 && ratio < 7.5;
                     return (
@@ -2261,6 +2365,13 @@ export const PlayerPOVPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Show Audio Studio Modal (for individual players to load/switch music on 04 Player POV) */}
+      <MusicStudioModal
+        open={showMusicModal}
+        onClose={() => setShowMusicModal(false)}
+        sets={sets}
+        onAudioLoaded={() => setMusicSyncOn(true)}
+      />
     </div>
   );
 };

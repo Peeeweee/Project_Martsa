@@ -22,10 +22,18 @@ import {
   clearSharedShowAudio,
   computeSetStartSeconds,
   formatAudioClock,
+  getSharedAudioCurrentTime,
   getSharedShowAudio,
+  hasActiveShowAudio,
+  isSharedAudioPlaying,
   loadSharedShowAudio,
+  pauseSharedAudio,
+  playSharedAudio,
+  seekSharedAudio,
   subscribeSharedShowAudio,
 } from '../utils/showAudio';
+import { AudioTimelineTrack } from './AudioTimelineTrack';
+import { MusicStudioModal } from './MusicStudioModal';
 import type { DrillSet } from '../types/band';
 
 interface Props {
@@ -186,6 +194,13 @@ export const StageSetStrip: React.FC<Props> = ({
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicTime, setMusicTime] = useState(0);
   const [musicDuration, setMusicDuration] = useState<number>(() => getSharedShowAudio().duration);
+  const [showAudioTrack, setShowAudioTrack] = useState(false);
+  const [showMusicModal, setShowMusicModal] = useState(false);
+
+  const totalShowDuration = useMemo(() => {
+    const end = computeSetStartSeconds(sets, sets.length);
+    return Math.max(1, end, musicDuration || 0);
+  }, [sets, musicDuration]);
 
   const activeSetStartSec = useMemo(
     () => computeSetStartSeconds(sets, activeIdx),
@@ -197,15 +212,14 @@ export const StageSetStrip: React.FC<Props> = ({
       const shared = getSharedShowAudio();
       setMusicName(shared.fileName);
       setMusicDuration(shared.duration);
+      setMusicPlaying(isSharedAudioPlaying());
+      setMusicTime(getSharedAudioCurrentTime());
+
       const a = shared.audio;
       if (!a) {
-        setMusicPlaying(false);
-        setMusicTime(0);
         return () => {};
       }
-      setMusicPlaying(!a.paused);
-      setMusicTime(a.currentTime || 0);
-      const onTime = () => setMusicTime(a.currentTime || 0);
+      const onTime = () => setMusicTime(getSharedAudioCurrentTime());
       const onPlay = () => setMusicPlaying(true);
       const onPause = () => setMusicPlaying(false);
       const onEnded = () => setMusicPlaying(false);
@@ -232,18 +246,14 @@ export const StageSetStrip: React.FC<Props> = ({
     };
   }, []);
 
-  // Automatically sync music playback when clicking "Preview Set X -> Set Y" on 02 Stage!
+  // Automatically sync music playback (local MP3 OR YouTube) when clicking "Preview Set X -> Set Y" on 02 Stage!
   useEffect(() => {
-    const a = getSharedShowAudio().audio;
-    if (!a) return;
+    if (!hasActiveShowAudio()) return;
     if (previewingPairIdx !== null) {
       const targetStart = computeSetStartSeconds(sets, previewingPairIdx + 1);
-      if (Number.isFinite(a.duration) && a.duration > 0) {
-        a.currentTime = Math.min(targetStart, Math.max(0, a.duration - 0.1));
-      }
-      a.play().catch(() => {});
-    } else if (!a.paused) {
-      a.pause();
+      playSharedAudio(targetStart, 1);
+    } else if (isSharedAudioPlaying()) {
+      pauseSharedAudio();
     }
   }, [previewingPairIdx, sets]);
 
@@ -255,31 +265,29 @@ export const StageSetStrip: React.FC<Props> = ({
   };
 
   const handleToggleStageMusic = () => {
-    const a = getSharedShowAudio().audio;
-    if (!a) {
-      musicInputRef.current?.click();
+    if (!hasActiveShowAudio()) {
+      setShowMusicModal(true);
       return;
     }
-    if (a.paused) {
-      if (Number.isFinite(a.duration) && a.duration > 0) {
-        a.currentTime = Math.min(activeSetStartSec, Math.max(0, a.duration - 0.1));
-      }
-      a.play().catch(() => {});
+    if (!isSharedAudioPlaying()) {
+      playSharedAudio(activeSetStartSec, 1);
     } else {
-      a.pause();
+      pauseSharedAudio();
     }
   };
 
   return (
     <div
-      className="px-4 py-2 border-t flex items-center justify-between gap-3 shrink-0 select-none"
+      className="border-t shrink-0 select-none overflow-hidden flex flex-col"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-color)',
       }}
     >
-      {/* Left: Simple Clean Chain of Sets (Set 1 -> Set 2 -> Set 3 -> + Add Set) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+      {/* Row 1: Sets Sequence on Left + Cleanly Separated Music & Preview Controls on Right (Zero Overlap!) */}
+      <div className="px-3 py-2 flex items-center justify-between gap-2.5 overflow-hidden">
+        {/* Left: Clean Scrollable Chain of Sets (Set 1 -> Set 2 -> Set 3 -> + Add Set) with clear boundary */}
+        <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 pr-2">
         <span
           className="font-mono-meta text-[10px] font-bold uppercase tracking-wider shrink-0 mr-1"
           style={{ color: 'var(--text-secondary)' }}
@@ -408,8 +416,11 @@ export const StageSetStrip: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Right: Synced Music Timing Pill + Crossings Auto-Fix + Preview Walk */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: Synced Music Timing Pill + Crossings Auto-Fix + Preview Walk (Crisp divider prevents overlap!) */}
+      <div
+        className="flex items-center gap-2 shrink-0 pl-2.5 border-l"
+        style={{ borderColor: 'var(--border-color)' }}
+      >
         <input
           ref={musicInputRef}
           type="file"
@@ -447,12 +458,15 @@ export const StageSetStrip: React.FC<Props> = ({
               {musicDuration > 0 ? ` / ${formatAudioClock(musicDuration)}` : ''}
             </span>
             <button
-              onClick={() => musicInputRef.current?.click()}
-              title={`Loaded: ${musicName} — Click to replace music track`}
-              className="hidden xl:inline max-w-[110px] truncate text-[10px] cursor-pointer hover:underline"
-              style={{ color: 'var(--text-secondary)' }}
+              onClick={() => setShowAudioTrack((v) => !v)}
+              title="Open or collapse the CapCut-style Audio Waveform & Beat-Timing Track right inside 02 Stage"
+              className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+              style={{
+                backgroundColor: showAudioTrack ? 'var(--accent-color)' : 'var(--bg-panel)',
+                color: showAudioTrack ? '#ffffff' : 'var(--text-primary)',
+              }}
             >
-              {musicName}
+              {showAudioTrack ? 'Track ▴' : 'Track ▾'}
             </button>
             <button
               onClick={() => clearSharedShowAudio()}
@@ -464,8 +478,8 @@ export const StageSetStrip: React.FC<Props> = ({
           </div>
         ) : (
           <button
-            onClick={() => musicInputRef.current?.click()}
-            title="Upload your show music (MP3/WAV) to match choreography counts & timing on 02 Stage!"
+            onClick={() => setShowMusicModal(true)}
+            title="Open Show Audio Studio: upload MP3/WAV, paste YouTube/audio link, or load a synced rehearsal track"
             className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85 whitespace-nowrap"
             style={{
               backgroundColor: 'var(--bg-card)',
@@ -482,10 +496,10 @@ export const StageSetStrip: React.FC<Props> = ({
           <button
             onClick={() => autoFixActiveSetCrossings()}
             title={`${activeTransitionOverlaps} path crossings detected into ${sets[activeIdx].name}. Click to auto-untangle by swapping same-instrument paths or curving around!`}
-            className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
           >
             <AlertTriangle className="w-3 h-3" />
-            <span>{activeTransitionOverlaps} Crossings · Auto-Fix</span>
+            <span>{activeTransitionOverlaps} Crossings</span>
           </button>
         )}
 
@@ -496,6 +510,7 @@ export const StageSetStrip: React.FC<Props> = ({
                 ? onStopPreview()
                 : onPreviewTransition(activeIdx - 1, activeIdx)
             }
+            title={`Preview ${sets[activeIdx - 1].name} → ${sets[activeIdx].name}`}
             className="btn-tactile px-3 py-1 rounded-full border-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             style={{
               backgroundColor: isPlayingActive ? '#ef4444' : 'var(--bg-card)',
@@ -506,19 +521,56 @@ export const StageSetStrip: React.FC<Props> = ({
             {isPlayingActive ? (
               <>
                 <Square className="w-3 h-3" />
-                <span>Stop Preview</span>
+                <span>Stop</span>
               </>
             ) : (
               <>
                 <Play className="w-3 h-3" />
                 <span>
-                  Preview {sets[activeIdx - 1].name.replace(' · Opening', '')} → {sets[activeIdx].name}
+                  Preview Set {activeIdx} → {activeIdx + 1}
                 </span>
               </>
             )}
           </button>
         )}
       </div>
+      </div>
+
+      {/* Row 2: Docked CapCut-Style Audio Waveform & Beat-Timing Track (Zero Overlap, Smooth Expand/Collapse!) */}
+      {musicName && showAudioTrack && (
+        <div
+          className="px-3 pb-2.5 pt-1 border-t"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <AudioTimelineTrack
+            compact
+            sets={sets}
+            totalDuration={totalShowDuration}
+            currentTime={musicTime}
+            activeSetIdx={activeIdx}
+            onSeek={(t) => {
+              setMusicTime(t);
+              seekSharedAudio(t);
+            }}
+            onUpdateSetDuration={(setId, nextDur) => {
+              const target = sets.find((s) => s.id === setId);
+              if (!target) return;
+              const bpm = target.bpm || 120;
+              const counts = Math.max(1, Math.round((nextDur * bpm) / 60));
+              updateSet(setId, { durationSeconds: nextDur, counts });
+            }}
+            onUploadMusicClick={() => setShowMusicModal(true)}
+          />
+        </div>
+      )}
+
+      {/* Clean Show Audio Studio Modal (Upload MP3/WAV, Paste YouTube/URL, Built-in Rehearsal Tracks) */}
+      <MusicStudioModal
+        open={showMusicModal}
+        onClose={() => setShowMusicModal(false)}
+        sets={sets}
+        onAudioLoaded={() => setShowAudioTrack(true)}
+      />
       {/* Edit Set Warning Notifier & Editor UI Card (Single-Surface, Airy Frosted Backdrop) */}
       {editModal && (
         <div

@@ -32,7 +32,7 @@ export function formatMarchingCoordinate(
     const exactYard = Math.max(0, 50 - absFromCenter);
     const nearest5 = Math.round(exactYard / 5) * 5;
     const deltaYdsFromLine = exactYard - nearest5; // positive = closer to 50 (inside), negative = closer to endzone (outside)
-    const stepsFromLine = Number((Math.abs(deltaYdsFromLine) / YARDS_PER_STEP).toFixed(1));
+    const stepsFromLine = Math.round(Math.abs(deltaYdsFromLine) / YARDS_PER_STEP);
 
     const sideLabel =
       absFromCenter < 0.35
@@ -42,14 +42,14 @@ export function formatMarchingCoordinate(
         : 'Side 2 (Right)';
 
     let sideToSide: string;
-    if (nearest5 === 50 && stepsFromLine < 0.3) {
+    if (nearest5 === 50 && stepsFromLine === 0) {
       sideToSide = 'On 50-yd line';
-    } else if (stepsFromLine < 0.3) {
+    } else if (stepsFromLine === 0) {
       sideToSide = `On ${distFromCenter < 0 ? 'L' : 'R'} ${nearest5}-yd line`;
     } else {
       const inOut = deltaYdsFromLine > 0 ? 'inside' : 'outside';
       const sidePrefix = nearest5 === 50 ? '' : distFromCenter < 0 ? 'L ' : 'R ';
-      sideToSide = `${stepsFromLine} steps ${inOut} ${sidePrefix}${nearest5}-yd line`;
+      sideToSide = `${stepsFromLine} ${stepsFromLine === 1 ? 'step' : 'steps'} ${inOut} ${sidePrefix}${nearest5}-yd line`;
     }
 
     // Front-to-back landmarks:
@@ -72,14 +72,14 @@ export function formatMarchingCoordinate(
         bestDist = d;
       }
     }
-    const fbSteps = Number((bestDist / YARDS_PER_STEP).toFixed(1));
+    const fbSteps = Math.round(bestDist / YARDS_PER_STEP);
     let frontToBack: string;
-    if (fbSteps < 0.3) {
+    if (fbSteps === 0) {
       frontToBack = `On ${best.name}`;
     } else {
       // Smaller y = farther back (behind); larger y = closer to audience (in front of)
       const dir = y < best.y ? 'behind' : 'in front of';
-      frontToBack = `${fbSteps} steps ${dir} ${best.name}`;
+      frontToBack = `${fbSteps} ${fbSteps === 1 ? 'step' : 'steps'} ${dir} ${best.name}`;
     }
 
     return {
@@ -90,16 +90,20 @@ export function formatMarchingCoordinate(
     };
   }
 
-  // Non-football venues (Gym, Stage, Parade Street, Custom)
+  // Non-football venues (Gym, Stage, Parade Street, Custom) — clean whole numbers
   const dx = x - halfW;
-  const fromFront = Math.max(0, venue.height - y);
+  const absDxRounded = Math.round(Math.abs(dx));
+  const fromFrontRounded = Math.round(Math.max(0, venue.height - y));
   const sideLabel =
-    Math.abs(dx) < 0.5 ? 'Center' : dx < 0 ? 'Stage Left' : 'Stage Right';
+    absDxRounded === 0 ? 'Center' : dx < 0 ? 'Stage Left' : 'Stage Right';
   const sideToSide =
-    Math.abs(dx) < 0.5
+    absDxRounded === 0
       ? 'On Center Line'
-      : `${Math.abs(dx).toFixed(1)} ${venue.unitLabel} ${dx < 0 ? 'Left' : 'Right'} of Center`;
-  const frontToBack = `${fromFront.toFixed(1)} ${venue.unitLabel} from Front`;
+      : `${absDxRounded} ${venue.unitLabel} ${dx < 0 ? 'Left' : 'Right'} of Center`;
+  const frontToBack =
+    fromFrontRounded === 0
+      ? 'On Front Edge'
+      : `${fromFrontRounded} ${venue.unitLabel} from Front`;
 
   return {
     sideLabel,
