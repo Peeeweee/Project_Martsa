@@ -61,6 +61,7 @@ export interface Performer {
   code: string;
   name: string;
   instrumentId: string;
+  gender?: 'male' | 'female';
   avatarUrl?: string;
   x: number;
   y: number;
