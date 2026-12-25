@@ -146,6 +146,7 @@ interface BandState {
   setUniformColors: (patch: Partial<UniformColors>) => void;
   updateVenueMarkers: (patch: Partial<VenueMarkersConfig>) => void;
   updateVenueExtraSpace: (patch: Partial<VenueExtraSpace>) => void;
+  updateVenueTarp: (patch: { tarpImageUrl?: string; tarpOpacity?: number }) => void;
   selectByCategory: (category: SectionCategory | 'all') => void;
   selectSmartGroup: (mode: 'front-row' | 'back-row' | 'left-half' | 'right-half' | 'odd-col' | 'even-col') => void;
   copySelectedSpots: () => number;
@@ -2538,11 +2539,11 @@ export const useBandStore = create<BandState>()(
         const dy = clampedY - target.y;
         const linkedSet = new Set(target.linkedCrewIds);
 
-        set((state) => ({
-          props: state.props.map((pr) =>
+        set((state) => {
+          const nextProps = state.props.map((pr) =>
             pr.id === id ? { ...pr, x: clampedX, y: clampedY } : pr
-          ),
-          performers:
+          );
+          const nextPerformers =
             linkedSet.size === 0
               ? state.performers
               : state.performers.map((p) =>
@@ -2553,8 +2554,36 @@ export const useBandStore = create<BandState>()(
                         y: Math.max(minY, Math.min(maxY, Number((p.y + dy).toFixed(2)))),
                       }
                     : p
-                ),
-        }));
+                );
+          return {
+            props: nextProps,
+            performers: nextPerformers,
+            // Keyframe Prop & Linked Crew positions inside the Active Set so Props smoothly roll across Sets!
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    props: nextProps.map((pr) => ({
+                      id: pr.id,
+                      x: pr.x,
+                      y: pr.y,
+                      rotation: pr.rotation,
+                    })),
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
       },
 
       deleteProp: (id) => {
@@ -2596,6 +2625,19 @@ export const useBandStore = create<BandState>()(
             },
           };
         }),
+
+      updateVenueTarp: (patch) =>
+        set((state) => ({
+          venue: {
+            ...state.venue,
+            tarpImageUrl:
+              'tarpImageUrl' in patch ? patch.tarpImageUrl : state.venue.tarpImageUrl,
+            tarpOpacity:
+              patch.tarpOpacity !== undefined
+                ? Math.max(0.1, Math.min(1, patch.tarpOpacity))
+                : state.venue.tarpOpacity,
+          },
+        })),
 
       setVenueType: (type) => {
         const oldVenue = get().venue;
