@@ -149,8 +149,8 @@ export const InspectorDrawer: React.FC = () => {
     return (
       <div
         ref={drawerRef}
-        className={`glass-panel absolute top-14 right-3 z-30 px-2.5 py-1.5 rounded-xl flex items-center gap-2 select-none transition-opacity duration-150 ${
-          isFieldDragging ? 'pointer-events-none opacity-35' : 'opacity-100'
+        className={`glass-panel absolute top-14 right-3 z-30 px-2.5 py-1.5 rounded-xl flex items-center gap-2 select-none ${
+          isFieldDragging ? 'pointer-events-none' : ''
         }`}
         style={{ color: 'var(--text-primary)' }}
       >
@@ -180,8 +180,8 @@ export const InspectorDrawer: React.FC = () => {
   return (
     <div
       ref={drawerRef}
-      className={`glass-panel absolute top-14 bottom-20 right-3 z-30 w-[clamp(210px,18vw,252px)] rounded-2xl flex flex-col overflow-hidden select-none transition-opacity duration-150 ${
-        isFieldDragging ? 'pointer-events-none opacity-35' : 'opacity-100'
+      className={`glass-panel absolute top-14 bottom-20 right-3 z-30 w-[clamp(210px,18vw,252px)] rounded-2xl flex flex-col overflow-hidden select-none ${
+        isFieldDragging ? 'pointer-events-none' : ''
       }`}
       style={{
         color: 'var(--text-primary)',
@@ -279,19 +279,55 @@ export const InspectorDrawer: React.FC = () => {
             </div>
 
             <div className="space-y-2.5">
-              <label className="block text-xs">
-                <span className="block mb-1 font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Student Name
-                </span>
-                <input
-                  type="text"
-                  placeholder="e.g., Maria Santos"
-                  value={selectedPerformer.name}
-                  onChange={(e) => updatePerformer(selectedPerformer.id, { name: e.target.value })}
-                  className="w-full px-3 py-1.5 rounded-xl border bg-transparent text-xs outline-none"
-                  style={{ borderColor: 'var(--border-color)' }}
-                />
-              </label>
+                <label className="block text-xs">
+                  <span className="block mb-1 font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Student Name
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="e.g., Maria Santos"
+                    value={selectedPerformer.name}
+                    onChange={(e) => updatePerformer(selectedPerformer.id, { name: e.target.value })}
+                    className="w-full px-3 py-1.5 rounded-xl border bg-transparent text-xs outline-none"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  />
+                </label>
+
+                {/* Live 3D Gender Selector (adjusts 3D marcher silhouette, hairstyle & uniform live!) */}
+                {(() => {
+                  const instCat = instMap.get(selectedPerformer.instrumentId)?.category;
+                  const currentGender =
+                    selectedPerformer.gender ?? (instCat === 'majorettes' ? 'female' : 'male');
+                  return (
+                    <div className="space-y-1">
+                      <span className="block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                        Marcher Gender (3D Model)
+                      </span>
+                      <div
+                        className="grid grid-cols-2 p-0.5 rounded-xl border text-xs font-bold"
+                        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                      >
+                        {(['male', 'female'] as const).map((g) => {
+                          const active = currentGender === g;
+                          return (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => updatePerformer(selectedPerformer.id, { gender: g })}
+                              className="py-1 rounded-lg capitalize cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active ? 'var(--accent-color)' : 'transparent',
+                                color: active ? '#ffffff' : 'var(--text-secondary)',
+                              }}
+                            >
+                              {g === 'male' ? '♂ Male' : '♀ Female'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-xs">
@@ -435,6 +471,31 @@ export const InspectorDrawer: React.FC = () => {
                   {label}
                 </button>
               ))}
+            </div>
+
+            {/* Bulk Gender Switcher for Multi-Selected Row / Squad */}
+            <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-color)' }}>
+              <span className="block font-mono-meta text-[10px] font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
+                Set Group Gender (3D Model)
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 text-xs font-bold">
+                {(['male', 'female'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() =>
+                      selectedPerformerIds.forEach((id) => updatePerformer(id, { gender: g }))
+                    }
+                    className="py-1 rounded-full border cursor-pointer hover:opacity-85"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  >
+                    {g === 'male' ? '♂ All Male' : '♀ All Female'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
