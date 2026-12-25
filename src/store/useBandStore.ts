@@ -1,13 +1,22 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { martsaIdbStorage } from '../utils/idbStorage';
 import { DEFAULT_INSTRUMENTS, STARTER_TEMPLATES } from '../data/instruments';
 import { DEFAULT_VENUES } from '../data/themes';
 import { MARKER_PRESETS, type MarkerPresetId } from '../data/drillMeta';
 import {
   buildSnakeChainIds,
+  computeFollowTrailPositions,
   pullSnakeChain,
   snapPositionsToLines,
 } from '../utils/formations';
+import { buildTenMinuteExampleShow } from '../data/exampleShows';
+import {
+  clearSharedShowAudio,
+  exportActiveAudioConfig,
+  loadPersisRehearsalTrack,
+  restoreDrillAudioConfig,
+} from '../utils/showAudio';
 import { autoSolveCrossingsBetweenSets } from '../utils/transitions';
 import type { SharedShowPayload } from '../utils/shareDrill';
 import type {
@@ -74,6 +83,10 @@ interface BandState {
   snakeChainBackup: Array<{ id: string; x: number; y: number; facingAngle: number }> | null;
   snakeSpacing: number;    // Length / distance between ranks along snake
   snakeWidth: number;      // Width (1 to 4 files side-by-side)
+  // True Follow-the-Leader ("Follow Trail"): players stay put & follow the exact S-curve the head draws!
+  followTrailIds: string[];
+  followTrailStartPoints: Array<{ x: number; y: number }>;
+  followTrailDrawnPath: Array<{ x: number; y: number }>;
   lastChoreoLabel: string | null;
   transitionTick: number;
 
@@ -233,6 +246,15 @@ interface BandState {
   togglePropLinks: () => void;
   toggleGhostOnionSkin: () => void;
   loadSharedShowPayload: (payload: SharedShowPayload) => void;
+  loadTenMinuteExampleShow: (presetId: string) => void;
+  autoFillUnplacedPerformers: () => number;
+  startFollowTrail: (ids: string[]) => void;
+  startFollowTrailByMode: (mode: 'row' | 'col') => number;
+  straightenSelectedLine: (axis: 'row' | 'col' | 'auto', customIds?: string[]) => number;
+  advanceFollowTrailHead: (x: number, y: number) => void;
+  reverseFollowTrail: () => void;
+  finishFollowTrail: (breakOutToNextSet?: boolean) => void;
+  cancelFollowTrail: () => void;
 }
 
 const uid = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -468,6 +490,9 @@ export const useBandStore = create<BandState>()(
       snakeChainBackup: null,
       snakeSpacing: 3.2,
       snakeWidth: 1,
+      followTrailIds: [],
+      followTrailStartPoints: [],
+      followTrailDrawnPath: [],
       lastChoreoLabel: null,
       transitionTick: 0,
       pendingFormation: null,
@@ -583,6 +608,7 @@ export const useBandStore = create<BandState>()(
           activeSetId: s.activeSetId,
           customSquads: JSON.parse(JSON.stringify(s.customSquads)),
           customChoreos: JSON.parse(JSON.stringify(s.customChoreos)),
+          audioConfig: exportActiveAudioConfig(),
         };
 
         set((state) => {
@@ -606,8 +632,10 @@ export const useBandStore = create<BandState>()(
         markerPreset,
         customMarkers,
       }) => {
-        // 1. Auto-save the current drill into the library so nothing is ever lost!
+        // 1. Auto-save the current drill (including its audio!) into the library so nothing is ever lost!
         get().saveCurrentDrillToLibrary(false);
+        // 2. Clear active audio so the brand-new drill starts with EMPTY music!
+        clearSharedShowAudio();
 
         const stateNow = get();
         // Pick smart default venue surface, field theme & tempo based on drill purpose
@@ -709,6 +737,9 @@ export const useBandStore = create<BandState>()(
         }
         const target = get().savedDrills.find((d) => d.id === drillId);
         if (!target) return;
+
+        // Restore ONLY this drill's saved audio (or leave audio empty if this drill has none!)
+        void restoreDrillAudioConfig(target.audioConfig, target.sets);
 
         set((state) => ({
           activeDrillId: target.id,
@@ -1329,6 +1360,7 @@ export const useBandStore = create<BandState>()(
               elevation: 0,
               isStationary: isStationaryInst ? true : undefined,
               stationaryZone: isStationaryInst ? defaultZone : undefined,
+              isUnplaced: isMidShow && !isStationaryInst ? true : undefined,
             });
           }
           const newSnaps = newPerformers.map((p) => ({
@@ -1979,7 +2011,13 @@ export const useBandStore = create<BandState>()(
             if (p.isStationary) {
               stationaryMoved.set(p.id, { x: nx, y: ny });
             }
-            return { ...p, x: nx, y: ny };
+            return {
+              ...p,
+              x: nx,
+              y: ny,
+              // Once dragged onto the playable field, clear the New Member unplaced alert!
+              isUnplaced: p.isUnplaced && ny >= 0 && ny <= venue.height ? false : p.isUnplaced,
+            };
           });
           return {
             performers,
@@ -2438,6 +2476,393 @@ export const useBandStore = create<BandState>()(
         }
       },
 
+      straightenSelectedLine: (axis, customIds) => {
+        const { performers, selectedPerformerIds, followTrailIds, venue } = get();
+        const sourceIds = customIds && customIds.length >= 2 ? customIds : selectedPerformerIds;
+        const targets = sourceIds
+          .map((id) => performers.find((p) => p.id === id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (targets.length < 2) return 0;
+
+        get().pushHistorySnapshot();
+
+        const extra = venue.extraSpace;
+        const minX = -(extra?.left ?? 0) + 1.5;
+        const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+        const minY = -(extra?.back ?? 0) + 1.5;
+        const maxY = venue.height + (extra?.front ?? 0) - 1.5;
+        const clampX = (v: number) => Math.max(minX, Math.min(maxX, Number(v.toFixed(2))));
+        const clampY = (v: number) => Math.max(minY, Math.min(maxY, Number(v.toFixed(2))));
+
+        const updates: Array<{ id: string; x: number; y: number }> = [];
+
+        if (axis === 'row') {
+          const sorted = [...targets].sort((a, b) => a.x - b.x);
+          const avgY = sorted.reduce((s, p) => s + p.y, 0) / sorted.length;
+          const startX = sorted[0].x;
+          const endX = sorted[sorted.length - 1].x;
+          const span = Math.max(endX - startX, (sorted.length - 1) * 2.5);
+          const originX = endX - startX >= (sorted.length - 1) * 2.5 ? startX : (startX + endX) / 2 - span / 2;
+          sorted.forEach((p, idx) => {
+            const frac = sorted.length === 1 ? 0 : idx / (sorted.length - 1);
+            updates.push({ id: p.id, x: clampX(originX + span * frac), y: clampY(avgY) });
+          });
+        } else if (axis === 'col') {
+          const sorted = [...targets].sort((a, b) => a.y - b.y);
+          const avgX = sorted.reduce((s, p) => s + p.x, 0) / sorted.length;
+          const startY = sorted[0].y;
+          const endY = sorted[sorted.length - 1].y;
+          const span = Math.max(endY - startY, (sorted.length - 1) * 2.5);
+          const originY = endY - startY >= (sorted.length - 1) * 2.5 ? startY : (startY + endY) / 2 - span / 2;
+          sorted.forEach((p, idx) => {
+            const frac = sorted.length === 1 ? 0 : idx / (sorted.length - 1);
+            updates.push({ id: p.id, x: clampX(avgX), y: clampY(originY + span * frac) });
+          });
+        } else {
+          // 'auto': Find the two farthest endpoints and evenly distribute everyone on the straight segment A -> B
+          let a = targets[0];
+          let b = targets[targets.length - 1];
+          let bestDist = -1;
+          for (let i = 0; i < targets.length; i++) {
+            for (let j = i + 1; j < targets.length; j++) {
+              const d = Math.hypot(targets[j].x - targets[i].x, targets[j].y - targets[i].y);
+              if (d > bestDist) {
+                bestDist = d;
+                a = targets[i];
+                b = targets[j];
+              }
+            }
+          }
+          const vx = b.x - a.x;
+          const vy = b.y - a.y;
+          const lenSq = Math.max(0.0001, vx * vx + vy * vy);
+          const sorted = [...targets].sort(
+            (p1, p2) =>
+              ((p1.x - a.x) * vx + (p1.y - a.y) * vy) / lenSq -
+              ((p2.x - a.x) * vx + (p2.y - a.y) * vy) / lenSq
+          );
+          sorted.forEach((p, idx) => {
+            const frac = sorted.length === 1 ? 0 : idx / (sorted.length - 1);
+            updates.push({
+              id: p.id,
+              x: clampX(a.x + vx * frac),
+              y: clampY(a.y + vy * frac),
+            });
+          });
+        }
+
+        get().movePerformers(updates);
+        // If a Follow Trail is currently active, sync its anchor startPoints to the straightened positions
+        if (followTrailIds.length >= 2) {
+          const updatedMap = new Map(updates.map((u) => [u.id, u]));
+          const latestPerfs = get().performers;
+          const nextStarts = followTrailIds.map((id) => {
+            const u = updatedMap.get(id);
+            if (u) return { x: u.x, y: u.y };
+            const p = latestPerfs.find((x) => x.id === id);
+            return { x: p?.x ?? venue.width / 2, y: p?.y ?? venue.height / 2 };
+          });
+          set({
+            followTrailStartPoints: nextStarts,
+            followTrailDrawnPath: [nextStarts[0]],
+          });
+        }
+        set((state) => ({
+          transitionTick: state.transitionTick + 1,
+          lastChoreoLabel: `Straightened ${targets.length} players (${axis === 'row' ? 'Row —' : axis === 'col' ? 'Col |' : 'Line ⟋'})`,
+        }));
+        return updates.length;
+      },
+
+      // === TRUE FOLLOW-THE-LEADER ("FOLLOW TRAIL") — PLAYERS STAY PUT & FOLLOW EXACT S-CURVE ===
+      startFollowTrailByMode: (mode) => {
+        const { performers, selectedPerformerIds } = get();
+        const ids = buildSnakeChainIds(mode, performers, selectedPerformerIds);
+        const perfMap = new Map(performers.map((p) => [p.id, p]));
+        const ordered = ids
+          .map((id) => perfMap.get(id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (ordered.length < 2) return 0;
+        get().pushHistorySnapshot();
+        const orderedIds = ordered.map((p) => p.id);
+        const startPoints = ordered.map((p) => ({ x: p.x, y: p.y }));
+        // Players stay 100% put in their current spots until the Leader is dragged!
+        set({
+          snakeChainIds: [],
+          snakeChainBackup: null,
+          followTrailIds: orderedIds,
+          followTrailStartPoints: startPoints,
+          followTrailDrawnPath: [{ x: startPoints[0].x, y: startPoints[0].y }],
+          selectedPerformerIds: orderedIds,
+          lastChoreoLabel: `Follow Trail ${mode === 'row' ? 'Row' : 'Col'} Connected (${orderedIds.length}) — Drag Leader!`,
+        });
+        return orderedIds.length;
+      },
+
+      startFollowTrail: (ids) => {
+        const { performers } = get();
+        const selected = ids
+          .map((id) => performers.find((p) => p.id === id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (selected.length < 2) return;
+        get().pushHistorySnapshot();
+        // Order smoothly from leader (first selected) along nearest-neighbor chain so players stay in their exact spots!
+        const ordered: Performer[] = [selected[0]];
+        const remaining = selected.slice(1);
+        while (remaining.length > 0) {
+          const last = ordered[ordered.length - 1];
+          let bestIdx = 0;
+          let bestD = Infinity;
+          for (let i = 0; i < remaining.length; i++) {
+            const d = Math.hypot(remaining[i].x - last.x, remaining[i].y - last.y);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = i;
+            }
+          }
+          ordered.push(remaining.splice(bestIdx, 1)[0]);
+        }
+        const orderedIds = ordered.map((p) => p.id);
+        const startPoints = ordered.map((p) => ({ x: p.x, y: p.y }));
+        set({
+          snakeChainIds: [],
+          snakeChainBackup: null,
+          followTrailIds: orderedIds,
+          followTrailStartPoints: startPoints,
+          followTrailDrawnPath: [{ x: startPoints[0].x, y: startPoints[0].y }],
+          selectedPerformerIds: orderedIds,
+          lastChoreoLabel: `Follow Trail Ready (${orderedIds.length}) — Drag Leader!`,
+        });
+      },
+
+      advanceFollowTrailHead: (x, y) => {
+        const { followTrailIds, followTrailStartPoints, followTrailDrawnPath, venue } = get();
+        if (followTrailIds.length < 2 || followTrailStartPoints.length !== followTrailIds.length) {
+          return;
+        }
+        const lastPt = followTrailDrawnPath[followTrailDrawnPath.length - 1];
+        if (lastPt && Math.hypot(x - lastPt.x, y - lastPt.y) < 0.45) return;
+
+        const nextPath = [...followTrailDrawnPath, { x, y }];
+        const poses = computeFollowTrailPositions(
+          followTrailIds,
+          followTrailStartPoints,
+          nextPath,
+          venue
+        );
+        const poseMap = new Map(poses.map((p) => [p.id, p]));
+
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const pose = poseMap.get(p.id);
+            if (!pose) return p;
+            return {
+              ...p,
+              x: pose.x,
+              y: pose.y,
+              facingAngle: pose.facingAngle,
+              currentMoveStyle: 'straight' as const,
+              currentWaypoints: pose.waypoints,
+            };
+          });
+          return {
+            followTrailDrawnPath: nextPath,
+            performers: nextPerformers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      reverseFollowTrail: () => {
+        const { followTrailIds, followTrailStartPoints } = get();
+        if (followTrailIds.length < 2) return;
+        const revIds = [...followTrailIds].reverse();
+        const revStarts = [...followTrailStartPoints].reverse();
+        set({
+          followTrailIds: revIds,
+          followTrailStartPoints: revStarts,
+          followTrailDrawnPath: [{ x: revStarts[0].x, y: revStarts[0].y }],
+        });
+      },
+
+      finishFollowTrail: (breakOutToNextSet = false) => {
+        set({
+          followTrailIds: [],
+          followTrailStartPoints: [],
+          followTrailDrawnPath: [],
+          selectedPerformerIds: [],
+          lastChoreoLabel: breakOutToNextSet
+            ? 'Follow Trail Ended — Ready for Next Formation ✓'
+            : 'Follow Trail Applied ✓',
+        });
+        if (breakOutToNextSet) {
+          get().addNextSet();
+        }
+      },
+
+      cancelFollowTrail: () => {
+        const { followTrailIds, followTrailStartPoints } = get();
+        if (followTrailIds.length === 0) return;
+        const startMap = new Map(followTrailIds.map((id, i) => [id, followTrailStartPoints[i]]));
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const st = startMap.get(p.id);
+            return st ? { ...p, x: st.x, y: st.y, currentWaypoints: undefined } : p;
+          });
+          return {
+            followTrailIds: [],
+            followTrailStartPoints: [],
+            followTrailDrawnPath: [],
+            performers: nextPerformers,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+      },
+
+      // === 10-MINUTE FULL SHOWDOWN EXAMPLE DRILL LOADER (34 SETS, ALL BAND TYPES) ===
+      loadTenMinuteExampleShow: (presetId) => {
+        get().saveCurrentDrillToLibrary(false);
+        clearSharedShowAudio();
+        const built = buildTenMinuteExampleShow(presetId);
+        if (built.preset.hasPersisMusic) {
+          loadPersisRehearsalTrack(built.sets);
+        }
+        const newId = uid('drill');
+        set((state) => ({
+          activeDrillId: newId,
+          bandName: built.preset.bandName,
+          showName: built.preset.title,
+          activeDrillPurpose: built.preset.purpose,
+          activeDrillVenueName: 'Competition Arena',
+          venue: built.venue,
+          fieldTheme: built.preset.fieldTheme,
+          instruments: DEFAULT_INSTRUMENTS.map((i) => ({ ...i })),
+          performers: built.performers,
+          props: [],
+          sets: built.sets,
+          activeSetId: built.sets[0].id,
+          selectedPerformerIds: [],
+          selectedPropId: null,
+          pendingFormation: null,
+          followTrailIds: [],
+          followTrailStartPoints: [],
+          followTrailDrawnPath: [],
+          activeStep: 'stage',
+          transitionTick: state.transitionTick + 1,
+          lastChoreoLabel: `Loaded 10-Min Demo: ${built.preset.title}`,
+        }));
+      },
+
+      // === AUTO-FILL UNPLACED NEWCOMERS INTO MATCHING INSTRUMENT LINES (ZERO COLLISIONS) ===
+      autoFillUnplacedPerformers: () => {
+        const { performers, venue } = get();
+        const unplaced = performers.filter((p) => p.isUnplaced && !p.isStationary);
+        if (unplaced.length === 0) return 0;
+
+        get().pushHistorySnapshot();
+        const placed = performers.filter((p) => !p.isUnplaced && !p.isStationary);
+        const occupied: Array<{ x: number; y: number }> = placed.map((p) => ({ x: p.x, y: p.y }));
+        const slotMap = new Map<string, { x: number; y: number; facingAngle: number }>();
+
+        const isFree = (x: number, y: number) =>
+          x >= 3 &&
+          x <= venue.width - 3 &&
+          y >= 3 &&
+          y <= venue.height - 3 &&
+          occupied.every((o) => Math.hypot(o.x - x, o.y - y) >= 2.6);
+
+        for (const newcomer of unplaced) {
+          const peers = placed.filter((p) => p.instrumentId === newcomer.instrumentId);
+          const pool = peers.length > 0 ? peers : placed;
+          const anchor =
+            pool.length > 0
+              ? pool.reduce((best, p) => (p.x > best.x ? p : best), pool[0])
+              : { x: venue.width / 2, y: venue.height / 2, facingAngle: Math.PI / 2 };
+
+          const candidates = [
+            { x: anchor.x + 3.5, y: anchor.y },
+            { x: anchor.x - 3.5, y: anchor.y },
+            { x: anchor.x, y: anchor.y - 3.5 },
+            { x: anchor.x, y: anchor.y + 3.5 },
+            { x: anchor.x + 7.0, y: anchor.y },
+            { x: anchor.x - 7.0, y: anchor.y },
+            { x: anchor.x + 3.5, y: anchor.y - 3.5 },
+            { x: anchor.x - 3.5, y: anchor.y - 3.5 },
+          ];
+          let chosen = candidates.find((c) => isFree(c.x, c.y));
+          if (!chosen) {
+            for (let gy = 8; gy <= venue.height - 8 && !chosen; gy += 4) {
+              for (let gx = 8; gx <= venue.width - 8 && !chosen; gx += 4) {
+                if (isFree(gx, gy)) chosen = { x: gx, y: gy };
+              }
+            }
+          }
+          const finalSpot = chosen ?? { x: venue.width / 2, y: venue.height / 2 };
+          occupied.push(finalSpot);
+          slotMap.set(newcomer.id, {
+            x: Number(finalSpot.x.toFixed(2)),
+            y: Number(finalSpot.y.toFixed(2)),
+            facingAngle: anchor.facingAngle ?? Math.PI / 2,
+          });
+        }
+
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const slot = slotMap.get(p.id);
+            return slot
+              ? { ...p, x: slot.x, y: slot.y, facingAngle: slot.facingAngle, isUnplaced: false }
+              : p;
+          });
+          return {
+            performers: nextPerformers,
+            transitionTick: state.transitionTick + 1,
+            lastChoreoLabel: `Auto-Filled ${slotMap.size} New Member${slotMap.size === 1 ? '' : 's'} ✓`,
+            sets: state.sets.map((s) => ({
+              ...s,
+              performers: s.performers.map((sp) => {
+                const slot = slotMap.get(sp.id);
+                return slot && s.id === state.activeSetId
+                  ? { ...sp, x: slot.x, y: slot.y, facingAngle: slot.facingAngle }
+                  : sp;
+              }),
+            })),
+          };
+        });
+        return slotMap.size;
+      },
+
       setSelectedPerformers: (ids) =>
         set({ selectedPerformerIds: ids, hoveredPreviewIds: [], selectedPropId: null }),
       setHoveredPreviewIds: (hoveredPreviewIds) => set({ hoveredPreviewIds }),
@@ -2804,6 +3229,7 @@ export const useBandStore = create<BandState>()(
     }),
     {
       name: 'project-banda-v2-storage',
+      storage: createJSONStorage(() => martsaIdbStorage),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
         // Auto-merge any newly added built-in instruments (Marimba, Table Lyre, Drumset, Glockenspiel, etc.)
@@ -2821,8 +3247,14 @@ export const useBandStore = create<BandState>()(
         } else if (!state.sets.some((s) => s.id === state.activeSetId)) {
           state.activeSetId = state.sets[0].id;
         }
+        // Auto-restore the currently open drill's saved audio on page refresh!
+        const activeRecord = state.savedDrills.find((d) => d.id === state.activeDrillId);
+        if (activeRecord?.audioConfig) {
+          void restoreDrillAudioConfig(activeRecord.audioConfig, state.sets);
+        }
       },
       partialize: (state) => ({
+        bandName: state.bandName,
         showName: state.showName,
         activeDrillId: state.activeDrillId,
         activeDrillPurpose: state.activeDrillPurpose,

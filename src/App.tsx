@@ -3,6 +3,8 @@ import { TopBar } from './components/TopBar';
 import { LandingPage } from './components/LandingPage';
 import { DrillSetupPage } from './components/DrillSetupPage';
 import { MartsaLoader } from './components/MartsaLoader';
+import { StudioErrorBoundary } from './components/StudioErrorBoundary';
+import { YouTubeAudioHost } from './components/YouTubeAudioHost';
 import { useBandStore } from './store/useBandStore';
 import { resolveUITheme } from './data/themes';
 import { decodeShowFromToken, fetchShowFromSupabase } from './utils/shareDrill';
@@ -138,7 +140,9 @@ export function App() {
             setEntryScreen('studio');
           }}
         />
-        <MartsaLoader
+        <YouTubeAudioHost />
+
+      <MartsaLoader
           visible={loaderState.visible}
           label={loaderState.label}
           bandName={bandName}
@@ -161,7 +165,9 @@ export function App() {
             })
           }
         />
-        <MartsaLoader
+        <YouTubeAudioHost />
+
+      <MartsaLoader
           visible={loaderState.visible}
           label={loaderState.label}
           bandName={bandName}
@@ -197,28 +203,32 @@ export function App() {
       )}
 
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-        <Suspense
-          fallback={
-            <div className="flex-1 flex items-center justify-center text-xs font-mono-meta opacity-60">
-              Loading Martsa! Studio…
-            </div>
-          }
-        >
-          {activeStep === 'roster' && (
-            <RosterPage
-              onStartNewDrill={() =>
-                runBrandTransition('STARTING FRESH BAND DRILL', () => setEntryScreen('setup'))
-              }
-            />
-          )}
+        <StudioErrorBoundary onReset={() => setActiveStep('roster')}>
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs font-mono-meta opacity-60">
+                Loading Martsa! Studio…
+              </div>
+            }
+          >
+            {activeStep === 'roster' && (
+              <RosterPage
+                onStartNewDrill={() =>
+                  runBrandTransition('STARTING FRESH BAND DRILL', () => setEntryScreen('setup'))
+                }
+              />
+            )}
 
-          {activeStep === 'stage' && <FieldCanvas />}
+            {activeStep === 'stage' && <FieldCanvas />}
 
-          {activeStep === 'timeline' && <TimelinePage />}
+            {activeStep === 'timeline' && <TimelinePage />}
 
-          {activeStep === 'pov' && <PlayerPOVPage />}
-        </Suspense>
+            {activeStep === 'pov' && <PlayerPOVPage />}
+          </Suspense>
+        </StudioErrorBoundary>
       </main>
+
+      <YouTubeAudioHost />
 
       <MartsaLoader
         visible={loaderState.visible}

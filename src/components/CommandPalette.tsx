@@ -71,11 +71,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose })
 
   useEffect(() => {
     if (open) {
-      setQuery('');
-      setCursor(0);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
+
+  const handleClose = () => {
+    setQuery('');
+    setCursor(0);
+    onClose();
+  };
 
   const items = useMemo<CommandItem[]>(() => {
     const targetPerfs =
@@ -236,21 +240,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose })
     redo,
   ]);
 
-  useEffect(() => {
-    setCursor(0);
-  }, [query]);
-
   if (!open) return null;
 
   const execute = (item: CommandItem) => {
     item.run();
-    onClose();
+    handleClose();
   };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-black/35 backdrop-blur-xs"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div
         className="spring-pop glass-panel w-full max-w-lg rounded-2xl overflow-hidden"
