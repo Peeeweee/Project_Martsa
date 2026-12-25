@@ -6,7 +6,7 @@ import type {
   UniformColors,
   VenueConfig,
 } from '../types/band';
-import { BandScene3D } from '../three/BandScene3D';
+import { BandScene3D, type LightingMood } from '../three/BandScene3D';
 
 let sharedScene3D: BandScene3D | null = null;
 let webglFailed = false;
@@ -42,7 +42,8 @@ export function drawTimeline3DRealView(
   elapsedSec: number,
   bpm: number,
   isMoving: boolean,
-  sunlightMode = true
+  lightingMood: LightingMood = 'golden',
+  orbitYawDeg = 0
 ): boolean {
   const engine = getSharedBand3D();
   if (!engine) return false;
@@ -59,7 +60,8 @@ export function drawTimeline3DRealView(
     elapsedSec,
     bpm,
     isMoving,
-    sunlightMode,
+    lightingMood,
+    orbitYawDeg,
   });
   ctx.drawImage(engine.canvas, 0, 0, width, height);
   return true;
