@@ -159,6 +159,9 @@ export const PlayerPOVPage: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 760, height: 520 });
+  // Track clickable 3D bandmate positions projected in 3D Eye & Quad Marcher Cam!
+  const eyeClickTargetsRef = useRef<Array<{ id: string; sx: number; sy: number }>>([]);
+  const povUrlAppliedRef = useRef(false);
 
   // Live "Play My Move" animation state
   const [isPlayingMove, setIsPlayingMove] = useState(false);
@@ -170,15 +173,19 @@ export const PlayerPOVPage: React.FC = () => {
     [instruments]
   );
 
-  // Keep selectedId valid if roster changes (and re-match ?pov=CODE after cloud/shared show hydrates)
+  // Apply ?pov=CODE ONLY ONCE on initial load (never override when user clicks another player!)
   useEffect(() => {
-    const code = new URLSearchParams(window.location.search).get('pov');
-    if (code) {
-      const match = performers.find((p) => p.code.toLowerCase() === code.toLowerCase());
-      if (match && match.id !== selectedId) {
-        setSelectedId(match.id);
-        return;
+    if (!povUrlAppliedRef.current && performers.length > 0) {
+      const code = new URLSearchParams(window.location.search).get('pov');
+      if (code) {
+        const match = performers.find((p) => p.code.toLowerCase() === code.toLowerCase());
+        if (match) {
+          povUrlAppliedRef.current = true;
+          if (match.id !== selectedId) setSelectedId(match.id);
+          return;
+        }
       }
+      povUrlAppliedRef.current = true;
     }
     if (performers.length > 0 && !performers.some((p) => p.id === selectedId)) {
       setSelectedId(performers[0].id);
@@ -721,7 +728,7 @@ export const PlayerPOVPage: React.FC = () => {
         ctx.rect(hw, hh, size.width - hw, size.height - hh);
         ctx.clip();
         ctx.translate(hw, hh);
-        drawFirstPerson3DPOV(
+        const quadEyeLabels = drawFirstPerson3DPOV(
           ctx,
           size.width - hw,
           size.height - hh,
@@ -741,6 +748,9 @@ export const PlayerPOVPage: React.FC = () => {
           povLightingMood,
           props
         );
+        eyeClickTargetsRef.current = (quadEyeLabels ?? [])
+          .filter((l) => l.id !== '__next__')
+          .map((l) => ({ id: l.id, sx: hw + l.sx, sy: hh + l.sy }));
         ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
         const mLabel = `MARCHER CAM · ${liveMe.code} · 3D EYE`;
         const mbw = ctx.measureText(mLabel).width + 14;
@@ -768,7 +778,7 @@ export const PlayerPOVPage: React.FC = () => {
 
       // === V4 HERO-FIRST 3D EYE-LEVEL POV + FLOATING PiP BLIMP MINI-MAP ===
       if (povCameraMode === 'hero' && smoothMe) {
-        drawFirstPerson3DPOV(
+        const heroLabels = drawFirstPerson3DPOV(
           ctx,
           size.width,
           size.height,
@@ -788,6 +798,9 @@ export const PlayerPOVPage: React.FC = () => {
           povLightingMood,
           props
         );
+        eyeClickTargetsRef.current = (heroLabels ?? [])
+          .filter((l) => l.id !== '__next__')
+          .map((l) => ({ id: l.id, sx: l.sx, sy: l.sy }));
 
         // Floating Picture-in-Picture (PiP) Blimp Mini-Map in top-right corner
         if (size.width >= 380 && size.height >= 260) {
@@ -1007,7 +1020,7 @@ export const PlayerPOVPage: React.FC = () => {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // In Hero 3D Eye mode, clicking the top-right PiP Blimp expands into Quad Real View!
+    // In Hero 3D Eye mode: clicking PiP expands to Quad View; clicking ANY visible 3D bandmate jumps straight into their POV!
     if (povCameraMode === 'hero') {
       if (size.width >= 380 && size.height >= 260) {
         const pipW = Math.min(220, Math.round(size.width * 0.28));
@@ -1016,8 +1029,24 @@ export const PlayerPOVPage: React.FC = () => {
         const pipY = 14;
         if (sx >= pipX && sx <= pipX + pipW && sy >= pipY && sy <= pipY + pipH) {
           setPovCameraMode('quad');
+          return;
         }
       }
+      // Hit-test any visible 3D bandmate (label OR body directly below the label!)
+      let bestId: string | null = null;
+      let bestDist = 48;
+      for (const tgt of eyeClickTargetsRef.current) {
+        const dx = sx - tgt.sx;
+        // Check both the floating tag and the 3D marcher body below it
+        const dyLabel = sy - tgt.sy;
+        const dyBody = sy - (tgt.sy + 42);
+        const d = Math.min(Math.hypot(dx, dyLabel), Math.hypot(dx, dyBody * 0.7));
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = tgt.id;
+        }
+      }
+      if (bestId) setSelectedId(bestId);
       return;
     }
 
@@ -1055,7 +1084,20 @@ export const PlayerPOVPage: React.FC = () => {
           panY: hh * 0.56 - mePt.sy,
         };
       } else {
-        // Bottom-Right: MARCHER 3D CAM
+        // Bottom-Right: MARCHER 3D CAM — click ANY visible bandmate to jump straight into their POV!
+        let bestId: string | null = null;
+        let bestDist = 42;
+        for (const tgt of eyeClickTargetsRef.current) {
+          const dx = sx - tgt.sx;
+          const dyLabel = sy - tgt.sy;
+          const dyBody = sy - (tgt.sy + 32);
+          const d = Math.min(Math.hypot(dx, dyLabel), Math.hypot(dx, dyBody * 0.75));
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = tgt.id;
+          }
+        }
+        if (bestId) setSelectedId(bestId);
         return;
       }
     }
