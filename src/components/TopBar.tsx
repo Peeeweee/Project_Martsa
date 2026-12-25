@@ -1,7 +1,8 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check } from 'lucide-react';
+import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check, Command } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { JiggyMartsaDrumIcon } from './JiggyIcons';
+import { CommandPalette } from './CommandPalette';
 
 const DrillsManagerModal = lazy(() =>
   import('./DrillsManagerModal').then((m) => ({ default: m.DrillsManagerModal }))
@@ -24,7 +25,7 @@ const STEPS: Array<{ id: StudioStep; num: string; label: string }> = [
   { id: 'pov', num: '04', label: 'Player POV' },
 ];
 
-export const TopBar: React.FC = () => {
+export const TopBar: React.FC<{ onReturnHome?: () => void }> = ({ onReturnHome }) => {
   const {
     activeStep,
     setActiveStep,
@@ -56,6 +57,7 @@ export const TopBar: React.FC = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDrillsModal, setShowDrillsModal] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showLeaveStageWarn, setShowLeaveStageWarn] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
@@ -66,6 +68,18 @@ export const TopBar: React.FC = () => {
   } | null>(null);
   const isDark = UI_THEMES[uiTheme]?.isDark ?? false;
   const markers = venue.markers ?? DEFAULT_VENUES[venue.type].markers;
+
+  // Global Ctrl+K / Cmd+K shortcut to open the Martsa! Command Palette
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Listen for browser's PWA "Install App" prompt (Android, Chrome, Edge, Desktop)
   useEffect(() => {
@@ -98,38 +112,43 @@ export const TopBar: React.FC = () => {
 
   return (
     <>
-      <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-2.5 shrink-0 select-none">
-        {/* Left: Martsa! Brand Badge + Active Drill Switcher + Secure Save */}
+      <header
+        className="h-12 px-4 sm:px-5 flex items-center justify-between gap-2 shrink-0 select-none border-b"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        {/* Left: Branded Martsa! Wordmark + Active Drill Switcher + Quiet Save */}
         <div className="flex items-center gap-2 min-w-0">
           <button
-            onClick={() => setActiveStep('stage')}
-            className="group flex items-center gap-2 pl-2.5 pr-3 py-1.5 rounded-xl cursor-pointer transition-transform active:scale-95 shrink-0 shadow-xs"
+            onClick={() => (onReturnHome ? onReturnHome() : setActiveStep('stage'))}
+            title="Return to Martsa! Landing Page"
+            className="group flex items-center gap-2 px-2.5 py-1 rounded-lg cursor-pointer transition-all active:scale-95 shrink-0"
             style={{
-              backgroundColor: 'var(--border-strong)',
-              color: isDark ? '#09090b' : '#ffffff',
+              backgroundColor: 'var(--text-primary)',
+              color: isDark ? '#090a0c' : '#ffffff',
             }}
           >
-            <JiggyMartsaDrumIcon size={18} className="shrink-0 group-hover:scale-110 transition-transform" />
-            <span className="font-extrabold tracking-tight text-sm">Martsa!</span>
+            <JiggyMartsaDrumIcon size={16} className="shrink-0 group-hover:scale-110 transition-transform" />
+            <span className="font-display font-bold tracking-tight text-sm">Martsa!</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#E5482B]" />
           </button>
 
           <button
             onClick={() => setShowDrillsModal(true)}
             title={`Active Drill: "${showName}" — Click to New, Load, Archive, or Delete Drills`}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer hover:opacity-85 min-w-0 max-w-[190px]"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-80 min-w-0 max-w-[180px] transition-colors"
             style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
               color: 'var(--text-primary)',
             }}
           >
-            <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <FolderOpen className="w-3.5 h-3.5 text-[#E5482B] shrink-0" />
             <span className="truncate">{showName || 'Drills'}</span>
             {savedDrills.length > 0 && (
-              <span
-                className="font-mono-meta text-[10px] px-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: 'var(--bg-card)' }}
-              >
+              <span className="font-mono-meta text-[10px] opacity-55 shrink-0">
                 {savedDrills.length}
               </span>
             )}
@@ -141,10 +160,10 @@ export const TopBar: React.FC = () => {
               setShowSaveConfirm(true);
             }}
             title={`Secure Save — verify target drill file ("${showName}") before saving`}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer hover:opacity-90 shrink-0 transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85 shrink-0 transition-colors"
             style={{
-              backgroundColor: saveToast ? '#10b981' : 'var(--bg-panel)',
-              borderColor: saveToast ? '#065f46' : 'var(--border-strong)',
+              backgroundColor: saveToast ? '#0e9f6e' : 'transparent',
+              borderColor: saveToast ? '#0e9f6e' : 'var(--border-color)',
               color: saveToast ? '#ffffff' : 'var(--text-primary)',
             }}
           >
@@ -153,12 +172,18 @@ export const TopBar: React.FC = () => {
             ) : (
               <Save className="w-3.5 h-3.5 text-emerald-500" />
             )}
-            <span className="hidden sm:inline">{saveToast ? 'Saved!' : 'Save'}</span>
+            <span className="hidden sm:inline">{saveToast ? 'Saved' : 'Save'}</span>
           </button>
         </div>
 
-        {/* Center: Clean Numbered Step Pills (01 Roster, 02 Stage, 03 Timeline, 04 Player POV) */}
-        <nav className="flex items-center gap-1.5 overflow-x-auto py-1">
+        {/* Center: Minimalist Segmented Studio Track (01 Roster · 02 Stage · 03 Timeline · 04 POV) */}
+        <nav
+          className="flex items-center gap-0.5 p-0.5 rounded-xl border overflow-x-auto"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
           {STEPS.map((step) => {
             const active = activeStep === step.id;
             return (
@@ -171,20 +196,26 @@ export const TopBar: React.FC = () => {
                   }
                   setActiveStep(step.id);
                 }}
-                className="px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap border"
+                className="px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                 style={{
-                  backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
-                  color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                  backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  boxShadow: active ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
                 }}
               >
-                <span className="font-mono-meta mr-1.5 opacity-75">{step.num}</span>
-                {step.label}
+                <span
+                  className="font-mono-meta text-[10px]"
+                  style={{ color: active ? 'var(--accent-color)' : 'inherit', opacity: active ? 1 : 0.65 }}
+                >
+                  {step.num}
+                </span>
+                <span>{step.label}</span>
                 {step.id === 'timeline' && sets.length > 0 && (
                   <span
-                    className="ml-1.5 font-mono-meta text-[10px] px-1.5 py-0.2 rounded-full"
+                    className="font-mono-meta text-[10px] px-1 rounded"
                     style={{
-                      backgroundColor: active ? 'rgba(255,255,255,0.22)' : 'var(--bg-card)',
+                      backgroundColor: active ? 'var(--bg-card)' : 'transparent',
+                      opacity: 0.7,
                     }}
                   >
                     {sets.length}
@@ -195,17 +226,31 @@ export const TopBar: React.FC = () => {
           })}
         </nav>
 
-        {/* Right: Venue & Theme + Theme Toggle + Help (+ subtle PWA install icon) */}
+        {/* Right: ⌘K Command Palette + Venue & Theme + Theme Toggle + Help */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => setShowCommandPalette(true)}
+            title="Open Martsa! Command Palette (Ctrl+K)"
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono-meta border cursor-pointer hover:opacity-85 transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Command className="w-3 h-3" />
+            <span>K</span>
+          </button>
+
           {installPromptEvent && (
             <button
               onClick={handleInstallPWA}
               title="Install Martsa! as an Offline App on your device"
-              className="flex items-center justify-center w-8 h-8 rounded-full border cursor-pointer hover:opacity-85 transition-colors"
+              className="flex items-center justify-center w-7 h-7 rounded-lg border cursor-pointer hover:opacity-85 transition-colors"
               style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderColor: '#10b981',
-                color: '#10b981',
+                backgroundColor: 'transparent',
+                borderColor: '#0e9f6e',
+                color: '#0e9f6e',
               }}
               aria-label="Install Offline App"
             >
@@ -215,24 +260,24 @@ export const TopBar: React.FC = () => {
 
           <button
             onClick={() => setShowSettings(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition-colors hover:opacity-85"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors hover:opacity-85"
             style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              backgroundColor: 'transparent',
+              borderColor: 'var(--border-color)',
               color: 'var(--text-primary)',
             }}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Venue &amp; Theme</span>
+            <span className="hidden sm:inline">Venue</span>
           </button>
 
           <button
             onClick={toggleDarkLight}
-            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="flex items-center justify-center w-8 h-8 rounded-full border cursor-pointer transition-colors hover:opacity-85"
+            title={isDark ? 'Switch to Martsa Paper (Light)' : 'Switch to Obsidian Studio (Dark)'}
+            className="flex items-center justify-center w-7 h-7 rounded-lg border cursor-pointer transition-colors hover:opacity-85"
             style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              backgroundColor: 'transparent',
+              borderColor: 'var(--border-color)',
               color: 'var(--text-primary)',
             }}
             aria-label="Toggle Theme"
@@ -243,18 +288,20 @@ export const TopBar: React.FC = () => {
           <button
             onClick={() => setShowGuide(true)}
             title="15-Second Quick Guide"
-            className="flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold border cursor-pointer transition-colors hover:opacity-85"
+            className="flex items-center justify-center w-7 h-7 rounded-lg text-xs font-bold border cursor-pointer transition-colors hover:opacity-85"
             style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              backgroundColor: 'transparent',
+              borderColor: 'var(--border-color)',
               color: 'var(--text-primary)',
             }}
             aria-label="Quick Guide"
           >
-            <HelpCircle className="w-4 h-4" />
+            <HelpCircle className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
+
+      <CommandPalette open={showCommandPalette} onClose={() => setShowCommandPalette(false)} />
 
       {/* 15-Second Quick Guide Modal */}
       {showGuide && (
