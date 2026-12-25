@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
-  ChevronRight,
   FlipHorizontal2,
   RotateCw,
   RotateCcw,
@@ -26,7 +25,6 @@ import {
   JiggyShapesIcon,
   JiggySnakeIcon,
   JiggyToolsIcon,
-  JiggyWandIcon,
 } from './JiggyIcons';
 import { useBandStore } from '../store/useBandStore';
 import {
@@ -112,7 +110,7 @@ export const ChoreoDock: React.FC = () => {
     selectSmartGroup,
   } = useBandStore();
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [tab, setTab] = useState<DockTab>('shapes');
   const [spellText, setSpellText] = useState('MARTSA');
   const [formInPlace, setFormInPlace] = useState(true);
@@ -288,29 +286,39 @@ export const ChoreoDock: React.FC = () => {
 
   if (collapsed) {
     return (
-      <button
-        onClick={() => setCollapsed(false)}
-        className="btn-tactile absolute top-4 left-4 z-30 pl-3 pr-3.5 py-2 rounded-2xl border-2 text-xs font-extrabold flex items-center gap-2 cursor-pointer shadow-lg"
-        style={{
-          backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
-          color: 'var(--text-primary)',
-        }}
+      <div
+        className="glass-panel absolute top-4 left-4 z-30 p-1.5 rounded-2xl flex flex-col items-center gap-1 select-none"
+        style={{ color: 'var(--text-primary)' }}
       >
-        <JiggyWandIcon size={18} />
-        <span>Choreo Studio</span>
-        <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-      </button>
+        {(
+          [
+            { id: 'shapes', label: 'Shapes', icon: <JiggyShapesIcon size={17} /> },
+            { id: 'snake', label: 'Snake', icon: <JiggySnakeIcon size={17} /> },
+            { id: 'random', label: 'Random', icon: <JiggyDiceIcon size={17} /> },
+            { id: 'tools', label: 'Tools', icon: <JiggyToolsIcon size={17} /> },
+          ] as Array<{ id: DockTab; label: string; icon: React.ReactNode }>
+        ).map((item) => (
+          <button
+            key={item.id}
+            onClick={() => {
+              setTab(item.id);
+              setCollapsed(false);
+            }}
+            title={`Open ${item.label}`}
+            className="w-10 h-10 rounded-xl flex flex-col items-center justify-center gap-0.5 hover:bg-black/5 dark:hover:bg-white/10 transition-all cursor-pointer"
+          >
+            {item.icon}
+            <span className="text-[8.5px] font-bold tracking-tight opacity-75">{item.label}</span>
+          </button>
+        ))}
+      </div>
     );
   }
 
   return (
     <div
-      className="absolute top-4 left-4 z-30 w-72 max-h-[calc(100%-86px)] rounded-3xl border-2 shadow-xl flex flex-col overflow-hidden select-none"
+      className="spring-pop glass-panel absolute top-4 left-4 z-30 w-72 max-h-[calc(100%-86px)] rounded-2xl flex flex-col overflow-hidden select-none"
       style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-strong)',
-        boxShadow: '5px 6px 0px 0px rgba(0,0,0,0.22)',
         color: 'var(--text-primary)',
       }}
     >
