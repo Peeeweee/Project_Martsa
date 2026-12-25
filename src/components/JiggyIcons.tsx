@@ -176,3 +176,26 @@ export const JiggyMartsaDrumIcon: React.FC<IconProps> = ({ className = '', size 
     />
   </svg>
 );
+
+export const JiggyCamera3DIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <rect x="3" y="6.5" width="13.5" height="11" rx="3" fill="#38bdf8" fillOpacity="0.28" stroke="currentColor" strokeWidth="2" />
+    <path d="M16.5 10L21 7.5V16.5L16.5 14V10Z" fill="#0ea5e9" fillOpacity="0.35" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+    <circle cx="9.75" cy="12" r="2.2" fill="#facc15" stroke="currentColor" strokeWidth="1.6" />
+  </svg>
+);
+
+export const JiggyExportIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <path d="M12 3V14M12 3L8 7M12 3L16 7" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M5 14V17.5C5 18.9 6.1 20 7.5 20H16.5C17.9 20 19 18.9 19 17.5V14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+
+export const JiggyTempoIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <path d="M6.5 20L10.5 4.5C10.8 3.6 11.4 3 12 3C12.6 3 13.2 3.6 13.5 4.5L17.5 20H6.5Z" fill="#f59e0b" fillOpacity="0.24" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+    <path d="M12 16L17.5 7.5" stroke="#f59e0b" strokeWidth="2.2" strokeLinecap="round" />
+    <circle cx="15.8" cy="10" r="1.8" fill="#f59e0b" />
+  </svg>
+);
