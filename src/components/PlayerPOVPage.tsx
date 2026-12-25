@@ -647,7 +647,10 @@ export const PlayerPOVPage: React.FC = () => {
           uniformColors,
           lookYawDeg,
           elapsedSec,
-          sunlightMode
+          sunlightMode,
+          fieldTheme,
+          nextSet?.bpm ?? currentSet?.bpm ?? 120,
+          isPlayingMove
         );
         ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
         const mLabel = `MARCHER CAM · 3D EYE-LEVEL`;
@@ -689,7 +692,10 @@ export const PlayerPOVPage: React.FC = () => {
           uniformColors,
           lookYawDeg,
           elapsedSec,
-          sunlightMode
+          sunlightMode,
+          fieldTheme,
+          nextSet?.bpm ?? currentSet?.bpm ?? 120,
+          isPlayingMove
         );
         return;
       }
@@ -1045,133 +1051,128 @@ export const PlayerPOVPage: React.FC = () => {
             </div>
           )}
 
-          {/* Bottom Set Stepper + Count-by-Count Scrubber + Slow-Mo Loop Bar */}
-          <div
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[95%] select-none"
-          >
-            {/* Interactive Count-by-Count Scrubber (UDBapp Killer: inspect your exact coordinate at ANY count!) */}
-            {nextSet && myPerformer && (() => {
-              const totalCts = Math.max(1, nextSet.counts || 8);
-              const curCount = Math.round(scrubFraction * totalCts);
-              const midPt =
-                scrubFraction > 0.001 && currentSet
-                  ? interpolatePerformersBetweenSets(
-                      setPerformers,
-                      currentSet,
-                      nextSet,
-                      scrubFraction,
-                      nextSet.transitionStyle
-                    ).find((p) => p.id === myPerformer.id) ?? myPerformer
-                  : myPerformer;
-              return (
-                <div
-                  className="px-3 py-1 rounded-full border shadow-lg flex items-center gap-2 text-[11px] font-bold"
-                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
-                >
-                  <span className="font-mono-meta text-sky-500 whitespace-nowrap">
-                    Ct {curCount}/{totalCts}
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={totalCts}
-                    step={1}
-                    value={curCount}
-                    onChange={(e) => {
-                      const c = Number(e.target.value);
-                      setScrubFraction(c / totalCts);
-                    }}
-                    className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
-                  />
-                  <button
-                    onClick={() => setScrubFraction(0.5)}
-                    title="Jump straight to your Mid-Set Checkpoint (Halfway Count)"
-                    className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer hover:opacity-80 whitespace-nowrap"
-                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-                  >
-                    Mid (Ct {Math.round(totalCts / 2)})
-                  </button>
-                  <span className="hidden md:inline text-[10px] truncate max-w-[210px]" style={{ color: 'var(--text-secondary)' }}>
-                    {formatFieldCoord(midPt.x, midPt.y, venue)}
-                  </span>
-                </div>
-              );
-            })()}
+        </div>
 
-            <div
-              className="flex items-center gap-1.5 p-1.5 rounded-full border-2 shadow-lg flex-wrap justify-center"
-              style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+        {/* Docked Bottom Transport Bar (Never overlaps BLIMP CAM or MARCHER CAM!) */}
+        <div
+          className="px-3 py-2 border-t flex flex-wrap items-center justify-between gap-2 shrink-0 select-none"
+          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+        >
+          {/* Set Stepper + Play + Speed + Loop */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              onClick={() => setSetIdx((i) => Math.max(0, i - 1))}
+              disabled={setIdx === 0}
+              className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
+              style={{ borderColor: 'var(--border-color)' }}
             >
-              <button
-                onClick={() => setSetIdx((i) => Math.max(0, i - 1))}
-                disabled={setIdx === 0}
-                className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-                style={{ borderColor: 'var(--border-color)' }}
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
 
-              <span className="px-2 text-xs font-extrabold whitespace-nowrap">
-                {currentSet?.name ?? 'Set 1'} ({setIdx + 1}/{sets.length})
-              </span>
+            <span className="px-2 text-xs font-extrabold whitespace-nowrap">
+              {currentSet?.name ?? 'Set 1'} ({setIdx + 1}/{sets.length})
+            </span>
 
-              {nextSet && (
-                <>
-                  <button
-                    onClick={handleTogglePlayMove}
-                    className="btn-tactile px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer border"
-                    style={{
-                      backgroundColor: isPlayingMove ? '#ef4444' : '#10b981',
-                      borderColor: isPlayingMove ? '#991b1b' : '#065f46',
-                      color: '#ffffff',
-                    }}
-                  >
-                    {isPlayingMove ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                    <span>{isPlayingMove ? 'Stop' : 'Play My Move'}</span>
-                  </button>
+            <button
+              onClick={() => setSetIdx((i) => Math.min(sets.length - 1, i + 1))}
+              disabled={setIdx >= sets.length - 1}
+              className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
 
-                  {/* Slow-Mo Speed Switcher (0.5x / 0.75x / 1x) */}
-                  <button
-                    onClick={() =>
-                      setPlaySpeed((s) => (s === 1 ? 0.5 : s === 0.5 ? 0.75 : 1))
-                    }
-                    title="Practice playback speed (Slow-Mo 0.5×, Practice 0.75×, Show Tempo 1.0×)"
-                    className="px-2 py-1 rounded-full border text-[10px] font-mono-meta font-extrabold cursor-pointer"
-                    style={{
-                      backgroundColor: playSpeed < 1 ? 'rgba(245,158,11,0.16)' : 'var(--bg-card)',
-                      borderColor: playSpeed < 1 ? '#f59e0b' : 'var(--border-color)',
-                      color: playSpeed < 1 ? '#d97706' : 'var(--text-primary)',
-                    }}
-                  >
-                    {playSpeed}×
-                  </button>
+            {nextSet && (
+              <>
+                <button
+                  onClick={handleTogglePlayMove}
+                  className="btn-tactile px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer border"
+                  style={{
+                    backgroundColor: isPlayingMove ? '#ef4444' : '#10b981',
+                    borderColor: isPlayingMove ? '#991b1b' : '#065f46',
+                    color: '#ffffff',
+                  }}
+                >
+                  {isPlayingMove ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>{isPlayingMove ? 'Stop' : 'Play My Move'}</span>
+                </button>
 
-                  {/* Loop Move Toggle */}
-                  <button
-                    onClick={() => setLoopMove((v) => !v)}
-                    title="Loop this move continuously to practice tricky transitions"
-                    className="p-1.5 rounded-full border cursor-pointer"
-                    style={{
-                      backgroundColor: loopMove ? '#0284c7' : 'var(--bg-card)',
-                      borderColor: loopMove ? '#0369a1' : 'var(--border-color)',
-                      color: loopMove ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Repeat className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
+                <button
+                  onClick={() =>
+                    setPlaySpeed((s) => (s === 1 ? 0.5 : s === 0.5 ? 0.75 : 1))
+                  }
+                  title="Practice playback speed (Slow-Mo 0.5×, Practice 0.75×, Show Tempo 1.0×)"
+                  className="px-2 py-1 rounded-full border text-[10px] font-mono-meta font-extrabold cursor-pointer"
+                  style={{
+                    backgroundColor: playSpeed < 1 ? 'rgba(245,158,11,0.16)' : 'var(--bg-card)',
+                    borderColor: playSpeed < 1 ? '#f59e0b' : 'var(--border-color)',
+                    color: playSpeed < 1 ? '#d97706' : 'var(--text-primary)',
+                  }}
+                >
+                  {playSpeed}×
+                </button>
 
-              <button
-                onClick={() => setSetIdx((i) => Math.min(sets.length - 1, i + 1))}
-                disabled={setIdx >= sets.length - 1}
-                className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-                style={{ borderColor: 'var(--border-color)' }}
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+                <button
+                  onClick={() => setLoopMove((v) => !v)}
+                  title="Loop this move continuously to practice tricky transitions"
+                  className="p-1.5 rounded-full border cursor-pointer"
+                  style={{
+                    backgroundColor: loopMove ? '#0284c7' : 'var(--bg-card)',
+                    borderColor: loopMove ? '#0369a1' : 'var(--border-color)',
+                    color: loopMove ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
           </div>
+
+          {/* Count-by-Count Scrubber + Mid-Set Checkpoint */}
+          {nextSet && myPerformer && (() => {
+            const totalCts = Math.max(1, nextSet.counts || 8);
+            const curCount = Math.round(scrubFraction * totalCts);
+            const midPt =
+              scrubFraction > 0.001 && currentSet
+                ? interpolatePerformersBetweenSets(
+                    setPerformers,
+                    currentSet,
+                    nextSet,
+                    scrubFraction,
+                    nextSet.transitionStyle
+                  ).find((p) => p.id === myPerformer.id) ?? myPerformer
+                : myPerformer;
+            return (
+              <div className="flex items-center gap-2 text-[11px] font-bold flex-wrap">
+                <span className="font-mono-meta text-sky-500 whitespace-nowrap">
+                  Ct {curCount}/{totalCts}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={totalCts}
+                  step={1}
+                  value={curCount}
+                  onChange={(e) => {
+                    const c = Number(e.target.value);
+                    setScrubFraction(c / totalCts);
+                  }}
+                  className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
+                />
+                <button
+                  onClick={() => setScrubFraction(0.5)}
+                  title="Jump straight to your Mid-Set Checkpoint (Halfway Count)"
+                  className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer hover:opacity-80 whitespace-nowrap"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                >
+                  Mid (Ct {Math.round(totalCts / 2)})
+                </button>
+                <span className="hidden xl:inline text-[10px] truncate max-w-[200px]" style={{ color: 'var(--text-secondary)' }}>
+                  {formatFieldCoord(midPt.x, midPt.y, venue)}
+                </span>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
