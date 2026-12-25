@@ -131,6 +131,10 @@ export interface VenueConfig {
   unitLabel: string;
   markers: VenueMarkersConfig;
   extraSpace?: VenueExtraSpace;
+  /** Optional custom Floor Tarp / School Court Logo image (Data URL) overlaid on the arena surface */
+  tarpImageUrl?: string;
+  /** Opacity of the Floor Tarp overlay (0.15 .. 1, default 0.55) */
+  tarpOpacity?: number;
 }
 
 export interface UniformColors {
