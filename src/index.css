@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --bg-app: #f5f3ee;
@@ -43,12 +44,30 @@ body,
 
 /* Frosted Precision Hardware Glass Surface */
 .glass-panel {
-  background-color: color-mix(in srgb, var(--bg-panel) 88%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: color-mix(in srgb, var(--bg-panel) 90%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-color);
-  box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.08);
 }
+
+.dark {
+  color-scheme: dark;
+}
+
+.dark .glass-panel {
+  background-color: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Automatic high-contrast adaptive color boosts in Dark Mode so NO red/amber/violet/sky label ever looks dim! */
+.dark .text-red-500 { color: #fca5a5; }
+.dark .text-rose-500 { color: #fda4af; }
+.dark .text-amber-600 { color: #fcd34d; }
+.dark .text-emerald-600 { color: #6ee7b7; }
+.dark .text-sky-600 { color: #7dd3fc; }
+.dark .text-violet-600,
+.dark .text-indigo-600 { color: #c4b5fd; }
 
 /* Precision Studio Spring Micro-Detent (Anti-AI-Slop tactile polish) */
 .btn-tactile {
@@ -85,6 +104,109 @@ body,
 .spring-pop {
   animation: spring-pop-in 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* Broadcast Band Crest Shimmer & Live Pulse (Full Marching Band Name Identity) */
+@keyframes band-crest-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes band-crest-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(229, 72, 43, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 14px 1px rgba(229, 72, 43, 0.24);
+  }
+}
+
+.band-crest-badge {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--accent-color) 11%, var(--bg-card)) 0%,
+    color-mix(in srgb, #f59e0b 10%, var(--bg-panel)) 50%,
+    color-mix(in srgb, var(--accent-color) 11%, var(--bg-card)) 100%
+  );
+  background-size: 200% 100%;
+  animation: band-crest-shimmer 7s ease-in-out infinite, band-crest-glow 4s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--accent-color) 36%, var(--border-color));
+}
+
+.band-crest-text {
+  background: linear-gradient(95deg, var(--text-primary) 0%, #e5482b 42%, #d97706 62%, var(--text-primary) 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: band-crest-shimmer 6s ease-in-out infinite;
+}
+
+.dark .band-crest-text {
+  background: linear-gradient(95deg, #f8fafc 0%, #fb7185 38%, #fbbf24 62%, #f8fafc 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Custom Martsa! Kinetic Formation Loader Keyframes (Block -> V-Wedge -> Diamond) */
+@keyframes martsa-ring-pulse {
+  0% { transform: scale(0.7); opacity: 0.65; }
+  70% { transform: scale(1.85); opacity: 0; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
+
+@keyframes martsa-cadence-pop {
+  0%, 100% { transform: scale(0.75); opacity: 0.32; }
+  35% { transform: scale(1.45); opacity: 1; background-color: #e5482b; }
+}
+
+@keyframes martsa-bar-sweep {
+  0% { transform: translateX(-100%); width: 45%; }
+  50% { transform: translateX(65%); width: 62%; }
+  100% { transform: translateX(220%); width: 45%; }
+}
+
+.martsa-loader-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: martsa-ring-pulse 1.15s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.martsa-cadence-beat {
+  animation: martsa-cadence-pop 0.56s ease-in-out infinite;
+}
+
+.martsa-loader-bar {
+  animation: martsa-bar-sweep 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes md1 { 0%,100% { transform: translate(-26px,-18px); } 33% { transform: translate(-34px,16px); } 66% { transform: translate(0px,-24px); } }
+@keyframes md2 { 0%,100% { transform: translate(0px,-18px); } 33% { transform: translate(-22px,6px); } 66% { transform: translate(18px,-12px); } }
+@keyframes md3 { 0%,100% { transform: translate(26px,-18px); } 33% { transform: translate(-11px,-5px); } 66% { transform: translate(32px,0px); } }
+@keyframes md4 { 0%,100% { transform: translate(-26px,0px); } 33% { transform: translate(0px,-18px); } 66% { transform: translate(18px,12px); } }
+@keyframes md5 { 0%,100% { transform: translate(0px,0px); } 33% { transform: translate(0px,0px); } 66% { transform: translate(0px,0px); } }
+@keyframes md6 { 0%,100% { transform: translate(26px,0px); } 33% { transform: translate(11px,-5px); } 66% { transform: translate(0px,24px); } }
+@keyframes md7 { 0%,100% { transform: translate(-26px,18px); } 33% { transform: translate(22px,6px); } 66% { transform: translate(-18px,12px); } }
+@keyframes md8 { 0%,100% { transform: translate(0px,18px); } 33% { transform: translate(34px,16px); } 66% { transform: translate(-32px,0px); } }
+@keyframes md9 { 0%,100% { transform: translate(26px,18px); } 33% { transform: translate(0px,18px); } 66% { transform: translate(-18px,-12px); } }
+
+.martsa-dot-1 { animation: md1 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-2 { animation: md2 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-3 { animation: md3 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-4 { animation: md4 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-5 { animation: md5 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-6 { animation: md6 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-7 { animation: md7 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-8 { animation: md8 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.martsa-dot-9 { animation: md9 1.65s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 
 /* Expressive Character Micro-Animations */
 @keyframes march-bob {
