@@ -29,6 +29,7 @@ import type { DrillPurpose, SavedBandDrill, VenueMarkersConfig } from '../types/
 interface Props {
   open: boolean;
   onClose: () => void;
+  onStartNewDrill?: () => void;
 }
 
 type ConfirmAction =
@@ -43,9 +44,10 @@ type ConfirmAction =
  * Single-Surface Band Drills Library Manager (zero stacked modals, airy frosted backdrop):
  * Switches cleanly between Library view, Create New Drill view, and Warning/Confirmation view!
  */
-export const DrillsManagerModal: React.FC<Props> = ({ open, onClose }) => {
+export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewDrill }) => {
   const {
     showName,
+    setBandName,
     activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
@@ -679,8 +681,17 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose }) => {
             </button>
             <button
               onClick={() => {
-                setNewDrillName('');
-                setView('create');
+                saveCurrentDrillToLibrary(false);
+                setBandName('');
+                createNewDrill({
+                  name: '',
+                  purpose: 'competition',
+                  venueName: '',
+                  eventDate: '',
+                  notes: '',
+                });
+                handleClose();
+                if (onStartNewDrill) onStartNewDrill();
               }}
               className="btn-tactile px-3.5 py-1.5 rounded-full border text-xs font-extrabold flex items-center gap-1 cursor-pointer"
               style={{
