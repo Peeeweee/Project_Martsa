@@ -20,7 +20,10 @@ import {
   ClipboardList,
   X,
   Printer,
+  ChevronDown,
 } from 'lucide-react';
+import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
+import { drawTimeline3DRealView } from '../utils/firstPerson3D';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
@@ -100,6 +103,7 @@ export const TimelinePage: React.FC = () => {
   const [showSectionLanes, setShowSectionLanes] = useState(true);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [showDirectorPacket, setShowDirectorPacket] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -118,6 +122,7 @@ export const TimelinePage: React.FC = () => {
   const [metronomeBpm, setMetronomeBpm] = useState<number>(120);
   const [voiceCallerOn, setVoiceCallerOn] = useState(false);
   const [splitScreen, setSplitScreen] = useState(false);
+  const [realView3D, setRealView3D] = useState(false);
   const [showProductionSheet, setShowProductionSheet] = useState(false);
   const [tappedBpm, setTappedBpm] = useState<number | null>(null);
   const tapTimesRef = useRef<number[]>([]);
@@ -380,16 +385,53 @@ export const TimelinePage: React.FC = () => {
         ctx.restore();
       };
 
+      const activeBpm = activeSeg ? sets[activeSeg.setIndex]?.bpm || 120 : 120;
+      const isBandMoving =
+        isPlaying &&
+        Boolean(activeSeg && activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0);
+
       if (splitScreen) {
         const hw = Math.floor(size.width / 2);
-        renderSceneInRect(
-          0,
-          0,
-          hw,
-          size.height,
-          { ...vp, width: hw, height: size.height, viewMode: 'stadium-25d', cameraAngle: 'front-press' },
-          'PRESS BOX · 2.5D'
-        );
+        if (realView3D) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, hw, size.height);
+          ctx.clip();
+          drawTimeline3DRealView(
+            ctx,
+            hw,
+            size.height,
+            cameraAngle,
+            framePerformers,
+            instMap,
+            venue,
+            fieldTheme,
+            uniformColors,
+            tSec,
+            activeBpm,
+            isBandMoving,
+            true
+          );
+          ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+          ctx.beginPath();
+          ctx.roundRect(10, 10, 128, 20, 6);
+          ctx.fill();
+          ctx.fillStyle = '#34d399';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('3D REAL VIEW · LIVE', 17, 20);
+          ctx.restore();
+        } else {
+          renderSceneInRect(
+            0,
+            0,
+            hw,
+            size.height,
+            { ...vp, width: hw, height: size.height, viewMode: 'stadium-25d', cameraAngle: 'front-press' },
+            'PRESS BOX · 2.5D'
+          );
+        }
         renderSceneInRect(
           hw,
           0,
@@ -404,6 +446,22 @@ export const TimelinePage: React.FC = () => {
         ctx.moveTo(hw, 0);
         ctx.lineTo(hw, size.height);
         ctx.stroke();
+      } else if (realView3D) {
+        drawTimeline3DRealView(
+          ctx,
+          size.width,
+          size.height,
+          cameraAngle,
+          framePerformers,
+          instMap,
+          venue,
+          fieldTheme,
+          uniformColors,
+          tSec,
+          activeBpm,
+          isBandMoving,
+          true
+        );
       } else {
         renderSceneInRect(0, 0, size.width, size.height, vp);
       }
@@ -444,6 +502,10 @@ export const TimelinePage: React.FC = () => {
       computeFrameAt,
       instMap,
       splitScreen,
+      realView3D,
+      cameraAngle,
+      venue,
+      isPlaying,
       nodeDisplayMode,
       showFacingArrows,
       performers.length,
@@ -774,132 +836,169 @@ export const TimelinePage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Camera POV */}
-            <label
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold"
+            {/* Group 1: Camera & View */}
+            <div
+              className="flex items-center gap-1 p-0.5 rounded-full border"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
-              <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-              <select
-                value={cameraAngle}
-                onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
-                className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
+              <label className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold">
+                <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <select
+                  value={cameraAngle}
+                  onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
+                  className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
+                >
+                  {CAMERA_ANGLES.map((c) => (
+                    <option key={c.id} value={c.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                onClick={() => setRealView3D((v) => !v)}
+                title="True 3D Real View: realistic articulated human marchers, brass/percussion/lyre instruments, billowing silk flags & sun shadows!"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: realView3D ? '#0284c7' : 'transparent',
+                  color: realView3D ? '#ffffff' : 'var(--text-secondary)',
+                }}
               >
-                {CAMERA_ANGLES.map((c) => (
-                  <option key={c.id} value={c.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
-                    Cam: {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <JiggyCamera3DIcon size={14} />
+                <span>3D Real View</span>
+              </button>
 
-            {/* Upload Music */}
-            <button
-              onClick={() => audioInputRef.current?.click()}
-              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-              title="Upload MP3/WAV song to sync with show playback"
-            >
-              <Music className="w-3.5 h-3.5" />
-              <span className="max-w-[110px] truncate">{audioName ?? 'Add Music'}</span>
-            </button>
+              <button
+                onClick={() => setSplitScreen((v) => !v)}
+                title="Split-Screen Mode: Press Box + Top-Down side-by-side"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: splitScreen ? '#10b981' : 'transparent',
+                  color: splitScreen ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Split</span>
+              </button>
+            </div>
 
-            {/* Tap-Tempo BPM Detector */}
-            <button
-              onClick={handleTapTempo}
-              title="Tap along with your music to auto-detect exact BPM for the selected Set!"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-85"
-              style={{
-                backgroundColor: tappedBpm ? 'rgba(245, 158, 11, 0.16)' : 'var(--bg-card)',
-                borderColor: tappedBpm ? '#f59e0b' : 'var(--border-color)',
-                color: tappedBpm ? '#d97706' : 'var(--text-primary)',
-              }}
-            >
-              🥁 Tap BPM{tappedBpm ? ` (${tappedBpm})` : ''}
-            </button>
-
-            {/* Offline Voice Count-Off & Cue Caller */}
-            <button
-              onClick={() => {
-                setVoiceCallerOn((v) => !v);
-                lastSpokenSetRef.current = -1;
-              }}
-              title="Offline Voice Caller: calls out '5, 6, 7, 8!' and each Set cue aloud over your speaker during rehearsal!"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: voiceCallerOn ? '#0284c7' : 'var(--bg-card)',
-                borderColor: voiceCallerOn ? '#0369a1' : 'var(--border-color)',
-                color: voiceCallerOn ? '#ffffff' : 'var(--text-primary)',
-              }}
-            >
-              <Mic className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">{voiceCallerOn ? 'Voice ON' : 'Voice'}</span>
-            </button>
-
-            {/* Split-Screen Rehearsal Video Toggle (Press Box + Top-Down Side-by-Side!) */}
-            <button
-              onClick={() => setSplitScreen((v) => !v)}
-              title="Split-Screen Mode: shows Press Box 2.5D + Top-Down Blueprint side-by-side (also bakes into recorded .webm video!)"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: splitScreen ? '#10b981' : 'var(--bg-card)',
-                borderColor: splitScreen ? '#065f46' : 'var(--border-color)',
-                color: splitScreen ? '#ffffff' : 'var(--text-primary)',
-              }}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Split</span>
-            </button>
-
-            {/* Pyware-Style Master Production Sheet */}
-            <button
-              onClick={() => setShowProductionSheet(true)}
-              title="Open Pyware-style Master Production Sheet (Measures, Counts, BPM, Actions & Director Script)"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ClipboardList className="w-3.5 h-3.5 text-sky-500" />
-              <span className="hidden lg:inline">Production Sheet</span>
-            </button>
-
-            {/* Master Director Drill Packet PDF */}
-            <button
-              onClick={() => setShowDirectorPacket(true)}
-              title="Open print-ready Master Director Drill Packet (field chart + 8-to-5 coordinate sheets per Set)"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <FileText className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Drill Packet (PDF)</span>
-            </button>
-
-            {/* JSON Save / Load */}
-            <button
-              onClick={handleExportJSON}
-              title="Download editable .json show file"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            {/* Group 2: Audio & Tempo */}
+            <div
+              className="flex items-center gap-1 p-0.5 rounded-full border"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Save JSON</span>
-            </button>
-            <button
-              onClick={() => jsonInputRef.current?.click()}
-              title="Load .json show file"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Load</span>
-            </button>
+              <button
+                onClick={() => audioInputRef.current?.click()}
+                className="px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-80"
+                title="Upload MP3/WAV song to sync with show playback"
+              >
+                <Music className="w-3.5 h-3.5 text-sky-500" />
+                <span className="max-w-[96px] truncate">{audioName ?? 'Music'}</span>
+              </button>
+
+              <button
+                onClick={handleTapTempo}
+                title="Tap along with your music to auto-detect exact BPM for the selected Set!"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85"
+                style={{
+                  backgroundColor: tappedBpm ? 'rgba(245, 158, 11, 0.16)' : 'transparent',
+                  color: tappedBpm ? '#d97706' : 'var(--text-primary)',
+                }}
+              >
+                <JiggyTempoIcon size={14} />
+                <span>{tappedBpm ? `${tappedBpm} BPM` : 'Tap BPM'}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setVoiceCallerOn((v) => !v);
+                  lastSpokenSetRef.current = -1;
+                }}
+                title="Offline Voice Caller: calls out '5, 6, 7, 8!' and each Set cue aloud"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: voiceCallerOn ? '#0284c7' : 'transparent',
+                  color: voiceCallerOn ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{voiceCallerOn ? 'Voice ON' : 'Voice'}</span>
+              </button>
+            </div>
+
+            {/* Group 3: Unified Export & Docs Menu + Record Video */}
+            <div className="relative">
+              <button
+                onClick={() => setShowExportMenu((v) => !v)}
+                className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <JiggyExportIcon size={14} />
+                <span>Export &amp; Sheets</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+
+              {showExportMenu && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setShowExportMenu(false)} />
+                  <div
+                    className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-2xl border-2 p-1.5 shadow-xl space-y-1"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <button
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowDirectorPacket(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-bold flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>Drill Packet (PDF)</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowProductionSheet(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-bold flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                      <span>Master Production Sheet</span>
+                    </button>
+                    <div className="my-1 border-t" style={{ borderColor: 'var(--border-color)' }} />
+                    <button
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        handleExportJSON();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>Download .martsa JSON</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        jsonInputRef.current?.click();
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                      <span>Import .martsa JSON</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
 
             {/* Record .webm Video */}
             <button
@@ -912,7 +1011,7 @@ export const TimelinePage: React.FC = () => {
               }}
             >
               {isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3.5 h-3.5" />}
-              <span>{isRecording ? 'Stop & Save Video' : 'Record Video'}</span>
+              <span>{isRecording ? 'Stop & Save' : 'Record Video'}</span>
             </button>
           </div>
         </div>
