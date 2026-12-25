@@ -1,4 +1,69 @@
-import type { InstrumentDefinition, Performer, UniformColors, VenueConfig } from '../types/band';
+import type {
+  CameraAngleId,
+  FieldThemeId,
+  InstrumentDefinition,
+  Performer,
+  UniformColors,
+  VenueConfig,
+} from '../types/band';
+import { BandScene3D } from '../three/BandScene3D';
+
+let sharedScene3D: BandScene3D | null = null;
+let webglFailed = false;
+
+function getSharedBand3D(): BandScene3D | null {
+  if (webglFailed) return null;
+  if (!sharedScene3D) {
+    try {
+      sharedScene3D = new BandScene3D(640, 360);
+    } catch (err) {
+      console.warn('WebGL unavailable, falling back to 2D perspective POV:', err);
+      webglFailed = true;
+      return null;
+    }
+  }
+  return sharedScene3D;
+}
+
+/**
+ * Renders the entire marching band in True 3D Real View (Three.js WebGL)
+ * onto any 2D canvas context — powering `03 Timeline` 3D Real View & video recording!
+ */
+export function drawTimeline3DRealView(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  cameraAngle: CameraAngleId,
+  performers: Performer[],
+  instMap: Map<string, InstrumentDefinition>,
+  venue: VenueConfig,
+  fieldTheme: FieldThemeId,
+  uniformColors: UniformColors,
+  elapsedSec: number,
+  bpm: number,
+  isMoving: boolean,
+  sunlightMode = true
+): boolean {
+  const engine = getSharedBand3D();
+  if (!engine) return false;
+
+  engine.renderStadiumOverview({
+    width,
+    height,
+    cameraAngle,
+    performers,
+    instMap,
+    venue,
+    fieldTheme,
+    uniformColors,
+    elapsedSec,
+    bpm,
+    isMoving,
+    sunlightMode,
+  });
+  ctx.drawImage(engine.canvas, 0, 0, width, height);
+  return true;
+}
 
 interface Cam3D {
   x: number;
@@ -54,8 +119,79 @@ export function drawFirstPerson3DPOV(
   uniformColors: UniformColors,
   lookYawOffsetDeg: number,
   elapsedSec: number,
-  sunlightMode = false
+  sunlightMode = false,
+  fieldTheme: FieldThemeId = 'turf-green',
+  bpm = 120,
+  isMoving = false
 ) {
+  // === PRIMARY ENGINE: TRUE THREE.JS WEBGL 3D REAL-HUMAN BAND VIEW ===
+  const engine = getSharedBand3D();
+  if (engine) {
+    const labels = engine.renderMarcherPOV({
+      width,
+      height,
+      me,
+      allPerformers,
+      instMap,
+      neighborIds,
+      nextSpot,
+      venue,
+      fieldTheme,
+      uniformColors,
+      lookYawOffsetDeg,
+      elapsedSec,
+      bpm,
+      isMoving,
+      sunlightMode,
+    });
+    ctx.drawImage(engine.canvas, 0, 0, width, height);
+
+    // Draw Zero-Overlap Smart Floating Labels (neighbors, nearby bandmates, NEXT SPOT)
+    for (const lbl of labels) {
+      ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+      const tw = ctx.measureText(lbl.text).width + 12;
+      ctx.fillStyle =
+        lbl.kind === 'next-spot'
+          ? 'rgba(6, 95, 70, 0.92)'
+          : lbl.kind === 'neighbor'
+          ? 'rgba(2, 132, 199, 0.92)'
+          : 'rgba(9, 9, 11, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(lbl.sx - tw / 2, lbl.sy - 9, tw, 17, 6);
+      ctx.fill();
+      ctx.fillStyle = lbl.kind === 'next-spot' ? '#6ee7b7' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl.text, lbl.sx, lbl.sy - 0.5);
+    }
+
+    // First-Person Compass HUD Banner at Top Center
+    const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
+    const normDeg = ((((yaw * 180) / Math.PI) % 360) + 360) % 360;
+    const dirText =
+      normDeg >= 45 && normDeg < 135
+        ? 'LOOKING FRONT · PRESS BOX'
+        : normDeg >= 135 && normDeg < 225
+        ? 'LOOKING SIDE 1 (LEFT)'
+        : normDeg >= 225 && normDeg < 315
+        ? 'LOOKING BACK SIDELINE'
+        : 'LOOKING SIDE 2 (RIGHT)';
+
+    ctx.font = '800 11px ui-monospace, SFMono-Regular, monospace';
+    const hud = `3D REAL VIEW · ${me.code} · ${dirText}`;
+    const hw = ctx.measureText(hud).width + 24;
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(width / 2 - hw / 2, 12, hw, 24, 999);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(hud, width / 2, 24);
+    return;
+  }
+
+  // === FALLBACK (Only if WebGL is unavailable on device) ===
   const horizonY = height * 0.42;
   const cam: Cam3D = {
     x: me.x,
