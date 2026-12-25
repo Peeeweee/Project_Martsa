@@ -1291,3 +1291,108 @@ export function computePerformerStride(
     recommendedCounts,
   };
 }
+
+/**
+ * Pyware-style Fast Edit: Equalizes spacing along a selected rank/line
+ * ('even' = keep current endpoints & space evenly; '2-step' = 1.25 yds; '4-step' = 2.5 yds).
+ */
+export function equalizePerformerIntervals(
+  performers: Performer[],
+  mode: 'even' | '2-step' | '4-step',
+  venue: VenueConfig
+): Array<{ id: string; x: number; y: number }> {
+  const n = performers.length;
+  if (n < 2) return [];
+
+  // Determine dominant axis (horizontal rank vs vertical file)
+  const xs = performers.map((p) => p.x);
+  const ys = performers.map((p) => p.y);
+  const spanX = Math.max(...xs) - Math.min(...xs);
+  const spanY = Math.max(...ys) - Math.min(...ys);
+  const isHorizontal = spanX >= spanY;
+
+  const sorted = [...performers].sort((a, b) => (isHorizontal ? a.x - b.x : a.y - b.y));
+  const first = sorted[0];
+  const last = sorted[n - 1];
+  const extra = venue.extraSpace;
+  const minX = -(extra?.left ?? 0) + 1.5;
+  const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+  const minY = -(extra?.back ?? 0) + 1.5;
+  const maxY = venue.height + (extra?.front ?? 0) - 1.5;
+
+  if (mode === 'even') {
+    return sorted.map((p, i) => {
+      const t = i / (n - 1);
+      return {
+        id: p.id,
+        x: Number(clamp(first.x + (last.x - first.x) * t, minX, maxX).toFixed(2)),
+        y: Number(clamp(first.y + (last.y - first.y) * t, minY, maxY).toFixed(2)),
+      };
+    });
+  }
+
+  // Fixed marching step interval (8-to-5: 1 step = 0.625 yds -> 2-step = 1.25, 4-step = 2.5)
+  const stepDist = mode === '2-step' ? 1.25 : 2.5;
+  const cx = xs.reduce((s, v) => s + v, 0) / n;
+  const cy = ys.reduce((s, v) => s + v, 0) / n;
+  const dx = last.x - first.x;
+  const dy = last.y - first.y;
+  const len = Math.hypot(dx, dy);
+  const ux = len > 0.2 ? dx / len : isHorizontal ? 1 : 0;
+  const uy = len > 0.2 ? dy / len : isHorizontal ? 0 : 1;
+
+  return sorted.map((p, i) => {
+    const offset = (i - (n - 1) / 2) * stepDist;
+    return {
+      id: p.id,
+      x: Number(clamp(cx + ux * offset, minX, maxX).toFixed(2)),
+      y: Number(clamp(cy + uy * offset, minY, maxY).toFixed(2)),
+    };
+  });
+}
+
+/**
+ * Pyware-style Curve / Bend Handle: bows a selected line into a clean quadratic Bézier arc
+ * while keeping both endpoints pinned! (bendAmount > 0 bows outward, < 0 bows inward)
+ */
+export function bendPerformersIntoCurve(
+  performers: Performer[],
+  bendAmount: number,
+  venue: VenueConfig
+): Array<{ id: string; x: number; y: number }> {
+  const n = performers.length;
+  if (n < 3) return [];
+
+  const xs = performers.map((p) => p.x);
+  const ys = performers.map((p) => p.y);
+  const isHorizontal = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys);
+  const sorted = [...performers].sort((a, b) => (isHorizontal ? a.x - b.x : a.y - b.y));
+  const p0 = sorted[0];
+  const p2 = sorted[n - 1];
+  const dx = p2.x - p0.x;
+  const dy = p2.y - p0.y;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  // Perpendicular normal vector
+  const nx = -dy / len;
+  const ny = dx / len;
+  const ctrlX = (p0.x + p2.x) / 2 + nx * bendAmount;
+  const ctrlY = (p0.y + p2.y) / 2 + ny * bendAmount;
+
+  const extra = venue.extraSpace;
+  const minX = -(extra?.left ?? 0) + 1.5;
+  const maxX = venue.width + (extra?.right ?? 0) - 1.5;
+  const minY = -(extra?.back ?? 0) + 1.5;
+  const maxY = venue.height + (extra?.front ?? 0) - 1.5;
+
+  return sorted.map((p, i) => {
+    const t = i / (n - 1);
+    const omt = 1 - t;
+    const x = omt * omt * p0.x + 2 * omt * t * ctrlX + t * t * p2.x;
+    const y = omt * omt * p0.y + 2 * omt * t * ctrlY + t * t * p2.y;
+    return {
+      id: p.id,
+      x: Number(clamp(x, minX, maxX).toFixed(2)),
+      y: Number(clamp(y, minY, maxY).toFixed(2)),
+    };
+  });
+}
