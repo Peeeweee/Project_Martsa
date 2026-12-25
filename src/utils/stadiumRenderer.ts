@@ -549,6 +549,8 @@ export function drawInspectedMarkerLine(
   ctx.restore();
 }
 
+const tarpImageCache = new Map<string, HTMLImageElement>();
+
 export function drawProjectedVenue(
   ctx: CanvasRenderingContext2D,
   vp: ViewportTransform,
@@ -631,6 +633,31 @@ export function drawProjectedVenue(
       ctx.fillText('RIGHT WING', rp.sx, rp.sy);
     }
     ctx.restore();
+  }
+
+  // Custom Floor Tarp / School Court Logo Overlay (OpenMarch / Pyware Indoor style!)
+  if (venue.tarpImageUrl) {
+    let img = tarpImageCache.get(venue.tarpImageUrl);
+    if (!img) {
+      img = new Image();
+      img.src = venue.tarpImageUrl;
+      tarpImageCache.set(venue.tarpImageUrl, img);
+    }
+    if (img.complete && img.naturalWidth > 0) {
+      const minSx = Math.min(...corners.map((c) => c.sx));
+      const maxSx = Math.max(...corners.map((c) => c.sx));
+      const minSy = Math.min(...corners.map((c) => c.sy));
+      const maxSy = Math.max(...corners.map((c) => c.sy));
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(corners[0].sx, corners[0].sy);
+      for (let k = 1; k < 4; k++) ctx.lineTo(corners[k].sx, corners[k].sy);
+      ctx.closePath();
+      ctx.clip();
+      ctx.globalAlpha = Math.max(0.1, Math.min(1, venue.tarpOpacity ?? 0.55));
+      ctx.drawImage(img, minSx, minSy, maxSx - minSx, maxSy - minSy);
+      ctx.restore();
+    }
   }
 
   const startX = venue.type === 'football' ? 10 : 0;
