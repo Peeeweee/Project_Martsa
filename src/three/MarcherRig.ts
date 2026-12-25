@@ -415,7 +415,8 @@ function buildInstrumentMesh(
 export function createMarcherRig(
   inst: InstrumentDefinition | undefined,
   uniformColors: UniformColors,
-  isStationary: boolean
+  isStationary: boolean,
+  gender?: 'male' | 'female'
 ): MarcherRigHandle {
   const geo = getGeoPool();
   const cat = inst?.category ?? 'brass';
@@ -428,13 +429,21 @@ export function createMarcherRig(
   const isGuard = cat === 'colorguard';
   const isMajorette = cat === 'majorettes';
   const isDM = cat === 'leadership';
+  // Explicit gender overrides defaults (Majorettes default female; other sections default male)
+  const isFemale = gender ? gender === 'female' : isMajorette;
+  const wearsSkirt = isFemale && (isMajorette || isGuard);
+
+  // Subtle natural height & frame proportion difference for realistic mixed-gender bands
+  if (isFemale) {
+    bodyPivot.scale.set(0.94, 0.96, 0.94);
+  }
 
   const jacketColor = isGuard
     ? uniformColors.flag || secColor
     : isMajorette
     ? '#f43f5e'
     : uniformColors.jacket;
-  const trouserColor = isGuard ? '#1e293b' : isMajorette ? '#e5b893' : uniformColors.trousers;
+  const trouserColor = isGuard ? '#1e293b' : wearsSkirt && isMajorette ? '#e5b893' : uniformColors.trousers;
 
   // Matte wool fabric materials (high roughness, near-zero metalness so uniforms look like real cloth!)
   const jacketMat = getMat('jacket', jacketColor, 0.82, 0.02);
@@ -464,12 +473,12 @@ export function createMarcherRig(
     knee.position.y = -0.44;
     hip.add(knee);
 
-    const calf = new THREE.Mesh(geo.calf, isMajorette ? skinMat : trouserMat);
+    const calf = new THREE.Mesh(geo.calf, wearsSkirt && isMajorette ? skinMat : trouserMat);
     calf.position.y = -0.21;
     calf.castShadow = true;
     knee.add(calf);
 
-    if (isMajorette) {
+    if (wearsSkirt && isMajorette) {
       // Classic tall white Majorette marching boot!
       const boot = new THREE.Mesh(geo.bootTop, shoeMat);
       boot.position.y = -0.30;
@@ -489,12 +498,12 @@ export function createMarcherRig(
   bodyPivot.add(leftLeg.hip, rightLeg.hip);
 
   // --- PELVIS, TAILORED UNIFORM COAT, FRONT BIB & EPAULETTES ---
-  const pelvis = new THREE.Mesh(geo.pelvis, isMajorette ? jacketMat : trouserMat);
+  const pelvis = new THREE.Mesh(geo.pelvis, wearsSkirt ? jacketMat : trouserMat);
   pelvis.position.y = 0.92;
   pelvis.castShadow = true;
   bodyPivot.add(pelvis);
 
-  if (isMajorette) {
+  if (wearsSkirt) {
     const skirt = new THREE.Mesh(geo.majSkirt, jacketMat);
     skirt.position.y = 0.86;
     skirt.castShadow = true;
@@ -507,6 +516,9 @@ export function createMarcherRig(
 
   const torso = new THREE.Mesh(geo.torso, jacketMat);
   torso.position.y = 1.24;
+  if (isFemale) {
+    torso.scale.set(0.90, 1, 0.92);
+  }
   torso.castShadow = true;
   bodyPivot.add(torso);
 
@@ -550,26 +562,27 @@ export function createMarcherRig(
     elbow.position.y = -0.30;
     shoulder.add(elbow);
 
-    const lower = new THREE.Mesh(geo.forearm, isMajorette ? skinMat : jacketMat);
+    const lower = new THREE.Mesh(geo.forearm, wearsSkirt && isMajorette ? skinMat : jacketMat);
     lower.position.y = -0.13;
     lower.castShadow = true;
     elbow.add(lower);
 
-    if (!isGuard && !isMajorette) {
+    if (!isGuard && !(wearsSkirt && isMajorette)) {
       const gauntlet = new THREE.Mesh(geo.gauntlet, gloveMat);
       gauntlet.position.y = -0.21;
       elbow.add(gauntlet);
     }
 
-    const hand = new THREE.Mesh(geo.hand, isMajorette || isGuard ? skinMat : gloveMat);
+    const hand = new THREE.Mesh(geo.hand, wearsSkirt || isGuard ? skinMat : gloveMat);
     hand.position.y = -0.27;
     elbow.add(hand);
 
     return { shoulder, elbow };
   };
 
-  const leftArm = buildArm(-0.245);
-  const rightArm = buildArm(0.245);
+  const armOffset = isFemale ? 0.222 : 0.245;
+  const leftArm = buildArm(-armOffset);
+  const rightArm = buildArm(armOffset);
   bodyPivot.add(leftArm.shoulder, rightArm.shoulder);
 
   // --- NATURAL HUMAN HEAD, HAIR, SHAKO HAT & LAYERED FEATHER PLUME ---
@@ -619,10 +632,28 @@ export function createMarcherRig(
     pTop.position.y = 0.20;
     plumeMesh.add(pCone, pTop);
     headGroup.add(plumeMesh);
+
+    // Neat low ponytail / bun tucked cleanly behind the head for female shako marchers!
+    if (isFemale) {
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), hairMat);
+      bun.position.set(0, 0.11, -0.135);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.16, 10), hairMat);
+      tail.position.set(0, 0.03, -0.165);
+      tail.rotation.x = 0.35;
+      headGroup.add(bun, tail);
+    }
   } else {
-    // Sleek hair cap + back bun for Color Guard & Majorettes (no shako)
+    // Sleek hair cap + ponytail/bun for Female Color Guard & Majorettes; clean short trim for Male
     const hair = new THREE.Mesh(geo.hairBack, hairMat);
     hair.position.set(0, 0.15, -0.028);
+    if (isFemale) {
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), hairMat);
+      bun.position.set(0, 0.12, -0.14);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.22, 10), hairMat);
+      tail.position.set(0, 0.01, -0.17);
+      tail.rotation.x = 0.28;
+      headGroup.add(bun, tail);
+    }
     hair.rotation.x = -0.82;
     headGroup.add(hair);
     const bun = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), hairMat);
