@@ -16,7 +16,11 @@ import {
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import type { TransitionStyle } from '../types/band';
-import type { PerformerStrideMetric } from '../utils/formations';
+import {
+  bendPerformersIntoCurve,
+  equalizePerformerIntervals,
+  type PerformerStrideMetric,
+} from '../utils/formations';
 
 interface Props {
   isPreviewingSelection: boolean;
@@ -69,6 +73,7 @@ export const SelectionMovementBar: React.FC<Props> = ({
 }) => {
   const {
     performers,
+    venue,
     selectedPerformerIds,
     setPerformersMoveStyle,
     setPerformersAction,
@@ -81,10 +86,13 @@ export const SelectionMovementBar: React.FC<Props> = ({
     addWaypointForPerformers,
     popLastWaypointForPerformers,
     resetPerformersToLastSet,
+    movePerformers,
+    pushHistorySnapshot,
     clearSelection,
   } = useBandStore();
 
   const [showTimingPopover, setShowTimingPopover] = useState(false);
+  const [showSculptPopover, setShowSculptPopover] = useState(false);
   const [showSquadInput, setShowSquadInput] = useState(false);
   const [squadName, setSquadName] = useState('');
 
@@ -245,6 +253,112 @@ export const SelectionMovementBar: React.FC<Props> = ({
           </button>
         );
       })()}
+
+      {/* Quick Action / Cue Selector */}
+      {selectedList.length >= 2 && (
+        <div className="relative">
+          <button
+            onClick={() => {
+              setShowSculptPopover((v) => !v);
+              setShowTimingPopover(false);
+            }}
+            title="Pyware Fast-Edit: 1-Click Equalize Intervals (Even / 2-Step / 4-Step) or Curve/Bend this line!"
+            className="px-2.5 py-1 rounded-full border text-[11px] font-extrabold cursor-pointer whitespace-nowrap hover:opacity-85"
+            style={{
+              backgroundColor: showSculptPopover ? 'var(--accent-color)' : 'var(--bg-card)',
+              color: showSculptPopover ? 'var(--accent-text)' : 'var(--text-primary)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
+            📐 Equalize / Curve
+          </button>
+
+          {showSculptPopover && (
+            <div
+              className="absolute bottom-10 left-1/2 -translate-x-1/2 w-64 rounded-2xl border-2 p-3 shadow-2xl space-y-2.5 z-50"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-sky-500">
+                FAST EDIT · {selectedList.length} PLAYERS
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                  Equalize Spacing Intervals
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['even', 'Even'],
+                      ['2-step', '2-Step'],
+                      ['4-step', '4-Step'],
+                    ] as const
+                  ).map(([mode, lbl]) => (
+                    <button
+                      key={mode}
+                      onClick={() => {
+                        pushHistorySnapshot();
+                        movePerformers(equalizePerformerIntervals(selectedList, mode, venue));
+                      }}
+                      className="px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer hover:opacity-85"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-strong)',
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {selectedList.length >= 3 && (
+                <div className="space-y-1 pt-1.5 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                  <div className="text-[10px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                    Bend / Curve Line (Endpoints Pinned)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      onClick={() => {
+                        pushHistorySnapshot();
+                        movePerformers(bendPerformersIntoCurve(selectedList, -5, venue));
+                      }}
+                      className="px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer hover:opacity-85"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      ◠ Bow Up
+                    </button>
+                    <button
+                      onClick={() => {
+                        pushHistorySnapshot();
+                        movePerformers(equalizePerformerIntervals(selectedList, 'even', venue));
+                      }}
+                      className="px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer hover:opacity-85"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      — Flat
+                    </button>
+                    <button
+                      onClick={() => {
+                        pushHistorySnapshot();
+                        movePerformers(bendPerformersIntoCurve(selectedList, 5, venue));
+                      }}
+                      className="px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer hover:opacity-85"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      ◡ Bow Down
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Quick Action / Cue Selector */}
       <label
