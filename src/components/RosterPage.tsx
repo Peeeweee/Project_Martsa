@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Plus,
@@ -11,9 +11,11 @@ import {
   Pencil,
   Save,
   CheckCircle2,
+  Upload,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { SECTION_COLORS, SECTION_LABELS, STARTER_TEMPLATES } from '../data/instruments';
+import { TEN_MIN_SHOW_PRESETS } from '../data/exampleShows';
 import {
   detectMarkerPreset,
   MARKER_PRESETS,
@@ -24,6 +26,12 @@ import { TiltCard3D } from './TiltCard3D';
 import { AnimatedPerformerFigure } from './AnimatedPerformerFigure';
 import { MiniParadePreview } from './MiniParadePreview';
 import { MarkerStylePicker } from './MarkerStylePicker';
+import { JiggyBandShieldIcon, JiggyDrillBinderIcon } from './JiggyIcons';
+import {
+  decryptMartsaJson,
+  isEncryptedMartsaEnvelope,
+} from '../utils/securityGuard';
+import type { SharedShowPayload } from '../utils/shareDrill';
 import type {
   DrillPurpose,
   InstrumentDefinition,
@@ -87,9 +95,11 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     showName,
     bandName,
     setBandName,
+    activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
     activeDrillDate,
+    savedDrills,
     venue,
     setShowName,
     updateActiveDrillMeta,
@@ -98,6 +108,8 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     props,
     sets,
     saveCurrentDrillToLibrary,
+    loadDrillFromLibrary,
+    loadSharedShowPayload,
     setInstrumentCount,
     addCustomInstrument,
     updateInstrument,
@@ -108,6 +120,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     placeStationaryPerformersInZone,
     arrangePitSectionLayout,
     createNewDrill,
+    loadTenMinuteExampleShow,
     setActiveStep,
   } = useBandStore();
 
@@ -148,6 +161,11 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
   // Show Rename + Save + Confirm state
   const [isRenamingShow, setIsRenamingShow] = useState(false);
   const [draftShowName, setDraftShowName] = useState(showName);
+  const [prevShowName, setPrevShowName] = useState(showName);
+  if (showName !== prevShowName) {
+    setPrevShowName(showName);
+    setDraftShowName(showName);
+  }
   const [pendingRename, setPendingRename] = useState<{ from: string; to: string } | null>(null);
 
   // Edit Instrument + Save + Confirm state
@@ -167,10 +185,46 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
 
   // Saved confirmation toast
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const rosterFileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setDraftShowName(showName);
-  }, [showName]);
+  const localSavedDrills = useMemo(
+    () => savedDrills.filter((d) => !d.archived),
+    [savedDrills]
+  );
+
+  const handleImportFromComputer = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        let parsedRaw: unknown = JSON.parse(String(reader.result));
+        if (isEncryptedMartsaEnvelope(parsedRaw)) {
+          const pw = window.prompt(
+            'This .martsa.json drill is password-protected. Enter the password to unlock it:',
+            ''
+          );
+          if (!pw) return;
+          try {
+            parsedRaw = JSON.parse(await decryptMartsaJson(parsedRaw, pw.trim()));
+          } catch {
+            setToastMsg('Wrong password — could not unlock encrypted .martsa file.');
+            return;
+          }
+        }
+        const parsed = parsedRaw as SharedShowPayload;
+        if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.performers)) {
+          setToastMsg('Invalid file — please pick a valid .martsa.json drill file.');
+          return;
+        }
+        saveCurrentDrillToLibrary(false);
+        loadSharedShowPayload(parsed);
+        saveCurrentDrillToLibrary(true, parsed.showName || 'Imported Drill');
+        setToastMsg(`Loaded "${parsed.showName}" (${parsed.sets.length} Sets)!`);
+      } catch {
+        setToastMsg('Could not read file — make sure it is a .martsa.json file.');
+      }
+    };
+    reader.readAsText(file);
+  };
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -421,13 +475,15 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                   <button
                     onClick={handleOpenEditDetails}
                     title="Your Marching Band Name — click to edit details"
-                    className="band-crest-badge inline-flex items-center gap-2 px-3.5 py-1 rounded-full border cursor-pointer transition-transform hover:scale-[1.01]"
+                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border cursor-pointer transition-colors hover:border-[#E5482B]"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
                   >
-                    <span className="relative flex h-2 w-2 shrink-0">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E5482B] opacity-75" />
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E5482B]" />
-                    </span>
-                    <span className="band-crest-text font-display text-sm sm:text-base font-extrabold tracking-tight">
+                    <JiggyBandShieldIcon size={16} className="shrink-0" />
+                    <span className="font-display text-sm font-bold tracking-tight">
                       {bandName}
                     </span>
                   </button>
@@ -622,6 +678,106 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                   </span>
                 </button>
               ))}
+            </div>
+          </div>
+          {/* 10-Minute Full Showdown Example Drills (34 Executable Sets — Ready for Music, QR, Export & Video!) */}
+          <div
+            className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            <span
+              className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider shrink-0"
+              style={{ color: 'var(--accent-color)' }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              10-Min Demo Shows:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {TEN_MIN_SHOW_PRESETS.map((demo) => (
+                <button
+                  key={demo.id}
+                  onClick={() => loadTenMinuteExampleShow(demo.id)}
+                  title={`${demo.title} — ${demo.subtitle} (${demo.durationBadge})`}
+                  className="btn-tactile px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer flex items-center gap-1.5 hover:border-[#E5482B]"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span>{demo.title.replace(' 10-Min', '')}</span>
+                  <span className="font-mono-meta text-[9.5px] px-1.5 py-0.5 rounded-full bg-[#E5482B]/15 text-[#E5482B] whitespace-nowrap shrink-0">
+                    {demo.durationBadge}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {/* Your Saved Drill Files on This Computer (Clean Anti-AI-Slop File Strip + Import .martsa) */}
+          <div
+            className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            <input
+              ref={rosterFileInputRef}
+              type="file"
+              accept=".json,.martsa.json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleImportFromComputer(f);
+                e.target.value = '';
+              }}
+            />
+            <span
+              className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider shrink-0"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <JiggyDrillBinderIcon size={14} />
+              <span>Your Drill Files ({localSavedDrills.length}):</span>
+            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {localSavedDrills.map((d) => {
+                const isOpen = d.id === activeDrillId;
+                return (
+                  <button
+                    key={d.id}
+                    onClick={() => {
+                      if (!isOpen) {
+                        loadDrillFromLibrary(d.id);
+                        setToastMsg(`Opened "${d.name}"`);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors hover:border-[#E5482B]"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: isOpen ? '#E5482B' : 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {isOpen && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />}
+                    <span className="truncate max-w-[150px]">{d.name}</span>
+                    <span className="font-mono-meta text-[10px] opacity-55 shrink-0">
+                      {d.sets.length}s · {d.performers.length}p
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                onClick={() => rosterFileInputRef.current?.click()}
+                title="Load a .martsa.json formation file from your computer"
+                className="px-2.5 py-1 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:border-[#E5482B] transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Upload className="w-3 h-3 text-[#E5482B]" />
+                <span>Open .martsa File</span>
+              </button>
             </div>
           </div>
         </div>

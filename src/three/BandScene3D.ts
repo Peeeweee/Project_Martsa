@@ -66,8 +66,9 @@ function buildFieldTexture(
   const toX = (wx: number) => ((wx + padL) / totalW) * texW;
   const toY = (wy: number) => ((wy + padB) / totalH) * texH;
 
-  // 1. Outer Apron Background
-  ctx.fillStyle = sunlightMode ? '#14532d' : theme.outsideBg;
+  // 1. Outer Apron Background (respects selected Field Surface Theme in Golden, Midday & Night!)
+  const isGreenTurf = fieldTheme === 'turf-green';
+  ctx.fillStyle = isGreenTurf && sunlightMode ? '#14532d' : theme.outsideBg;
   ctx.fillRect(0, 0, texW, texH);
 
   // 2. Extra Competition Space Dashed Zones (Front Pit, Back Backdrop, Left/Right Wings)
@@ -103,18 +104,99 @@ function buildFieldTexture(
     drawExtraZone(venue.width, 0, venue.width + extra.right, venue.height, 'RIGHT WING');
   }
 
-  // 3. Main Playable Field Surface + Mowed Stripes
+  // 3. Main Playable Field Surface — Adapts to Venue Layout (Football, Indoor Gym, Street Parade, Open Stage) & Field Surface Theme!
   const fx0 = toX(0);
   const fy0 = toY(0);
   const fw = toX(venue.width) - fx0;
   const fh = toY(venue.height) - fy0;
-  const baseA = sunlightMode ? '#1e7a3d' : theme.surface;
-  const baseB = sunlightMode ? '#186a34' : theme.surfaceAlt;
-  const cols = Math.max(8, Math.round(venue.width / 5));
-  const stripeW = fw / cols;
-  for (let i = 0; i < cols; i++) {
-    ctx.fillStyle = i % 2 === 0 ? baseA : baseB;
-    ctx.fillRect(fx0 + i * stripeW, fy0, stripeW + 1, fh);
+  const baseA = isGreenTurf && sunlightMode ? '#1e7a3d' : theme.surface;
+  const baseB = isGreenTurf && sunlightMode ? '#186a34' : theme.surfaceAlt;
+
+  if (venue.type === 'gym') {
+    // Authentic Horizontal Hardwood Gym Court Planks + Basketball Court Markings!
+    const planks = 26;
+    const plankH = fh / planks;
+    for (let i = 0; i < planks; i++) {
+      ctx.fillStyle = i % 2 === 0 ? baseA : baseB;
+      ctx.fillRect(fx0, fy0 + i * plankH, fw, plankH + 1);
+    }
+    // Center Court Jump Circle & Half-Court Line
+    ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(fx0 + fw / 2, fy0);
+    ctx.lineTo(fx0 + fw / 2, fy0 + fh);
+    ctx.stroke();
+
+    const rCenter = Math.min(fw, fh) * 0.16;
+    ctx.beginPath();
+    ctx.arc(fx0 + fw / 2, fy0 + fh / 2, rCenter, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Left & Right Basketball Keys + 3-Point Arcs
+    const keyW = fw * 0.17;
+    const keyH = fh * 0.34;
+    const keyY = fy0 + (fh - keyH) / 2;
+    ctx.fillStyle = 'rgba(229, 72, 43, 0.18)';
+    ctx.fillRect(fx0, keyY, keyW, keyH);
+    ctx.fillRect(fx0 + fw - keyW, keyY, keyW, keyH);
+    ctx.strokeRect(fx0, keyY, keyW, keyH);
+    ctx.strokeRect(fx0 + fw - keyW, keyY, keyW, keyH);
+
+    // 3-Point Arcs
+    const rThree = fh * 0.38;
+    ctx.beginPath();
+    ctx.arc(fx0 + keyW * 0.35, fy0 + fh / 2, rThree, -Math.PI * 0.44, Math.PI * 0.44);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(fx0 + fw - keyW * 0.35, fy0 + fh / 2, rThree, Math.PI * 0.56, Math.PI * 1.44);
+    ctx.stroke();
+  } else if (venue.type === 'parade') {
+    // Street Parade Asphalt Road + Concrete Curbs + Dashed Yellow Center Highway Line!
+    ctx.fillStyle = baseA;
+    ctx.fillRect(fx0, fy0, fw, fh);
+    // Subtle asphalt lane shading
+    ctx.fillStyle = baseB;
+    ctx.fillRect(fx0, fy0 + fh * 0.12, fw, fh * 0.76);
+    // Sidewalk Curb Borders (Front & Back)
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+    ctx.fillRect(fx0, fy0, fw, fh * 0.06);
+    ctx.fillRect(fx0, fy0 + fh * 0.94, fw, fh * 0.06);
+    // Bold Dashed Yellow Center Road Stripe
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 7;
+    ctx.setLineDash([28, 22]);
+    ctx.beginPath();
+    ctx.moveTo(fx0, fy0 + fh / 2);
+    ctx.lineTo(fx0 + fw, fy0 + fh / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (venue.type === 'stage') {
+    // Open Stage Deck + Performance Panel Tiles + Front Audience Footlight Lip!
+    const panels = 12;
+    const panelW = fw / panels;
+    for (let i = 0; i < panels; i++) {
+      ctx.fillStyle = i % 2 === 0 ? baseA : baseB;
+      ctx.fillRect(fx0 + i * panelW, fy0, panelW + 1, fh);
+    }
+    // Front Stage Edge Lip / Footlight Strip
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.fillRect(fx0, fy0 + fh - 14, fw, 14);
+  } else {
+    // Classic Football Field / Custom Stadium Mowed Stripes
+    const cols = Math.max(8, Math.round(venue.width / 5));
+    const stripeW = fw / cols;
+    for (let i = 0; i < cols; i++) {
+      ctx.fillStyle = i % 2 === 0 ? baseA : baseB;
+      ctx.fillRect(fx0 + i * stripeW, fy0, stripeW + 1, fh);
+    }
+    // Endzone tint on Football Field
+    if (venue.type === 'football') {
+      const ezW = toX(10) - fx0;
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      ctx.fillRect(fx0, fy0, ezW, fh);
+      ctx.fillRect(fx0 + fw - ezW, fy0, ezW, fh);
+    }
   }
 
   // 3b. Custom Floor Tarp / School Court Logo Overlay!
@@ -398,12 +480,18 @@ export class BandScene3D {
   }
 
   public resize(width: number, height: number) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(16, Math.round(width));
     const h = Math.max(16, Math.round(height));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.renderer.setPixelRatio(1);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / h;
+    }
+    const nextAspect = w / h;
+    if (Math.abs(this.camera.aspect - nextAspect) > 0.0001) {
+      this.camera.aspect = nextAspect;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -474,11 +562,18 @@ export class BandScene3D {
       }
     }
 
-    // 1. Outer Stadium Apron Ground
+    // 1. Outer Stadium Apron Ground (adapts to selected Field Surface Theme while keeping Golden/Midday/Night sky!)
+    const activeTheme = FIELD_THEMES[fieldTheme] ?? FIELD_THEMES['turf-green'];
+    const apronColor =
+      fieldTheme === 'turf-green'
+        ? sunlightMode
+          ? '#14532d'
+          : '#0b2418'
+        : activeTheme.outsideBg;
     const apron = new THREE.Mesh(
       new THREE.PlaneGeometry(W + 120, H + 120),
       new THREE.MeshStandardMaterial({
-        color: sunlightMode ? '#14532d' : '#0b2418',
+        color: apronColor,
         roughness: 0.92,
       })
     );

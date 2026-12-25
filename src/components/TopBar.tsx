@@ -1,10 +1,15 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { Moon, Sun, SlidersHorizontal, X, HelpCircle, FolderOpen, Download, Save, ShieldAlert, Check, Command, Lock } from 'lucide-react';
+import { Moon, Sun, SlidersHorizontal, X, HelpCircle, Download, Save, ShieldAlert, Check, Command, ChevronDown } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
-import { JiggyMartsaDrumIcon } from './JiggyIcons';
+import {
+  JiggyBandShieldIcon,
+  JiggyDrillBinderIcon,
+  JiggyMartsaDrumIcon,
+  JiggySaveFloppyIcon,
+} from './JiggyIcons';
 import { CommandPalette } from './CommandPalette';
-import { AuthModal } from './AuthModal';
-import { getStoredCloudUser, type CloudUser } from '../utils/cloudVault';
+import { buildSharedShowPayload } from '../utils/shareDrill';
+import { getStoredCloudUser, logUsageEvent, syncPrivateDrillToCloud } from '../utils/cloudVault';
 
 const DrillsManagerModal = lazy(() =>
   import('./DrillsManagerModal').then((m) => ({ default: m.DrillsManagerModal }))
@@ -63,8 +68,6 @@ export const TopBar: React.FC<{
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDrillsModal, setShowDrillsModal] = useState(false);
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [cloudUser, setCloudUser] = useState<CloudUser | null>(() => getStoredCloudUser());
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showLeaveStageWarn, setShowLeaveStageWarn] = useState(false);
@@ -127,55 +130,48 @@ export const TopBar: React.FC<{
           borderColor: 'var(--border-color)',
         }}
       >
-        {/* Left: Branded Martsa! Wordmark + Active Drill Switcher + Quiet Save */}
+        {/* Left: Bold Martsa!™ Trademark + Emphasized Band Identity + Drill Switcher + Save */}
         <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => (onReturnHome ? onReturnHome() : setActiveStep('stage'))}
-            title="Return to Martsa! Landing Page"
-            className="group flex items-center gap-2 px-2.5 py-1 rounded-lg cursor-pointer transition-all active:scale-95 shrink-0"
-            style={{
-              backgroundColor: 'var(--text-primary)',
-              color: isDark ? '#090a0c' : '#ffffff',
-            }}
+            title="Return to Martsa! Home"
+            className="group flex items-center gap-2 pr-2 py-0.5 rounded-lg cursor-pointer transition-opacity hover:opacity-85 shrink-0"
+            style={{ color: 'var(--text-primary)' }}
           >
-            <JiggyMartsaDrumIcon size={16} className="shrink-0 group-hover:scale-110 transition-transform" />
-            <span className="font-display font-bold tracking-tight text-sm">Martsa!</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-[#E5482B]" />
+            <span className="w-7 h-7 rounded-lg bg-[#E5482B] text-white flex items-center justify-center shadow-xs group-hover:rotate-[-5deg] transition-transform">
+              <JiggyMartsaDrumIcon size={17} />
+            </span>
+            <span className="font-display font-extrabold tracking-tight text-[15px] leading-none flex items-start">
+              <span>Martsa!</span>
+              <sup className="text-[8px] font-mono-meta font-bold text-[#E5482B] ml-0.5 mt-0.5">™</sup>
+            </span>
           </button>
 
           {bandName && (
             <button
               onClick={() => setActiveStep('roster')}
               title={`${bandName} — Marching Band Identity`}
-              className="band-crest-badge hidden md:inline-flex items-center gap-2 px-3 py-1 rounded-full border shrink-0 cursor-pointer transition-transform hover:scale-[1.02] active:scale-[0.98]"
+              className="group hidden md:inline-flex items-center gap-2 pl-2.5 pr-2 py-1 border-l-2 border-[#E5482B] cursor-pointer transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06] shrink-0"
+              style={{ color: 'var(--text-primary)' }}
             >
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E5482B] opacity-70" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E5482B]" />
-              </span>
-              <span className="band-crest-text font-display text-xs font-extrabold tracking-tight whitespace-nowrap">
+              <JiggyBandShieldIcon size={16} className="shrink-0" />
+              <span className="font-display text-[13px] font-extrabold tracking-wide uppercase whitespace-nowrap">
                 {bandName}
               </span>
             </button>
           )}
 
+          <span className="text-xs opacity-25 font-light select-none">/</span>
+
           <button
             onClick={() => setShowDrillsModal(true)}
-            title={`Active Drill: "${showName}" — Click to New, Load, Archive, or Delete Drills`}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-80 min-w-0 max-w-[180px] transition-colors"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-color)',
-              color: 'var(--text-primary)',
-            }}
+            title={`Active Drill: "${showName}" — Click to switch, create, archive, or delete drills`}
+            className="group flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer hover:bg-black/[0.05] dark:hover:bg-white/[0.07] min-w-0 max-w-[180px] transition-colors"
+            style={{ color: 'var(--text-primary)' }}
           >
-            <FolderOpen className="w-3.5 h-3.5 text-[#E5482B] shrink-0" />
+            <JiggyDrillBinderIcon size={15} className="shrink-0" />
             <span className="truncate">{showName || 'Drills'}</span>
-            {savedDrills.length > 0 && (
-              <span className="font-mono-meta text-[10px] opacity-55 shrink-0">
-                {savedDrills.length}
-              </span>
-            )}
+            <ChevronDown className="w-3 h-3 opacity-45 shrink-0" />
           </button>
 
           <button
@@ -183,10 +179,10 @@ export const TopBar: React.FC<{
               setSaveCopyName(`${showName} (Copy)`);
               setShowSaveConfirm(true);
             }}
-            title={`Secure Save — verify target drill file ("${showName}") before saving`}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85 shrink-0 transition-colors"
+            title={`Save "${showName}"`}
+            className="ml-0.5 flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85 shrink-0 transition-colors"
             style={{
-              backgroundColor: saveToast ? '#0e9f6e' : 'transparent',
+              backgroundColor: saveToast ? '#0e9f6e' : 'var(--bg-card)',
               borderColor: saveToast ? '#0e9f6e' : 'var(--border-color)',
               color: saveToast ? '#ffffff' : 'var(--text-primary)',
             }}
@@ -194,9 +190,9 @@ export const TopBar: React.FC<{
             {saveToast ? (
               <Check className="w-3.5 h-3.5" />
             ) : (
-              <Save className="w-3.5 h-3.5 text-emerald-500" />
+              <JiggySaveFloppyIcon size={14} className="shrink-0" />
             )}
-            <span className="hidden sm:inline">{saveToast ? 'Saved' : 'Save'}</span>
+            <span className="hidden sm:inline">{saveToast || 'Save'}</span>
           </button>
         </div>
 
@@ -281,24 +277,6 @@ export const TopBar: React.FC<{
               <Download className="w-3.5 h-3.5" />
             </button>
           )}
-
-          <button
-            onClick={() => setShowAuthModal(true)}
-            title={
-              cloudUser
-                ? `Private Cloud Vault (${cloudUser.email})`
-                : 'Open Private Band Vault (Sign In / Cloud Sync)'
-            }
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors hover:opacity-85"
-            style={{
-              backgroundColor: cloudUser ? 'rgba(16,185,129,0.12)' : 'transparent',
-              borderColor: cloudUser ? 'rgba(16,185,129,0.4)' : 'var(--border-color)',
-              color: cloudUser ? '#10b981' : 'var(--text-primary)',
-            }}
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{cloudUser ? 'Private' : 'Vault'}</span>
-          </button>
 
           <button
             onClick={() => setShowSettings(true)}
@@ -1513,8 +1491,42 @@ export const TopBar: React.FC<{
                   onClick={() => {
                     saveCurrentDrillToLibrary(false);
                     setShowSaveConfirm(false);
-                    setSaveToast('Saved!');
-                    setTimeout(() => setSaveToast(null), 2000);
+                    const user = getStoredCloudUser();
+                    if (user) {
+                      const state = useBandStore.getState();
+                      const payload = buildSharedShowPayload({
+                        showName: state.showName,
+                        venue: state.venue,
+                        fieldTheme: state.fieldTheme,
+                        uniformColors: state.uniformColors,
+                        instruments: state.instruments,
+                        performers: state.performers,
+                        props: state.props,
+                        sets: state.sets,
+                      });
+                      syncPrivateDrillToCloud({
+                        user,
+                        localDrillId: state.activeDrillId,
+                        bandName: state.bandName,
+                        showName: state.showName,
+                        purpose: state.activeDrillPurpose || 'competition',
+                        payload,
+                        isShared: false,
+                      }).then((res) => {
+                        if (res.ok) {
+                          logUsageEvent(user, 'sync_drill', {
+                            showName: state.showName,
+                            bandName: state.bandName,
+                            performers: state.performers.length,
+                            sets: state.sets.length,
+                          });
+                        }
+                      });
+                      setSaveToast('Saved & Synced!');
+                    } else {
+                      setSaveToast('Saved!');
+                    }
+                    setTimeout(() => setSaveToast(null), 2200);
                   }}
                   className="btn-tactile px-4 py-2 rounded-full text-xs font-extrabold border bg-emerald-500 text-white cursor-pointer flex items-center gap-1.5"
                   style={{ borderColor: '#065f46' }}
@@ -1527,13 +1539,6 @@ export const TopBar: React.FC<{
           </div>
         );
       })()}
-
-      {/* Private Band Vault Auth & Cloud Sync Modal */}
-      <AuthModal
-        open={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onUserChange={(u) => setCloudUser(u)}
-      />
 
       {/* Band Drills Library Manager (New / Load / Archive / Delete with Warning Cards) */}
       {showDrillsModal && (

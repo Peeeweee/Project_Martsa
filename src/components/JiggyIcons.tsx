@@ -199,3 +199,46 @@ export const JiggyTempoIcon: React.FC<IconProps> = ({ className = '', size = 16 
     <circle cx="15.8" cy="10" r="1.8" fill="#f59e0b" />
   </svg>
 );
+
+export const JiggyBandShieldIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <path
+      d="M12 3L19 6V11.8C19 16.3 15.9 19.8 12 21C8.1 19.8 5 16.3 5 11.8V6L12 3Z"
+      fill="#E5482B"
+      fillOpacity="0.2"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    <path d="M9 11.5L12 8.5L15 11.5L12 14.5L9 11.5Z" fill="#E5482B" />
+  </svg>
+);
+
+export const JiggyDrillBinderIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <path
+      d="M3.5 7.5C3.5 6.1 4.6 5 6 5H9.6L11.4 7H18C19.4 7 20.5 8.1 20.5 9.5V17C20.5 18.4 19.4 19.5 18 19.5H6C4.6 19.5 3.5 18.4 3.5 17V7.5Z"
+      fill="#f59e0b"
+      fillOpacity="0.22"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    <path d="M7.5 12.5H16.5M7.5 15.5H13" stroke="#E5482B" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+
+export const JiggySaveFloppyIcon: React.FC<IconProps> = ({ className = '', size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={`jiggy-icon ${className}`}>
+    <path
+      d="M5 4.5C5 3.9 5.4 3.5 6 3.5H15.8L20.5 8.2V19C20.5 19.6 20.1 20 19.5 20H6C5.4 20 5 19.6 5 19V4.5Z"
+      fill="#10b981"
+      fillOpacity="0.22"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    <rect x="8.5" y="3.5" width="6.5" height="5" rx="1" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.6" />
+    <rect x="8" y="13" width="8" height="7" rx="1" fill="#10b981" fillOpacity="0.35" stroke="currentColor" strokeWidth="1.6" />
+  </svg>
+);

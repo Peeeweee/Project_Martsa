@@ -7,11 +7,17 @@ import {
   Sun,
   Moon,
   Grid3X3,
+  Upload,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { DEFAULT_VENUES, UI_THEMES, VENUE_LABELS } from '../data/themes';
-import { JiggyMartsaDrumIcon } from './JiggyIcons';
+import { JiggyDrillBinderIcon, JiggyMartsaDrumIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
+import {
+  decryptMartsaJson,
+  isEncryptedMartsaEnvelope,
+} from '../utils/securityGuard';
+import type { SharedShowPayload } from '../utils/shareDrill';
 import type { LightingMood } from '../three/BandScene3D';
 import type { DrillPurpose, VenueType } from '../types/band';
 
@@ -52,8 +58,13 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
     showName,
     bandName,
     setBandName,
+    activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
+    savedDrills,
+    loadDrillFromLibrary,
+    loadSharedShowPayload,
+    saveCurrentDrillToLibrary,
     updateActiveDrillMeta,
     venue,
     setVenueType,
@@ -66,6 +77,48 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
     toggleDarkLight,
   } = useBandStore();
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const activeSavedDrills = useMemo(
+    () => savedDrills.filter((d) => !d.archived),
+    [savedDrills]
+  );
+
+  const handleImportDrillFile = (file: File) => {
+    setImportError(null);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        let parsedRaw: unknown = JSON.parse(String(reader.result));
+        if (isEncryptedMartsaEnvelope(parsedRaw)) {
+          const pw = window.prompt(
+            'This .martsa.json drill is password-protected. Enter the password to unlock it:',
+            ''
+          );
+          if (!pw) return;
+          try {
+            parsedRaw = JSON.parse(await decryptMartsaJson(parsedRaw, pw.trim()));
+          } catch {
+            setImportError('Wrong password — could not unlock that .martsa file.');
+            return;
+          }
+        }
+        const parsed = parsedRaw as SharedShowPayload;
+        if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.performers)) {
+          setImportError('Invalid file — please select a valid .martsa.json drill file.');
+          return;
+        }
+        loadSharedShowPayload(parsed);
+        saveCurrentDrillToLibrary(true, parsed.showName || 'Imported Drill');
+        setIsLeaving(true);
+        setTimeout(() => onContinueToRoster(), 180);
+      } catch {
+        setImportError('Could not read file — make sure it is a .martsa.json drill file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const isDark = UI_THEMES[uiTheme]?.isDark ?? false;
   const isBlankDefaultTitle =
     !showName || showName === 'Untitled Band Drill' || showName === 'New Band Drill';
@@ -74,7 +127,7 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
   const [purpose, setPurpose] = useState<DrillPurpose>(activeDrillPurpose || 'competition');
   const [location, setLocation] = useState(activeDrillVenueName || '');
   const [markerPreset, setMarkerPreset] = useState<MarkerPresetId>('ph-dual');
-  const [previewMood, setPreviewMood] = useState<LightingMood>('night');
+  const [previewMood, setPreviewMood] = useState<LightingMood>('midday');
   const [isLeaving, setIsLeaving] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -223,6 +276,27 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.martsa.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleImportDrillFile(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            title="Open a .martsa.json drill file from your computer"
+            className="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:border-[#E5482B] transition-colors"
+            style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-card)' }}
+          >
+            <Upload className="w-3.5 h-3.5 text-[#E5482B]" />
+            <span className="hidden sm:inline">Load .martsa File</span>
+          </button>
+
           <button
             onClick={toggleDarkLight}
             title={isDark ? 'Switch to Light Paper' : 'Switch to Obsidian Dark'}
@@ -262,9 +336,69 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
               Band Drill Details
             </h1>
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Set your title, purpose, venue, and field markers — watch the 3D arena update live.
+              Start fresh below, or open one of your previously saved drill files.
             </p>
           </div>
+
+          {importError && (
+            <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 border-l-2 border-rose-500 pl-3 py-0.5">
+              {importError}
+            </div>
+          )}
+
+          {/* Clean Editorial Saved Drills Picker (Load Previous Formation Drills in 1 Click!) */}
+          {activeSavedDrills.length > 0 && (
+            <div
+              className="pt-3 pb-3 border-y space-y-2"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Open Existing Drill ({activeSavedDrills.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="font-mono-meta text-[10px] font-bold text-[#E5482B] hover:underline cursor-pointer"
+                >
+                  + From Computer
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {activeSavedDrills.map((d) => {
+                  const isCurrent = d.id === activeDrillId;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        loadDrillFromLibrary(d.id);
+                        setIsLeaving(true);
+                        setTimeout(() => onContinueToRoster(), 180);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border text-left flex items-center gap-2 cursor-pointer transition-colors hover:border-[#E5482B]"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: isCurrent ? '#E5482B' : 'var(--border-color)',
+                      }}
+                    >
+                      <JiggyDrillBinderIcon size={14} className="shrink-0" />
+                      <span className="text-xs font-bold truncate max-w-[140px]">{d.name}</span>
+                      <span
+                        className="font-mono-meta text-[10px] opacity-60 shrink-0"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {d.sets.length}s · {d.performers.length}p
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Marching Band Name + Drill Title */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
