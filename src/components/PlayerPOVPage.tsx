@@ -16,7 +16,13 @@ import {
   Check,
   CloudUpload,
   Link2,
+  Sun,
+  Repeat,
+  LayoutGrid,
+  CheckCircle2,
+  Square,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
 import {
@@ -86,8 +92,45 @@ export const PlayerPOVPage: React.FC = () => {
   const [cloudShareId, setCloudShareId] = useState<string | null>(null);
   const [isPublishingCloud, setIsPublishingCloud] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [povCameraMode, setPovCameraMode] = useState<'25d' | '3d-eye'>('25d');
+  const [offlineQrDataUrl, setOfflineQrDataUrl] = useState<string>('');
+  const [povCameraMode, setPovCameraMode] = useState<'quad' | '25d' | 'top-down' | '3d-eye'>('quad');
+  const [sunlightMode, setSunlightMode] = useState(false);
   const [lookYawDeg, setLookYawDeg] = useState(0);
+  const [playSpeed, setPlaySpeed] = useState<0.5 | 0.75 | 1>(1);
+  const [loopMove, setLoopMove] = useState(false);
+  const [scrubFraction, setScrubFraction] = useState<number>(0);
+
+  // Student "Learned This Set ✓" mastery checklist & personal notes (saved locally per show + student)
+  const [learnedMap, setLearnedMap] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('martsa-student-learned') || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const [studentNotesMap, setStudentNotesMap] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('martsa-student-notes') || '{}');
+    } catch {
+      return {};
+    }
+  });
+
+  const playRafRef = useRef<number>(0);
+  const loopMoveRef = useRef<boolean>(false);
+  loopMoveRef.current = loopMove;
+  const playSpeedRef = useRef<number>(1);
+  playSpeedRef.current = playSpeed;
+
+  // Smooth 60 FPS Broadcast Camera Glide & Expanding Selection Sonar Ring when switching players!
+  const camFocusRef = useRef<{
+    x: number;
+    y: number;
+    facingAngle: number;
+    lastSec: number;
+    initialized: boolean;
+  }>({ x: 0, y: 0, facingAngle: Math.PI / 2, lastSec: 0, initialized: false });
+  const selectPulseRef = useRef<{ id: string; startSec: number }>({ id: '', startSec: -10 });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -247,11 +290,205 @@ export const PlayerPOVPage: React.FC = () => {
       zoom: 1,
       panX: 0,
       panY: 0,
-      viewMode,
-      cameraAngle,
+      viewMode: povCameraMode === 'top-down' ? 'top-down' : viewMode,
+      cameraAngle: povCameraMode === 'top-down' ? 'top-down' : cameraAngle,
       venue,
     }),
-    [size, viewMode, cameraAngle, venue]
+    [size, viewMode, cameraAngle, venue, povCameraMode]
+  );
+
+  // Generate 100% OFFLINE local QR code whenever Share modal opens or URL updates (zero internet needed!)
+  useEffect(() => {
+    if (!showShareQR || !myPerformer) return;
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const povParam = shareScope === 'student' ? `pov=${encodeURIComponent(myPerformer.code)}` : '';
+    const fullUrl = cloudShareId
+      ? `${base}?cloud=${encodeURIComponent(cloudShareId)}${povParam ? `&${povParam}` : ''}`
+      : `${base}${povParam ? `?${povParam}` : ''}#show=${encodeURIComponent(instantToken)}`;
+    const qrData = fullUrl.length <= 2200 ? fullUrl : `${base}${povParam ? `?${povParam}` : ''}`;
+    QRCode.toDataURL(qrData, { width: 220, margin: 1, color: { dark: '#09090b', light: '#ffffff' } })
+      .then((url) => setOfflineQrDataUrl(url))
+      .catch(() => setOfflineQrDataUrl(''));
+  }, [showShareQR, myPerformer, shareScope, cloudShareId, instantToken]);
+
+  // Reset count scrubber when switching Sets
+  useEffect(() => {
+    setScrubFraction(0);
+    moveProgressRef.current = null;
+    setIsPlayingMove(false);
+    if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
+  }, [setIdx]);
+
+  const toggleSetLearned = (setId: string) => {
+    if (!myPerformer) return;
+    const key = `${showName}::${myPerformer.code}::${setId}`;
+    setLearnedMap((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('martsa-student-learned', JSON.stringify(next));
+      } catch {
+        // ignore quota
+      }
+      return next;
+    });
+  };
+
+  const updateStudentNote = (setId: string, text: string) => {
+    if (!myPerformer) return;
+    const key = `${showName}::${myPerformer.code}::${setId}`;
+    setStudentNotesMap((prev) => {
+      const next = { ...prev, [key]: text };
+      try {
+        localStorage.setItem('martsa-student-notes', JSON.stringify(next));
+      } catch {
+        // ignore quota
+      }
+      return next;
+    });
+  };
+
+  // Helper to render a full 2.5D or Top-Down camera viewport inside any sub-rect (used by both Single Cam & Pyware-Beating Quad Real View!)
+  const renderCameraPane = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      ox: number,
+      oy: number,
+      pw: number,
+      ph: number,
+      paneVp: ViewportTransform,
+      activePerfs: Performer[],
+      neighborIds: Set<string>,
+      elapsedSec: number,
+      badgeLabel?: string
+    ) => {
+      const baseTheme = FIELD_THEMES[fieldTheme];
+      const theme = sunlightMode
+        ? {
+            ...baseTheme,
+            outsideBg: '#e2e8f0',
+            surface: '#16a34a',
+            surfaceAlt: '#15803d',
+            lineMajor: '#ffffff',
+            labelText: '#ffffff',
+          }
+        : baseTheme;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ox, oy, pw, ph);
+      ctx.clip();
+      ctx.translate(ox, oy);
+
+      drawArenaBackdrop(ctx, pw, ph, theme.outsideBg);
+      drawProjectedVenue(ctx, paneVp, theme);
+
+      if (myPerformer && myNextSpot && moveProgressRef.current === null && scrubFraction <= 0.001) {
+        const currentAsMap = new Map([[myPerformer.id, { x: myPerformer.x, y: myPerformer.y }]]);
+        const targetGhost: Performer = {
+          ...myPerformer,
+          x: myNextSpot.x,
+          y: myNextSpot.y,
+          currentMoveStyle: myNextSpot.moveStyle ?? nextSet?.transitionStyle,
+        };
+        drawSelectedMovementArrows(ctx, [targetGhost], currentAsMap, paneVp, elapsedSec);
+      }
+
+      for (const pr of props) {
+        drawPropObject(ctx, pr, paneVp, false);
+      }
+
+      const sorted = [...activePerfs].sort(
+        (a, b) => getCameraDepth(a.x, a.y, paneVp) - getCameraDepth(b.x, b.y, paneVp)
+      );
+
+      for (const p of sorted) {
+        const isMe = p.id === myPerformer?.id;
+        const isNeighbor = neighborIds.has(p.id);
+        const img = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
+
+        ctx.save();
+        if (!isMe && !isNeighbor) {
+          ctx.globalAlpha = sunlightMode ? 0.55 : 0.42;
+        } else if (isNeighbor) {
+          ctx.globalAlpha = 0.9;
+          const npt = projectPoint(p.x, p.y, paneVp);
+          ctx.beginPath();
+          ctx.ellipse(npt.sx, npt.sy, 11, 5.5, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        if (isMe) {
+          const mpt = projectPoint(p.x, p.y, paneVp);
+          const pulse = 1 + Math.sin(elapsedSec * 5) * 0.14;
+          ctx.beginPath();
+          ctx.ellipse(mpt.sx, mpt.sy, 18 * pulse, 9 * pulse, 0, 0, Math.PI * 2);
+          ctx.fillStyle = sunlightMode ? 'rgba(250, 204, 21, 0.42)' : 'rgba(16, 185, 129, 0.34)';
+          ctx.fill();
+          ctx.strokeStyle = sunlightMode ? '#facc15' : '#10b981';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          // Expanding sonar selection ripple when freshly transferring POV to this player!
+          const sinceSelect = elapsedSec - selectPulseRef.current.startSec;
+          if (selectPulseRef.current.id === p.id && sinceSelect >= 0 && sinceSelect < 0.72) {
+            const prog = sinceSelect / 0.72;
+            const easeOut = 1 - Math.pow(1 - prog, 3);
+            const r = 18 + easeOut * 44;
+            ctx.beginPath();
+            ctx.ellipse(mpt.sx, mpt.sy, r, r * 0.5, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = sunlightMode
+              ? `rgba(250, 204, 21, ${(1 - prog).toFixed(2)})`
+              : `rgba(56, 189, 248, ${(1 - prog).toFixed(2)})`;
+            ctx.lineWidth = 3.2 * (1 - prog * 0.6);
+            ctx.stroke();
+          }
+        }
+
+        drawPerformerSprite(
+          ctx,
+          p,
+          instMap.get(p.instrumentId),
+          paneVp,
+          isMe,
+          isMe ? 'avatar' : isNeighbor ? 'code' : 'uniform',
+          isMe,
+          img,
+          performers.length,
+          uniformColors,
+          elapsedSec
+        );
+        ctx.restore();
+      }
+
+      if (badgeLabel) {
+        ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+        const bw = ctx.measureText(badgeLabel).width + 14;
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(10, 10, bw, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeLabel, 17, 20);
+      }
+
+      ctx.restore();
+    },
+    [
+      fieldTheme,
+      sunlightMode,
+      myPerformer,
+      myNextSpot,
+      nextSet,
+      props,
+      instMap,
+      performers.length,
+      uniformColors,
+      scrubFraction,
+    ]
   );
 
   const drawPOVFrame = useCallback(
@@ -270,127 +507,208 @@ export const PlayerPOVPage: React.FC = () => {
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const theme = FIELD_THEMES[fieldTheme];
-      drawArenaBackdrop(ctx, size.width, size.height, theme.outsideBg);
-      drawProjectedVenue(ctx, vp, theme);
+      const effectiveProgress =
+        moveProgressRef.current !== null
+          ? moveProgressRef.current
+          : scrubFraction > 0.001
+          ? scrubFraction
+          : null;
 
-      // Compute frame performers (either live moving between currentSet -> nextSet, or static on currentSet)
       const activePerfs =
-        moveProgressRef.current !== null && currentSet && nextSet
+        effectiveProgress !== null && currentSet && nextSet
           ? interpolatePerformersBetweenSets(
               setPerformers,
               currentSet,
               nextSet,
-              moveProgressRef.current,
+              effectiveProgress,
               nextSet.transitionStyle
             )
           : setPerformers;
 
-      // === TRUE 3D FIRST-PERSON EYE-LEVEL POV MODE ===
-      if (povCameraMode === '3d-eye') {
-        const liveMe = activePerfs.find((p) => p.id === selectedId) ?? myPerformer;
-        if (liveMe) {
-          const nIds = new Set<string>(
-            [neighbors.left?.id, neighbors.right?.id, neighbors.front?.id, neighbors.back?.id].filter(
-              Boolean
-            ) as string[]
-          );
-          drawFirstPerson3DPOV(
-            ctx,
-            size.width,
-            size.height,
-            liveMe,
-            activePerfs,
-            instMap,
-            nIds,
-            myNextSpot ? { x: myNextSpot.x, y: myNextSpot.y } : null,
-            venue,
-            uniformColors,
-            lookYawDeg,
-            elapsedSec
-          );
-          return;
-        }
-      }
-
-      // Draw animated path arrow from MY current spot -> MY next spot!
-      if (myPerformer && myNextSpot && moveProgressRef.current === null) {
-        const currentAsMap = new Map([[myPerformer.id, { x: myPerformer.x, y: myPerformer.y }]]);
-        const targetGhost: Performer = {
-          ...myPerformer,
-          x: myNextSpot.x,
-          y: myNextSpot.y,
-          currentMoveStyle: myNextSpot.moveStyle ?? nextSet?.transitionStyle,
-        };
-        drawSelectedMovementArrows(ctx, [targetGhost], currentAsMap, vp, elapsedSec);
-      }
-
-      // Highlight nearest neighbor ground rings in subtle sky blue
-      const neighborIds = new Set(
+      const neighborIds = new Set<string>(
         [neighbors.left?.id, neighbors.right?.id, neighbors.front?.id, neighbors.back?.id].filter(
           Boolean
         ) as string[]
       );
 
-      for (const pr of props) {
-        drawPropObject(ctx, pr, vp, false);
+      const liveMe = activePerfs.find((p) => p.id === selectedId) ?? myPerformer;
+
+      // Update smooth camera glide focus toward liveMe (60 FPS exponential ease-out!)
+      if (liveMe) {
+        if (selectPulseRef.current.id !== liveMe.id) {
+          selectPulseRef.current = { id: liveMe.id, startSec: elapsedSec };
+        }
+        const cf = camFocusRef.current;
+        const dt = Math.min(0.08, Math.max(0.001, elapsedSec - cf.lastSec));
+        cf.lastSec = elapsedSec;
+        if (!cf.initialized) {
+          cf.x = liveMe.x;
+          cf.y = liveMe.y;
+          cf.facingAngle = liveMe.facingAngle;
+          cf.initialized = true;
+        } else {
+          const alpha = 1 - Math.exp(-8.5 * dt);
+          cf.x += (liveMe.x - cf.x) * alpha;
+          cf.y += (liveMe.y - cf.y) * alpha;
+          let diff = ((liveMe.facingAngle - cf.facingAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          cf.facingAngle += diff * alpha;
+        }
       }
 
-      // Depth-sorted performers (dim others gently, spotlight YOU brightly!)
-      const sorted = [...activePerfs].sort(
-        (a, b) => getCameraDepth(a.x, a.y, vp) - getCameraDepth(b.x, b.y, vp)
-      );
+      const smoothMe: Performer | null = liveMe
+        ? {
+            ...liveMe,
+            x: camFocusRef.current.x,
+            y: camFocusRef.current.y,
+            facingAngle: camFocusRef.current.facingAngle,
+          }
+        : null;
 
-      for (const p of sorted) {
-        const isMe = p.id === myPerformer?.id;
-        const isNeighbor = neighborIds.has(p.id);
-        const img = p.avatarUrl ? avatarCacheRef.current.get(p.avatarUrl) : undefined;
+      // === PYWARE-BEATING 4-CAMERA QUAD REAL VIEW (Sky + Blimp + Ground Close-Up + Marcher 3D POV!) ===
+      if (povCameraMode === 'quad' && liveMe && smoothMe) {
+        const hw = Math.floor(size.width / 2);
+        const hh = Math.floor(size.height / 2);
 
-        ctx.save();
-        if (!isMe && !isNeighbor) {
-          ctx.globalAlpha = 0.42;
-        } else if (isNeighbor) {
-          ctx.globalAlpha = 0.85;
-          const npt = projectPoint(p.x, p.y, vp);
-          ctx.beginPath();
-          ctx.ellipse(npt.sx, npt.sy, 11, 5.5, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-        }
-
-        if (isMe) {
-          // Pulsing emerald spotlight ring around YOU!
-          const mpt = projectPoint(p.x, p.y, vp);
-          const pulse = 1 + Math.sin(elapsedSec * 5) * 0.14;
-          ctx.beginPath();
-          ctx.ellipse(mpt.sx, mpt.sy, 17 * pulse, 8.5 * pulse, 0, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.32)';
-          ctx.fill();
-          ctx.strokeStyle = '#10b981';
-          ctx.lineWidth = 3;
-          ctx.stroke();
-        }
-
-        drawPerformerSprite(
+        // 1. Top-Left: SKY CAM (High Bleachers 2.5D)
+        renderCameraPane(
           ctx,
-          p,
-          instMap.get(p.instrumentId),
-          vp,
-          isMe,
-          isMe ? 'avatar' : isNeighbor ? 'code' : 'uniform',
-          isMe,
-          img,
-          performers.length,
-          uniformColors,
-          elapsedSec
+          0,
+          0,
+          hw,
+          hh,
+          { width: hw, height: hh, zoom: 1, panX: 0, panY: 0, viewMode: 'stadium-25d', cameraAngle: 'high-bleachers', venue },
+          activePerfs,
+          neighborIds,
+          elapsedSec,
+          'SKY CAM · PRESS BOX'
         );
+
+        // 2. Bottom-Left: BLIMP CAM (Crisp Top-Down Blueprint)
+        renderCameraPane(
+          ctx,
+          0,
+          hh,
+          hw,
+          size.height - hh,
+          { width: hw, height: size.height - hh, zoom: 1, panX: 0, panY: 0, viewMode: 'top-down', cameraAngle: 'top-down', venue },
+          activePerfs,
+          neighborIds,
+          elapsedSec,
+          'BLIMP CAM · TOP-DOWN'
+        );
+
+        // 3. Top-Right: GROUND CAM (Smoothly glides across the field to center on the selected player!)
+        const groundBaseVp: ViewportTransform = {
+          width: size.width - hw,
+          height: hh,
+          zoom: 2.15,
+          panX: 0,
+          panY: 0,
+          viewMode: 'stadium-25d',
+          cameraAngle: 'front-press',
+          venue,
+        };
+        const mePt = projectPoint(smoothMe.x, smoothMe.y, groundBaseVp);
+        const groundCenteredVp: ViewportTransform = {
+          ...groundBaseVp,
+          panX: (size.width - hw) / 2 - mePt.sx,
+          panY: hh * 0.56 - mePt.sy,
+        };
+        renderCameraPane(
+          ctx,
+          hw,
+          0,
+          size.width - hw,
+          hh,
+          groundCenteredVp,
+          activePerfs,
+          neighborIds,
+          elapsedSec,
+          `GROUND CAM · ${liveMe.name || liveMe.code}`
+        );
+
+        // 4. Bottom-Right: MARCHER CAM (Smoothly glides into the new player's 3D Eye-Level POV!)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(hw, hh, size.width - hw, size.height - hh);
+        ctx.clip();
+        ctx.translate(hw, hh);
+        drawFirstPerson3DPOV(
+          ctx,
+          size.width - hw,
+          size.height - hh,
+          smoothMe,
+          activePerfs,
+          instMap,
+          neighborIds,
+          myNextSpot ? { x: myNextSpot.x, y: myNextSpot.y } : null,
+          venue,
+          uniformColors,
+          lookYawDeg,
+          elapsedSec,
+          sunlightMode
+        );
+        ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+        const mLabel = `MARCHER CAM · 3D EYE-LEVEL`;
+        const mbw = ctx.measureText(mLabel).width + 14;
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(10, 10, mbw, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = '#34d399';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(mLabel, 17, 20);
         ctx.restore();
+
+        // Crisp Quad-View Divider Crosshair
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(hw, 0);
+        ctx.lineTo(hw, size.height);
+        ctx.moveTo(0, hh);
+        ctx.lineTo(size.width, hh);
+        ctx.stroke();
+        return;
       }
+
+      // === TRUE 3D FIRST-PERSON EYE-LEVEL POV MODE ===
+      if (povCameraMode === '3d-eye' && smoothMe) {
+        drawFirstPerson3DPOV(
+          ctx,
+          size.width,
+          size.height,
+          smoothMe,
+          activePerfs,
+          instMap,
+          neighborIds,
+          myNextSpot ? { x: myNextSpot.x, y: myNextSpot.y } : null,
+          venue,
+          uniformColors,
+          lookYawDeg,
+          elapsedSec,
+          sunlightMode
+        );
+        return;
+      }
+
+      // === SINGLE 2.5D OR TOP-DOWN VIEW ===
+      renderCameraPane(
+        ctx,
+        0,
+        0,
+        size.width,
+        size.height,
+        vp,
+        activePerfs,
+        neighborIds,
+        elapsedSec
+      );
     },
     [
       size,
-      fieldTheme,
       vp,
       currentSet,
       nextSet,
@@ -398,14 +716,14 @@ export const PlayerPOVPage: React.FC = () => {
       myPerformer,
       myNextSpot,
       neighbors,
-      props,
       instMap,
-      performers.length,
       uniformColors,
       povCameraMode,
       lookYawDeg,
       selectedId,
       venue,
+      scrubFraction,
+      renderCameraPane,
     ]
   );
 
@@ -421,44 +739,100 @@ export const PlayerPOVPage: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [drawPOVFrame]);
 
-  // Tap-Your-Avatar directly on the field!
+  // Tap ANY player directly on the field (works in Single Cam AND all 3 map panes of Quad Real View!)
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
+    let hitVp: ViewportTransform = vp;
+    let localX = sx;
+    let localY = sy;
+
+    if (povCameraMode === 'quad' && myPerformer) {
+      const hw = Math.floor(size.width / 2);
+      const hh = Math.floor(size.height / 2);
+      if (sx < hw && sy < hh) {
+        // Top-Left: SKY CAM
+        hitVp = { width: hw, height: hh, zoom: 1, panX: 0, panY: 0, viewMode: 'stadium-25d', cameraAngle: 'high-bleachers', venue };
+      } else if (sx < hw && sy >= hh) {
+        // Bottom-Left: BLIMP CAM
+        localY = sy - hh;
+        hitVp = { width: hw, height: size.height - hh, zoom: 1, panX: 0, panY: 0, viewMode: 'top-down', cameraAngle: 'top-down', venue };
+      } else if (sx >= hw && sy < hh) {
+        // Top-Right: GROUND CAM (Zoomed 2.15x centered on current player)
+        localX = sx - hw;
+        const groundBaseVp: ViewportTransform = {
+          width: size.width - hw,
+          height: hh,
+          zoom: 2.15,
+          panX: 0,
+          panY: 0,
+          viewMode: 'stadium-25d',
+          cameraAngle: 'front-press',
+          venue,
+        };
+        const mePt = projectPoint(myPerformer.x, myPerformer.y, groundBaseVp);
+        hitVp = {
+          ...groundBaseVp,
+          panX: (size.width - hw) / 2 - mePt.sx,
+          panY: hh * 0.56 - mePt.sy,
+        };
+      } else {
+        // Bottom-Right: MARCHER 3D CAM
+        return;
+      }
+    } else if (povCameraMode === '3d-eye') {
+      return;
+    }
+
+    const hitPad = hitVp.zoom > 1.5 ? 24 : 16;
     const sorted = [...setPerformers].sort(
-      (a, b) => getCameraDepth(b.x, b.y, vp) - getCameraDepth(a.x, a.y, vp)
+      (a, b) => getCameraDepth(b.x, b.y, hitVp) - getCameraDepth(a.x, a.y, hitVp)
     );
     for (const p of sorted) {
-      const pt = projectPoint(p.x, p.y, vp);
-      if (Math.abs(sx - pt.sx) <= 15 && Math.abs(sy - (pt.sy - 13)) <= 22) {
+      const pt = projectPoint(p.x, p.y, hitVp);
+      if (Math.abs(localX - pt.sx) <= hitPad && Math.abs(localY - (pt.sy - 13)) <= hitPad + 8) {
         setSelectedId(p.id);
         return;
       }
     }
   };
 
-  // Play just MY move from currentSet -> nextSet!
-  const handlePlayMyMove = () => {
-    if (!currentSet || !nextSet || isPlayingMove) return;
+  // Play/Stop MY move from currentSet -> nextSet with Slow-Mo (0.5x / 0.75x / 1x) & Loop support!
+  const handleTogglePlayMove = () => {
+    if (!currentSet || !nextSet) return;
+    if (isPlayingMove) {
+      if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
+      moveProgressRef.current = null;
+      setIsPlayingMove(false);
+      return;
+    }
     setIsPlayingMove(true);
-    const start = performance.now();
-    const dur = Math.max(1200, Math.min(3500, (nextSet.durationSeconds || 4) * 350));
+    let start = performance.now();
+    const baseDur = Math.max(1400, Math.min(4500, (nextSet.durationSeconds || 4) * 550));
 
     const step = (now: number) => {
+      const dur = baseDur / playSpeedRef.current;
       const t = Math.min(1, (now - start) / dur);
       moveProgressRef.current = t;
+      setScrubFraction(t);
       if (t < 1) {
-        requestAnimationFrame(step);
+        playRafRef.current = requestAnimationFrame(step);
+      } else if (loopMoveRef.current) {
+        start = performance.now();
+        moveProgressRef.current = 0;
+        setScrubFraction(0);
+        playRafRef.current = requestAnimationFrame(step);
       } else {
         moveProgressRef.current = null;
         setIsPlayingMove(false);
+        setScrubFraction(0);
         setSetIdx((i) => Math.min(sets.length - 1, i + 1));
       }
     };
-    requestAnimationFrame(step);
+    playRafRef.current = requestAnimationFrame(step);
   };
 
   // Compute step count to next Set (standard 8-to-5 marching band stride: 1.6 steps per yard)
@@ -501,47 +875,100 @@ export const PlayerPOVPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* 2.5D Bird's Eye vs True 3D First-Person Eye-Level POV Toggle */}
+            {/* Pyware-Beating 4-Mode Camera Switcher: Quad Real View / 2.5D / Top-Down / 3D Eye-Level */}
             <div
               className="flex items-center p-0.5 rounded-full border text-[11px] font-bold"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
             >
-              <button
-                onClick={() => setPovCameraMode('25d')}
-                className="px-2.5 py-0.5 rounded-full cursor-pointer"
-                style={{
-                  backgroundColor: povCameraMode === '25d' ? 'var(--accent-color)' : 'transparent',
-                  color: povCameraMode === '25d' ? 'var(--accent-text)' : 'var(--text-secondary)',
-                }}
-              >
-                2.5D Field
-              </button>
-              <button
-                onClick={() => setPovCameraMode('3d-eye')}
-                title="Stand literally inside your shoes at eye-level in 3D!"
-                className="px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: povCameraMode === '3d-eye' ? '#0284c7' : 'transparent',
-                  color: povCameraMode === '3d-eye' ? '#ffffff' : 'var(--text-secondary)',
-                }}
-              >
-                <Eye className="w-3 h-3" />
-                <span>3D Eye-Level</span>
-              </button>
+              {(
+                [
+                  { id: 'quad', label: 'Quad Real View', icon: LayoutGrid },
+                  { id: '25d', label: '2.5D', icon: null },
+                  { id: 'top-down', label: 'Blimp', icon: null },
+                  { id: '3d-eye', label: '3D Eye', icon: Eye },
+                ] as const
+              ).map((m) => {
+                const active = povCameraMode === m.id;
+                const Icon = m.icon;
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => setPovCameraMode(m.id)}
+                    className="px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? m.id === 'quad'
+                          ? '#10b981'
+                          : m.id === '3d-eye'
+                          ? '#0284c7'
+                          : 'var(--accent-color)'
+                        : 'transparent',
+                      color: active ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {Icon && <Icon className="w-3 h-3" />}
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <select
-              value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="px-3 py-1 rounded-full border text-xs font-bold"
+            {/* Outdoor Sunlight High-Contrast Mode Toggle */}
+            <button
+              onClick={() => setSunlightMode((v) => !v)}
+              title="Outdoor Sunlight Mode: high-contrast bright turf & yellow spotlight for reading your phone in midday sun!"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: sunlightMode ? '#facc15' : 'var(--bg-card)',
+                borderColor: sunlightMode ? '#ca8a04' : 'var(--border-strong)',
+                color: sunlightMode ? '#09090b' : 'var(--text-primary)',
+              }}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{sunlightMode ? 'Sun ON' : 'Sun'}</span>
+            </button>
+
+            {/* Quick Prev / Select / Next Player Switcher */}
+            <div
+              className="flex items-center rounded-full border"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
             >
-              {performers.map((p) => (
-                <option key={p.id} value={p.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
-                  {p.code}{p.name ? ` — ${p.name}` : ''} ({instMap.get(p.instrumentId)?.name})
-                </option>
-              ))}
-            </select>
+              <button
+                onClick={() => {
+                  const idx = performers.findIndex((p) => p.id === selectedId);
+                  if (performers.length > 0) {
+                    setSelectedId(performers[(idx - 1 + performers.length) % performers.length].id);
+                  }
+                }}
+                title="Previous Player"
+                className="p-1.5 rounded-l-full hover:opacity-70 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <select
+                value={selectedId}
+                onChange={(e) => setSelectedId(e.target.value)}
+                className="px-1.5 py-1 bg-transparent text-xs font-bold outline-none cursor-pointer"
+              >
+                {performers.map((p) => (
+                  <option key={p.id} value={p.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+                    {p.code}{p.name ? ` — ${p.name}` : ''} ({instMap.get(p.instrumentId)?.name})
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => {
+                  const idx = performers.findIndex((p) => p.id === selectedId);
+                  if (performers.length > 0) {
+                    setSelectedId(performers[(idx + 1) % performers.length].id);
+                  }
+                }}
+                title="Next Player"
+                className="p-1.5 rounded-r-full hover:opacity-70 cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
             <button
               onClick={() => setShowShareQR(true)}
@@ -618,48 +1045,132 @@ export const PlayerPOVPage: React.FC = () => {
             </div>
           )}
 
-          {/* Bottom Set Stepper Pill */}
+          {/* Bottom Set Stepper + Count-by-Count Scrubber + Slow-Mo Loop Bar */}
           <div
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 p-1.5 rounded-full border-2 shadow-lg select-none"
-            style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[95%] select-none"
           >
-            <button
-              onClick={() => setSetIdx((i) => Math.max(0, i - 1))}
-              disabled={setIdx === 0}
-              className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-              style={{ borderColor: 'var(--border-color)' }}
+            {/* Interactive Count-by-Count Scrubber (UDBapp Killer: inspect your exact coordinate at ANY count!) */}
+            {nextSet && myPerformer && (() => {
+              const totalCts = Math.max(1, nextSet.counts || 8);
+              const curCount = Math.round(scrubFraction * totalCts);
+              const midPt =
+                scrubFraction > 0.001 && currentSet
+                  ? interpolatePerformersBetweenSets(
+                      setPerformers,
+                      currentSet,
+                      nextSet,
+                      scrubFraction,
+                      nextSet.transitionStyle
+                    ).find((p) => p.id === myPerformer.id) ?? myPerformer
+                  : myPerformer;
+              return (
+                <div
+                  className="px-3 py-1 rounded-full border shadow-lg flex items-center gap-2 text-[11px] font-bold"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <span className="font-mono-meta text-sky-500 whitespace-nowrap">
+                    Ct {curCount}/{totalCts}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={totalCts}
+                    step={1}
+                    value={curCount}
+                    onChange={(e) => {
+                      const c = Number(e.target.value);
+                      setScrubFraction(c / totalCts);
+                    }}
+                    className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
+                  />
+                  <button
+                    onClick={() => setScrubFraction(0.5)}
+                    title="Jump straight to your Mid-Set Checkpoint (Halfway Count)"
+                    className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer hover:opacity-80 whitespace-nowrap"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                  >
+                    Mid (Ct {Math.round(totalCts / 2)})
+                  </button>
+                  <span className="hidden md:inline text-[10px] truncate max-w-[210px]" style={{ color: 'var(--text-secondary)' }}>
+                    {formatFieldCoord(midPt.x, midPt.y, venue)}
+                  </span>
+                </div>
+              );
+            })()}
+
+            <div
+              className="flex items-center gap-1.5 p-1.5 rounded-full border-2 shadow-lg flex-wrap justify-center"
+              style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
             >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <span className="px-2 text-xs font-extrabold whitespace-nowrap">
-              {currentSet?.name ?? 'Set 1'} ({setIdx + 1}/{sets.length})
-            </span>
-
-            {nextSet && (
               <button
-                onClick={handlePlayMyMove}
-                disabled={isPlayingMove}
-                className="btn-tactile px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer border"
-                style={{
-                  backgroundColor: '#10b981',
-                  borderColor: '#065f46',
-                  color: '#ffffff',
-                }}
+                onClick={() => setSetIdx((i) => Math.max(0, i - 1))}
+                disabled={setIdx === 0}
+                className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
               >
-                <Play className="w-3 h-3" />
-                <span>Play My Move</span>
+                <ChevronLeft className="w-4 h-4" />
               </button>
-            )}
 
-            <button
-              onClick={() => setSetIdx((i) => Math.min(sets.length - 1, i + 1))}
-              disabled={setIdx >= sets.length - 1}
-              className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
-              style={{ borderColor: 'var(--border-color)' }}
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+              <span className="px-2 text-xs font-extrabold whitespace-nowrap">
+                {currentSet?.name ?? 'Set 1'} ({setIdx + 1}/{sets.length})
+              </span>
+
+              {nextSet && (
+                <>
+                  <button
+                    onClick={handleTogglePlayMove}
+                    className="btn-tactile px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer border"
+                    style={{
+                      backgroundColor: isPlayingMove ? '#ef4444' : '#10b981',
+                      borderColor: isPlayingMove ? '#991b1b' : '#065f46',
+                      color: '#ffffff',
+                    }}
+                  >
+                    {isPlayingMove ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                    <span>{isPlayingMove ? 'Stop' : 'Play My Move'}</span>
+                  </button>
+
+                  {/* Slow-Mo Speed Switcher (0.5x / 0.75x / 1x) */}
+                  <button
+                    onClick={() =>
+                      setPlaySpeed((s) => (s === 1 ? 0.5 : s === 0.5 ? 0.75 : 1))
+                    }
+                    title="Practice playback speed (Slow-Mo 0.5×, Practice 0.75×, Show Tempo 1.0×)"
+                    className="px-2 py-1 rounded-full border text-[10px] font-mono-meta font-extrabold cursor-pointer"
+                    style={{
+                      backgroundColor: playSpeed < 1 ? 'rgba(245,158,11,0.16)' : 'var(--bg-card)',
+                      borderColor: playSpeed < 1 ? '#f59e0b' : 'var(--border-color)',
+                      color: playSpeed < 1 ? '#d97706' : 'var(--text-primary)',
+                    }}
+                  >
+                    {playSpeed}×
+                  </button>
+
+                  {/* Loop Move Toggle */}
+                  <button
+                    onClick={() => setLoopMove((v) => !v)}
+                    title="Loop this move continuously to practice tricky transitions"
+                    className="p-1.5 rounded-full border cursor-pointer"
+                    style={{
+                      backgroundColor: loopMove ? '#0284c7' : 'var(--bg-card)',
+                      borderColor: loopMove ? '#0369a1' : 'var(--border-color)',
+                      color: loopMove ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+
+              <button
+                onClick={() => setSetIdx((i) => Math.min(sets.length - 1, i + 1))}
+                disabled={setIdx >= sets.length - 1}
+                className="p-1.5 rounded-full border disabled:opacity-30 cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -789,11 +1300,61 @@ export const PlayerPOVPage: React.FC = () => {
             )}
           </div>
 
-          {/* Nearest Neighbors Radar */}
+          {/* Student Mastery Progress Bar ("Learned ✓") & Personal Reminder */}
+          {currentSet && (() => {
+            const learnedCount = sets.filter(
+              (s) => learnedMap[`${showName}::${myPerformer.code}::${s.id}`]
+            ).length;
+            const isCurLearned = Boolean(
+              learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
+            );
+            const myNote =
+              studentNotesMap[`${showName}::${myPerformer.code}::${currentSet.id}`] ?? '';
+            return (
+              <div
+                className="p-3.5 rounded-2xl border space-y-2"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-meta text-[10px] font-bold uppercase tracking-wider text-emerald-500">
+                    MY MASTERY · {learnedCount}/{sets.length} SETS
+                  </span>
+                  <button
+                    onClick={() => toggleSetLearned(currentSet.id)}
+                    className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: isCurLearned ? '#10b981' : 'transparent',
+                      borderColor: isCurLearned ? '#065f46' : 'var(--border-strong)',
+                      color: isCurLearned ? '#ffffff' : 'var(--text-primary)',
+                    }}
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{isCurLearned ? 'Learned ✓' : 'Mark Learned'}</span>
+                  </button>
+                </div>
+                <div className="h-1.5 rounded-full overflow-hidden bg-black/15 dark:bg-white/15">
+                  <div
+                    className="h-full bg-emerald-500 transition-all"
+                    style={{ width: `${Math.round((learnedCount / Math.max(1, sets.length)) * 100)}%` }}
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={myNote}
+                  onChange={(e) => updateStudentNote(currentSet.id, e.target.value)}
+                  placeholder={`Add personal reminder for ${currentSet.name}...`}
+                  className="w-full px-2.5 py-1.5 rounded-xl border bg-transparent text-[11px] outline-none"
+                  style={{ borderColor: 'var(--border-color)' }}
+                />
+              </div>
+            );
+          })()}
+
+          {/* Nearest Neighbors Radar (with Exact 8-to-5 Step Distances!) */}
           <div className="p-3.5 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
             <div className="flex items-center gap-1.5 font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
               <Users className="w-3.5 h-3.5" />
-              Nearest Bandmates (Blue Rings)
+              Nearest Bandmates (Step Distance)
             </div>
             <div className="grid grid-cols-2 gap-1.5 text-xs">
               {(
@@ -803,14 +1364,22 @@ export const PlayerPOVPage: React.FC = () => {
                   ['Front ↓', neighbors.front],
                   ['Back ↑', neighbors.back],
                 ] as const
-              ).map(([dir, nb]) => (
-                <div key={dir} className="p-2 rounded-xl border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
-                  <div className="font-mono-meta text-[9px] uppercase" style={{ color: 'var(--text-secondary)' }}>{dir}</div>
-                  <div className="font-bold truncate">
-                    {nb ? `${nb.name || nb.code}` : 'Open Edge'}
+              ).map(([dir, nb]) => {
+                const stepsAway = nb
+                  ? (Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6).toFixed(1)
+                  : null;
+                return (
+                  <div key={dir} className="p-2 rounded-xl border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                    <div className="font-mono-meta text-[9px] uppercase flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                      <span>{dir}</span>
+                      {stepsAway && <span className="text-sky-500 font-bold">{stepsAway} st</span>}
+                    </div>
+                    <div className="font-bold truncate">
+                      {nb ? `${nb.name || nb.code}` : 'Open Edge'}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -823,10 +1392,7 @@ export const PlayerPOVPage: React.FC = () => {
         const shareUrl = cloudShareId
           ? `${base}?cloud=${encodeURIComponent(cloudShareId)}${povParam ? `&${povParam}` : ''}`
           : `${base}${povParam ? `?${povParam}` : ''}#show=${encodeURIComponent(instantToken)}`;
-        // QR codes work best under ~2200 chars; if instant link is huge, keep QR pointing to base POV or encourage Cloud Publish
-        const qrData = shareUrl.length <= 2200 ? shareUrl : `${base}${povParam ? `?${povParam}` : ''}`;
         const qrTooLong = shareUrl.length > 2200 && !cloudShareId;
-        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrData)}`;
         const supabaseReady = isSupabaseConfigured();
 
         const handlePublishCloud = async () => {
@@ -915,11 +1481,15 @@ export const PlayerPOVPage: React.FC = () => {
               </div>
 
               <div className="mx-auto w-48 h-48 rounded-2xl bg-white p-3 border-2 flex items-center justify-center" style={{ borderColor: 'var(--border-strong)' }}>
-                <img
-                  src={qrImgUrl}
-                  alt={`QR Code for ${myPerformer.code}`}
-                  className="w-full h-full object-contain"
-                />
+                {offlineQrDataUrl ? (
+                  <img
+                    src={offlineQrDataUrl}
+                    alt={`Offline QR Code for ${myPerformer.code}`}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="text-xs text-zinc-400">Generating QR…</span>
+                )}
               </div>
 
               <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -1051,6 +1621,7 @@ export const PlayerPOVPage: React.FC = () => {
                 <thead>
                   <tr className="border-b font-mono-meta text-[10px] uppercase" style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}>
                     <th className="py-2 pr-3">Set</th>
+                    <th className="py-2 pr-3">Mini Map</th>
                     <th className="py-2 pr-3">Timing</th>
                     <th className="py-2 pr-3">Coordinate</th>
                     <th className="py-2">Action / Cue</th>
@@ -1059,10 +1630,29 @@ export const PlayerPOVPage: React.FC = () => {
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-color)' }}>
                   {sets.map((s, idx) => {
                     const spot = s.performers.find((p) => p.id === myPerformer.id);
+                    const prevSpot =
+                      idx > 0 ? sets[idx - 1].performers.find((p) => p.id === myPerformer.id) : null;
+                    const mx = spot ? Math.max(4, Math.min(76, (spot.x / Math.max(1, venue.width)) * 80)) : 40;
+                    const my = spot ? Math.max(4, Math.min(36, (spot.y / Math.max(1, venue.height)) * 40)) : 20;
+                    const pmx = prevSpot ? Math.max(4, Math.min(76, (prevSpot.x / Math.max(1, venue.width)) * 80)) : mx;
+                    const pmy = prevSpot ? Math.max(4, Math.min(36, (prevSpot.y / Math.max(1, venue.height)) * 40)) : my;
+                    const note = studentNotesMap[`${showName}::${myPerformer.code}::${s.id}`];
                     return (
                       <tr key={s.id} style={{ borderColor: 'var(--border-color)' }}>
-                        <td className="py-2.5 pr-3 font-bold">{s.name}</td>
-                        <td className="py-2.5 pr-3 font-mono-meta">
+                        <td className="py-2.5 pr-3 font-bold whitespace-nowrap">{s.name}</td>
+                        <td className="py-2.5 pr-3">
+                          <svg width="80" height="40" viewBox="0 0 80 40" className="rounded border bg-emerald-950/80" style={{ borderColor: 'var(--border-color)' }}>
+                            <line x1="40" y1="0" x2="40" y2="40" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
+                            <line x1="20" y1="0" x2="20" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+                            <line x1="60" y1="0" x2="60" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+                            <line x1="0" y1="20" x2="80" y2="20" stroke="rgba(255,255,255,0.18)" strokeDasharray="2 2" strokeWidth="0.7" />
+                            {prevSpot && (
+                              <line x1={pmx} y1={pmy} x2={mx} y2={my} stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2 1" />
+                            )}
+                            <circle cx={mx} cy={my} r="3.4" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
+                          </svg>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono-meta whitespace-nowrap">
                           {idx === 0 ? `Hold ${s.holdSeconds}s` : `${s.counts} cts (${s.durationSeconds}s)`}
                         </td>
                         <td className="py-2.5 pr-3">
@@ -1074,7 +1664,14 @@ export const PlayerPOVPage: React.FC = () => {
                               {spot.action}
                             </span>
                           ) : null}
-                          <span style={{ color: 'var(--text-secondary)' }}>{s.notes || '—'}</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {s.notes || '—'}
+                          </span>
+                          {note && (
+                            <div className="text-[10px] font-bold text-sky-500 mt-0.5">
+                              My Note: {note}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
