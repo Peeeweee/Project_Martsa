@@ -3,6 +3,7 @@ import type {
   MoveTimingConfig,
   PathWaypoint,
   Performer,
+  PropObject,
   TransitionStyle,
 } from '../types/band';
 
@@ -579,4 +580,74 @@ export function autoSolveCrossingsBetweenSets(
   }
 
   return { updatedSetBPerformers: workingB, fixedCount };
+}
+
+/**
+ * Smoothly interpolates Standing Props (Backdrops, Arches, Carts, Podiums)
+ * rolling across the field between Set A and Set B!
+ */
+export function interpolatePropsBetweenSets(
+  baseProps: PropObject[],
+  setA: DrillSet,
+  setB: DrillSet,
+  t: number
+): PropObject[] {
+  const clampedT = Math.max(0, Math.min(1, t));
+  const eased = easeInOut(clampedT);
+  const mapA = new Map((setA.props ?? []).map((pr) => [pr.id, pr]));
+  const mapB = new Map((setB.props ?? []).map((pr) => [pr.id, pr]));
+
+  return baseProps.map((pr) => {
+    const a = mapA.get(pr.id);
+    const b = mapB.get(pr.id);
+    if (!a && !b) return pr;
+    const from = a ?? b!;
+    const to = b ?? a!;
+    return {
+      ...pr,
+      x: from.x + (to.x - from.x) * eased,
+      y: from.y + (to.y - from.y) * eased,
+      rotation: lerpAngle(from.rotation, to.rotation, eased),
+    };
+  });
+}
+
+export function interpolatePropsAcrossShow(
+  baseProps: PropObject[],
+  sets: DrillSet[],
+  segments: ShowTimelineSegment[],
+  elapsedSec: number
+): PropObject[] {
+  if (sets.length === 0 || baseProps.length === 0 || segments.length === 0) return baseProps;
+  const timeline = segments;
+  if (sets.length === 1) {
+    const map0 = new Map((sets[0].props ?? []).map((pr) => [pr.id, pr]));
+    return baseProps.map((pr) => {
+      const s = map0.get(pr.id);
+      return s ? { ...pr, x: s.x, y: s.y, rotation: s.rotation } : pr;
+    });
+  }
+
+  for (let i = 0; i < timeline.length; i++) {
+    const seg = timeline[i];
+    if (elapsedSec <= seg.endSec || i === timeline.length - 1) {
+      if (i === 0) {
+        const map0 = new Map((sets[0].props ?? []).map((pr) => [pr.id, pr]));
+        return baseProps.map((pr) => {
+          const s = map0.get(pr.id);
+          return s ? { ...pr, x: s.x, y: s.y, rotation: s.rotation } : pr;
+        });
+      }
+      if (elapsedSec <= seg.moveEndSec && seg.moveDur > 0) {
+        const t = Math.max(0, Math.min(1, (elapsedSec - seg.startSec) / seg.moveDur));
+        return interpolatePropsBetweenSets(baseProps, sets[i - 1], sets[i], t);
+      }
+      const mapCur = new Map((sets[i].props ?? []).map((pr) => [pr.id, pr]));
+      return baseProps.map((pr) => {
+        const s = mapCur.get(pr.id);
+        return s ? { ...pr, x: s.x, y: s.y, rotation: s.rotation } : pr;
+      });
+    }
+  }
+  return baseProps;
 }
