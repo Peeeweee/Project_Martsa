@@ -46,6 +46,27 @@ import {
   type RandomChoreoOptions,
   type SnakePresetId,
 } from '../utils/formations';
+import {
+  classifySoundFamily,
+  clusterPerformersInPlace,
+  computeCustomSoundZones,
+  computeSectionWaveTiming,
+  computeSoundLayoutPreset,
+  DEFAULT_ZONE_ASSIGNMENTS,
+  FIELD_ZONE_LABELS,
+  SOUND_FAMILIES,
+  SOUND_LAYOUT_PRESETS,
+  type CustomZoneAssignment,
+  type FieldZoneId,
+  type GatherShapeId,
+  type InstrumentSortStyle,
+  type SectionWaveMode,
+  type SoundFamilyId,
+  type SoundLayoutPresetId,
+  type ZoneSpacingMode,
+  type ZoneSubShape,
+} from '../utils/acousticStaging';
+import { martsaGuard } from '../utils/martsaGuard';
 
 type DockTab = 'shapes' | 'snake' | 'random' | 'tools';
 
@@ -86,8 +107,18 @@ export const ChoreoDock: React.FC = () => {
   const {
     performers,
     instruments,
+    sets,
+    activeSetId,
     selectedPerformerIds,
     venue,
+    setPerformersTiming,
+    gatherOptions,
+    gatherMoveStyle,
+    setGatherOptions,
+    setGatherMoveStyle,
+    gatherSelectedAt,
+    isPickingGatherSpot,
+    setIsPickingGatherSpot,
     isDrawingSnake,
     snakePath,
     snakeChainIds,
@@ -121,6 +152,35 @@ export const ChoreoDock: React.FC = () => {
   const [tab, setTab] = useState<DockTab>('shapes');
   const [spellText, setSpellText] = useState('MARTSA');
   const [formInPlace, setFormInPlace] = useState(true);
+  const [groupByInstrument, setGroupByInstrument] = useState(true);
+  const [sortStyle, setSortStyle] = useState<InstrumentSortStyle>('front-to-back');
+  const [zoneAssignments, setZoneAssignments] = useState<Record<SoundFamilyId, CustomZoneAssignment>>(
+    () => ({ ...DEFAULT_ZONE_ASSIGNMENTS })
+  );
+  const [zoneSpacing, setZoneSpacing] = useState<ZoneSpacingMode>('normal');
+
+  const instMap = useMemo(() => new Map(instruments.map((i) => [i.id, i])), [instruments]);
+  const activeSet = useMemo(
+    () => sets.find((s) => s.id === activeSetId) ?? sets[0],
+    [sets, activeSetId]
+  );
+
+  // Count players in each acoustic voice family for the Whiteboard Field Zone Mapper
+  const familyCounts = useMemo(() => {
+    const counts: Record<SoundFamilyId, number> = {
+      'lead-brass': 0,
+      'mid-brass': 0,
+      'low-brass': 0,
+      woodwinds: 0,
+      percussion: 0,
+      guard: 0,
+    };
+    for (const p of performers) {
+      if (p.isStationary) continue;
+      counts[classifySoundFamily(p, instMap)]++;
+    }
+    return counts;
+  }, [performers, instMap]);
 
   // Snake playback state
   const [snakeSlide, setSnakeSlide] = useState(0);
@@ -177,8 +237,84 @@ export const ChoreoDock: React.FC = () => {
       selectedPerformerIds.length > 0 && selectedPerformerIds.length < performers.length;
     const updates = computeFormationPreset(id, targetPerformers, venue, {
       inPlace: isSubset && formInPlace,
+      clusterByInstrument: groupByInstrument,
+      sortStyle,
+      instMap,
     });
-    previewFormation(updates, `${label} Formation`);
+    previewFormation(
+      updates,
+      `${label}${groupByInstrument ? ' (Grouped by Sound)' : ' Formation'}`
+    );
+  };
+
+  const handleSoundLayout = (presetId: SoundLayoutPresetId, label: string) => {
+    setIsPlayingSnake(false);
+    setSnakePath([]);
+    const updates = computeSoundLayoutPreset(presetId, targetPerformers, instMap, venue);
+    if (updates.length === 0) return;
+    applyFormation(updates, `Sound Layout: ${label}`);
+    martsaGuard.notify({
+      tag: 'SOUND LAYOUT',
+      title: `Applied "${label}"`,
+      description: 'Same instruments clustered into balanced acoustic zones.',
+      tone: 'success',
+      actionLabel: 'Undo',
+      onAction: () => useBandStore.getState().undo(),
+    });
+  };
+
+  const handleClusterInPlace = () => {
+    const updates = clusterPerformersInPlace(targetPerformers, instMap, sortStyle);
+    if (updates.length === 0) return;
+    applyFormation(updates, `Clustered Same Instruments (${sortStyle})`);
+    martsaGuard.notify({
+      tag: 'CLUSTERED IN PLACE',
+      title: `Grouped ${updates.length} players by instrument`,
+      description: 'Kept every dot of your shape — only swapped who stands where!',
+      tone: 'success',
+      actionLabel: 'Undo',
+      onAction: () => useBandStore.getState().undo(),
+    });
+  };
+
+  const handleApplyCustomZones = () => {
+    const updates = computeCustomSoundZones(
+      targetPerformers,
+      instMap,
+      zoneAssignments,
+      zoneSpacing,
+      venue
+    );
+    if (updates.length === 0) return;
+    applyFormation(updates, 'Custom Field Sound Zones');
+    martsaGuard.notify({
+      tag: 'SOUND ZONES APPLIED',
+      title: `Placed ${updates.length} players into custom zones`,
+      tone: 'success',
+      actionLabel: 'Undo',
+      onAction: () => useBandStore.getState().undo(),
+    });
+  };
+
+  const handleSectionWave = (mode: SectionWaveMode, label: string) => {
+    const counts = activeSet?.counts || 16;
+    const timingMap = computeSectionWaveTiming(targetPerformers, instMap, mode, counts, venue);
+    const buckets = new Map<number, string[]>();
+    for (const [id, cfg] of timingMap.entries()) {
+      const sf = cfg.startFrac ?? 0;
+      const list = buckets.get(sf) ?? [];
+      list.push(id);
+      buckets.set(sf, list);
+    }
+    for (const [startFrac, ids] of buckets.entries()) {
+      setPerformersTiming(ids, { startFrac, endFrac: 1 });
+    }
+    martsaGuard.notify({
+      tag: 'SECTION WAVE',
+      title: `Applied "${label}" timing`,
+      description: 'Preview on 03 Timeline or 04 Player POV to watch sections enter in waves!',
+      tone: 'info',
+    });
   };
 
   const handleGroupRotate = (angleDeg: number) => {
@@ -432,6 +568,69 @@ export const ChoreoDock: React.FC = () => {
               </div>
             )}
 
+            {/* Group Same Instruments Switch (applies to all 14 shapes + Cluster In Place!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold">Group Same Instruments</span>
+                <button
+                  type="button"
+                  onClick={() => setGroupByInstrument((v) => !v)}
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: groupByInstrument ? '#10b981' : 'var(--bg-panel)',
+                    color: groupByInstrument ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  {groupByInstrument ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              {groupByInstrument && (
+                <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setSortStyle('front-to-back')}
+                    className="py-1 rounded-lg border cursor-pointer"
+                    style={{
+                      backgroundColor: sortStyle === 'front-to-back' ? 'var(--accent-color)' : 'var(--bg-panel)',
+                      borderColor: sortStyle === 'front-to-back' ? 'var(--accent-color)' : 'var(--border-color)',
+                      color: sortStyle === 'front-to-back' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Front → Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSortStyle('left-to-right')}
+                    className="py-1 rounded-lg border cursor-pointer"
+                    style={{
+                      backgroundColor: sortStyle === 'left-to-right' ? 'var(--accent-color)' : 'var(--bg-panel)',
+                      borderColor: sortStyle === 'left-to-right' ? 'var(--accent-color)' : 'var(--border-color)',
+                      color: sortStyle === 'left-to-right' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Left → Right
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleClusterInPlace}
+                disabled={targetPerformers.length < 2}
+                title="Keep your current formation's exact dots — just swap players so same instruments stand together!"
+                className="btn-tactile w-full py-1.5 px-2.5 rounded-xl border text-[11px] font-extrabold cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Cluster Same Instruments Here
+              </button>
+            </div>
+
             <div className="grid grid-cols-2 gap-1.5">
               {PRESET_CARDS.map((p) => (
                 <button
@@ -449,6 +648,47 @@ export const ChoreoDock: React.FC = () => {
                   <span className="text-[11px] font-bold truncate">{p.label}</span>
                 </button>
               ))}
+            </div>
+
+            {/* 8 Ready-Made Band Sound Layouts (1-Click Acoustic Staging!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Band Sound Layouts (8)
+                </span>
+                <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  1-Click
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SOUND_LAYOUT_PRESETS.map((sl) => (
+                  <button
+                    key={sl.id}
+                    type="button"
+                    onClick={() => handleSoundLayout(sl.id, sl.label)}
+                    title={sl.shortHint}
+                    className="btn-tactile px-2 py-1.5 rounded-xl border text-left cursor-pointer hover:border-emerald-500 transition-colors"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-color)',
+                    }}
+                  >
+                    <div className="text-[10.5px] font-extrabold truncate">{sl.label}</div>
+                    <div
+                      className="text-[9px] truncate mt-0.5"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {sl.shortHint}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Spell Text / School Initials */}
@@ -989,9 +1229,352 @@ export const ChoreoDock: React.FC = () => {
           </div>
         )}
 
-        {/* === TAB 4: SMART ROW/COL SELECT, TRANSFORM, MANEUVERS & FACING === */}
+        {/* === TAB 4: GATHER BUILDER, ZONE MAPPER, TRANSFORM, MANEUVERS & FACING === */}
         {tab === 'tools' && (
           <div className="space-y-3">
+            {/* Custom Gather Group Builder (Shape, Cols/Rows, Spacing, Shortest Path & 1-Click Spot!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: '#10b981',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  Gather Group ({selectedPerformerIds.length > 0 ? `${selectedPerformerIds.length} Sel` : 'Select Players'})
+                </span>
+                <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Shortest Path
+                </span>
+              </div>
+
+              {/* Gather Shape Selector */}
+              <div className="grid grid-cols-3 gap-1 text-[10px] font-bold">
+                {(
+                  [
+                    { id: 'block', label: 'Block' },
+                    { id: 'line', label: 'Line' },
+                    { id: 'arc', label: 'Arc' },
+                    { id: 'wedge', label: 'Wedge' },
+                    { id: 'circle', label: 'Circle' },
+                    { id: 'diamond', label: 'Diamond' },
+                  ] as Array<{ id: GatherShapeId; label: string }>
+                ).map((sh) => {
+                  const active = (gatherOptions.shape ?? 'block') === sh.id;
+                  return (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => setGatherOptions({ shape: sh.id })}
+                      className="py-1 rounded-lg border cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-panel)',
+                        borderColor: active ? 'var(--accent-color)' : 'var(--border-color)',
+                        color: active ? '#ffffff' : 'var(--text-primary)',
+                      }}
+                    >
+                      {sh.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Exact Columns & Rows Controls (for Block / Line / Arc / Wedge) */}
+              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                <label className="flex items-center justify-between gap-1 px-2 py-1 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <span className="font-bold" style={{ color: 'var(--text-secondary)' }}>Cols</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={24}
+                    value={gatherOptions.columns ?? 0}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(24, Number(e.target.value) || 0));
+                      setGatherOptions({ columns: v, rows: v > 0 ? 0 : gatherOptions.rows });
+                    }}
+                    title="0 = Auto balanced columns"
+                    className="w-10 text-right font-mono-meta font-extrabold bg-transparent outline-none"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-1 px-2 py-1 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <span className="font-bold" style={{ color: 'var(--text-secondary)' }}>Rows</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={gatherOptions.rows ?? 0}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(16, Number(e.target.value) || 0));
+                      setGatherOptions({ rows: v, columns: v > 0 ? 0 : gatherOptions.columns });
+                    }}
+                    title="0 = Auto balanced rows"
+                    className="w-10 text-right font-mono-meta font-extrabold bg-transparent outline-none"
+                  />
+                </label>
+              </div>
+
+              {/* Spacing Slider */}
+              <label className="block text-[10px]">
+                <div className="flex justify-between font-semibold mb-0.5">
+                  <span style={{ color: 'var(--text-secondary)' }}>Spacing</span>
+                  <span className="font-mono-meta">{(gatherOptions.spacing ?? 3).toFixed(1)} {venue.unitLabel}</span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={6}
+                  step={0.5}
+                  value={gatherOptions.spacing ?? 3}
+                  onChange={(e) => setGatherOptions({ spacing: Number(e.target.value) })}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </label>
+
+              {/* Travel Path & Instrument Grouping Toggles */}
+              <div className="space-y-1 text-[10px] font-semibold">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span>Shortest Path (Zero Crossings)</span>
+                  <input
+                    type="checkbox"
+                    checked={gatherOptions.shortestPath !== false}
+                    onChange={(e) => setGatherOptions({ shortestPath: e.target.checked })}
+                    className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span>Keep Same Instruments Together</span>
+                  <input
+                    type="checkbox"
+                    checked={gatherOptions.keepInstrumentsTogether !== false}
+                    onChange={(e) => setGatherOptions({ keepInstrumentsTogether: e.target.checked })}
+                    className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              {/* Travel Movement Style */}
+              <div className="grid grid-cols-4 gap-1 text-[9.5px] font-bold">
+                {(
+                  [
+                    { id: 'straight', label: 'Straight' },
+                    { id: 'systematic', label: '90°' },
+                    { id: 'arc', label: 'Arc' },
+                    { id: 'ripple', label: 'Ripple' },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setGatherMoveStyle(st.id)}
+                    className="py-1 rounded-md border cursor-pointer"
+                    style={{
+                      backgroundColor: gatherMoveStyle === st.id ? '#0284c7' : 'var(--bg-panel)',
+                      borderColor: gatherMoveStyle === st.id ? '#0284c7' : 'var(--border-color)',
+                      color: gatherMoveStyle === st.id ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* 1-Click Gather Destinations */}
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                {(
+                  [
+                    { id: 'back', label: '↑ Back' },
+                    { id: 'center', label: '◎ Center' },
+                    { id: 'front', label: '↓ Front' },
+                    { id: 'left', label: '← Left' },
+                    { id: 'right', label: '→ Right' },
+                  ] as const
+                ).map((spot) => (
+                  <button
+                    key={spot.id}
+                    type="button"
+                    disabled={selectedPerformerIds.length === 0}
+                    onClick={() => gatherSelectedAt(spot.id)}
+                    className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35 hover:border-emerald-500"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    {spot.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={selectedPerformerIds.length === 0}
+                  onClick={() => setIsPickingGatherSpot(!isPickingGatherSpot)}
+                  className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer disabled:opacity-35"
+                  style={{
+                    backgroundColor: isPickingGatherSpot ? '#10b981' : 'var(--accent-color)',
+                    borderColor: isPickingGatherSpot ? '#059669' : 'var(--accent-color)',
+                    color: '#ffffff',
+                  }}
+                >
+                  {isPickingGatherSpot ? 'Cancel' : '📍 Pick'}
+                </button>
+              </div>
+            </div>
+
+            {/* Whiteboard Field Sound Zone Mapper (Pick Where Each Instrument Group Goes!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Pick Where Each Group Goes
+                </span>
+                <div className="flex items-center gap-0.5 text-[9px] font-bold">
+                  {(['tight', 'normal', 'wide'] as const).map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setZoneSpacing(sp)}
+                      className="px-1.5 py-0.5 rounded capitalize cursor-pointer"
+                      style={{
+                        backgroundColor: zoneSpacing === sp ? 'var(--accent-color)' : 'transparent',
+                        color: zoneSpacing === sp ? '#ffffff' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {sp}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {SOUND_FAMILIES.filter((f) => familyCounts[f.id] > 0).map((fam) => {
+                  const cfg = zoneAssignments[fam.id];
+                  return (
+                    <div
+                      key={fam.id}
+                      className="p-1.5 rounded-xl border flex items-center justify-between gap-1.5 text-[10px]"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: fam.color }}
+                        />
+                        <span className="font-extrabold truncate">
+                          {fam.shortLabel} ({familyCounts[fam.id]})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <select
+                          value={cfg.zone}
+                          onChange={(e) =>
+                            setZoneAssignments((prev) => ({
+                              ...prev,
+                              [fam.id]: { ...prev[fam.id], zone: e.target.value as FieldZoneId },
+                            }))
+                          }
+                          title={`Field zone for ${fam.shortLabel}`}
+                          className="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-transparent outline-none cursor-pointer"
+                          style={{ borderColor: 'var(--border-color)' }}
+                        >
+                          {(Object.keys(FIELD_ZONE_LABELS) as FieldZoneId[]).map((z) => (
+                            <option
+                              key={z}
+                              value={z}
+                              style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                            >
+                              {FIELD_ZONE_LABELS[z]}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={cfg.subShape}
+                          onChange={(e) =>
+                            setZoneAssignments((prev) => ({
+                              ...prev,
+                              [fam.id]: { ...prev[fam.id], subShape: e.target.value as ZoneSubShape },
+                            }))
+                          }
+                          title={`Mini-shape for ${fam.shortLabel}`}
+                          className="px-1 py-0.5 rounded border text-[10px] font-semibold bg-transparent outline-none cursor-pointer"
+                          style={{ borderColor: 'var(--border-color)' }}
+                        >
+                          {(['block', 'arc', 'line', 'wedge'] as const).map((sh) => (
+                            <option
+                              key={sh}
+                              value={sh}
+                              style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                            >
+                              {sh[0].toUpperCase() + sh.slice(1)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleApplyCustomZones}
+                disabled={targetPerformers.length === 0}
+                className="btn-tactile w-full py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: 'var(--accent-color)', color: '#ffffff' }}
+              >
+                Apply Group Zones
+              </button>
+            </div>
+
+            {/* Wave by Section Choreography Timing */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-1.5"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div
+                className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Wave Move by Section
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-[10px] font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => handleSectionWave('melody-first', 'Melody → Harmony → Bass')}
+                  title="Lead melody moves first, followed by harmony, bass, and guard in waves"
+                  className="btn-tactile py-1.5 px-1 rounded-lg border cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  Melody 1st
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSectionWave('drums-first', 'Drums → Brass → Winds')}
+                  title="Percussion moves first, driving Brass and Woodwinds behind them"
+                  className="btn-tactile py-1.5 px-1 rounded-lg border cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  Drums 1st
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSectionWave('center-out', 'Center 50 → Outward')}
+                  title="Center 50-yard sections move first, outer wings follow"
+                  className="btn-tactile py-1.5 px-1 rounded-lg border cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  Center Out
+                </button>
+              </div>
+            </div>
+
             {/* Group Transform Box: Rotate, Interval Spacing & Flip */}
             <div
               className="p-2.5 rounded-2xl border space-y-2"

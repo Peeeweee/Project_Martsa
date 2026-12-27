@@ -10,6 +10,7 @@ import {
   pullSnakeChain,
   snapPositionsToLines,
 } from '../utils/formations';
+import { gatherPerformersAtSpot, type GatherOptions } from '../utils/acousticStaging';
 import { buildTenMinuteExampleShow } from '../data/exampleShows';
 import {
   clearSharedShowAudio,
@@ -17,6 +18,7 @@ import {
   loadPersisRehearsalTrack,
   restoreDrillAudioConfig,
 } from '../utils/showAudio';
+import { martsaGuard } from '../utils/martsaGuard';
 import { autoSolveCrossingsBetweenSets } from '../utils/transitions';
 import type { SharedShowPayload } from '../utils/shareDrill';
 import type {
@@ -36,6 +38,7 @@ import type {
   SchoolColors,
   SectionCategory,
   StudioStep,
+  TransitionStyle,
   UIThemeId,
   UniformColors,
   VenueConfig,
@@ -251,6 +254,15 @@ interface BandState {
   startFollowTrail: (ids: string[]) => void;
   startFollowTrailByMode: (mode: 'row' | 'col') => number;
   straightenSelectedLine: (axis: 'row' | 'col' | 'auto', customIds?: string[]) => number;
+  isPickingGatherSpot: boolean;
+  setIsPickingGatherSpot: (picking: boolean) => void;
+  gatherOptions: GatherOptions;
+  gatherMoveStyle: TransitionStyle;
+  setGatherOptions: (patch: Partial<GatherOptions>) => void;
+  setGatherMoveStyle: (style: TransitionStyle) => void;
+  gatherSelectedAt: (
+    spot: 'front' | 'back' | 'left' | 'right' | 'center' | { x: number; y: number }
+  ) => number;
   advanceFollowTrailHead: (x: number, y: number) => void;
   reverseFollowTrail: () => void;
   finishFollowTrail: (breakOutToNextSet?: boolean) => void;
@@ -493,6 +505,20 @@ export const useBandStore = create<BandState>()(
       followTrailIds: [],
       followTrailStartPoints: [],
       followTrailDrawnPath: [],
+      isPickingGatherSpot: false,
+      setIsPickingGatherSpot: (isPickingGatherSpot) => set({ isPickingGatherSpot }),
+      gatherOptions: {
+        shape: 'block',
+        columns: 0,
+        rows: 0,
+        spacing: 3.0,
+        shortestPath: true,
+        keepInstrumentsTogether: true,
+      },
+      gatherMoveStyle: 'straight',
+      setGatherOptions: (patch) =>
+        set((state) => ({ gatherOptions: { ...state.gatherOptions, ...patch } })),
+      setGatherMoveStyle: (gatherMoveStyle) => set({ gatherMoveStyle }),
       lastChoreoLabel: null,
       transitionTick: 0,
       pendingFormation: null,
@@ -768,6 +794,7 @@ export const useBandStore = create<BandState>()(
 
       archiveDrill: (drillId) => {
         const s = get();
+        const target = s.savedDrills.find((d) => d.id === drillId);
         if (drillId === s.activeDrillId) {
           s.saveCurrentDrillToLibrary(false);
         }
@@ -776,6 +803,14 @@ export const useBandStore = create<BandState>()(
             d.id === drillId ? { ...d, archived: true, updatedAt: Date.now() } : d
           ),
         }));
+        martsaGuard.notify({
+          tag: 'DRILL ARCHIVED',
+          title: `Archived "${target?.name ?? 'Band Drill'}"`,
+          description: 'Moved safely to Archived Drills — restore anytime.',
+          tone: 'warning',
+          actionLabel: 'Restore',
+          onAction: () => get().restoreDrill(drillId),
+        });
         if (drillId === get().activeDrillId) {
           const nextActive = get().savedDrills.find((d) => !d.archived && d.id !== drillId);
           if (nextActive) {
@@ -785,18 +820,30 @@ export const useBandStore = create<BandState>()(
       },
 
       restoreDrill: (drillId) => {
+        const target = get().savedDrills.find((d) => d.id === drillId);
         set((state) => ({
           savedDrills: state.savedDrills.map((d) =>
             d.id === drillId ? { ...d, archived: false, updatedAt: Date.now() } : d
           ),
         }));
+        martsaGuard.notify({
+          tag: 'DRILL RESTORED',
+          title: `Restored "${target?.name ?? 'Band Drill'}"`,
+          tone: 'success',
+        });
       },
 
       deleteDrillPermanently: (drillId) => {
+        const target = get().savedDrills.find((d) => d.id === drillId);
         const wasActive = drillId === get().activeDrillId;
         set((state) => ({
           savedDrills: state.savedDrills.filter((d) => d.id !== drillId),
         }));
+        martsaGuard.notify({
+          tag: 'DRILL DELETED',
+          title: `Deleted "${target?.name ?? 'Band Drill'}"`,
+          tone: 'danger',
+        });
         if (wasActive) {
           const nextActive = get().savedDrills.find((d) => !d.archived);
           if (nextActive) {
@@ -2476,6 +2523,67 @@ export const useBandStore = create<BandState>()(
         }
       },
 
+      gatherSelectedAt: (spot) => {
+        const { performers, selectedPerformerIds, venue } = get();
+        const selected = selectedPerformerIds
+          .map((id) => performers.find((p) => p.id === id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (selected.length === 0) return 0;
+
+        let tx = venue.width / 2;
+        let ty = venue.height / 2;
+        let label = 'Chosen Spot';
+        if (typeof spot === 'string') {
+          if (spot === 'front') {
+            tx = venue.width * 0.5;
+            ty = venue.height * 0.8;
+            label = 'Front';
+          } else if (spot === 'back') {
+            tx = venue.width * 0.5;
+            ty = venue.height * 0.2;
+            label = 'Back';
+          } else if (spot === 'left') {
+            tx = venue.width * 0.2;
+            ty = venue.height * 0.5;
+            label = 'Left Side';
+          } else if (spot === 'right') {
+            tx = venue.width * 0.8;
+            ty = venue.height * 0.5;
+            label = 'Right Side';
+          } else {
+            tx = venue.width * 0.5;
+            ty = venue.height * 0.5;
+            label = 'Center 50';
+          }
+        } else {
+          tx = spot.x;
+          ty = spot.y;
+        }
+
+        get().pushHistorySnapshot();
+        const { gatherOptions, gatherMoveStyle } = get();
+        const updates = gatherPerformersAtSpot(selected, tx, ty, venue, gatherOptions);
+        get().movePerformers(updates);
+        get().setPerformersMoveStyle(
+          updates.map((u) => u.id),
+          gatherMoveStyle
+        );
+        set((state) => ({
+          isPickingGatherSpot: false,
+          transitionTick: state.transitionTick + 1,
+          lastChoreoLabel: `Gathered ${updates.length} players (${gatherOptions.shape ?? 'block'}) at ${label}`,
+        }));
+        martsaGuard.notify({
+          tag: 'GROUP GATHERED',
+          title: `Gathered ${updates.length} players at ${label}`,
+          description: 'Shortest non-crossing travel paths applied — drag any one to move as a unit!',
+          tone: 'success',
+          actionLabel: 'Undo',
+          onAction: () => get().undo(),
+        });
+        return updates.length;
+      },
+
       straightenSelectedLine: (axis, customIds) => {
         const { performers, selectedPerformerIds, followTrailIds, venue } = get();
         const sourceIds = customIds && customIds.length >= 2 ? customIds : selectedPerformerIds;
@@ -2571,6 +2679,13 @@ export const useBandStore = create<BandState>()(
           transitionTick: state.transitionTick + 1,
           lastChoreoLabel: `Straightened ${targets.length} players (${axis === 'row' ? 'Row —' : axis === 'col' ? 'Col |' : 'Line ⟋'})`,
         }));
+        martsaGuard.notify({
+          tag: 'LINE STRAIGHTENED',
+          title: `Dressed ${targets.length} players (${axis === 'row' ? 'Horizontal Row' : axis === 'col' ? 'Vertical Column' : 'Straight Line'})`,
+          tone: 'info',
+          actionLabel: 'Undo',
+          onAction: () => get().undo(),
+        });
         return updates.length;
       },
 

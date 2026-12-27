@@ -15,6 +15,7 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { martsaGuard } from '../utils/martsaGuard';
 import { resizeImageToAvatar } from '../utils/avatar';
 
 /**
@@ -36,6 +37,9 @@ export const InspectorDrawer: React.FC = () => {
     setSelectedPerformers,
     setHoveredPreviewIds,
     straightenSelectedLine,
+    gatherSelectedAt,
+    isPickingGatherSpot,
+    setIsPickingGatherSpot,
     clearSelection,
     setNodeDisplayMode,
   } = useBandStore();
@@ -562,6 +566,50 @@ export const InspectorDrawer: React.FC = () => {
                   Select Entire {lineAxis === 'row' ? 'Row' : 'Column'} ({lineMembers.length})
                 </button>
 
+                {/* 1-Click Gather Selected Together As One Solid Group! */}
+                {selectedPerformerIds.length >= 2 && (
+                  <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                    <div className="font-mono-meta text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      Gather Together As One ({selectedPerformerIds.length})
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'back', label: '↑ Back' },
+                          { id: 'center', label: '◎ Center' },
+                          { id: 'front', label: '↓ Front' },
+                          { id: 'left', label: '← Left' },
+                          { id: 'right', label: '→ Right' },
+                        ] as const
+                      ).map((spot) => (
+                        <button
+                          key={spot.id}
+                          type="button"
+                          onClick={() => gatherSelectedAt(spot.id)}
+                          title={`Gather all ${selectedPerformerIds.length} selected players into one neat block at the ${spot.label}`}
+                          className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer hover:border-emerald-500"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          {spot.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setIsPickingGatherSpot(!isPickingGatherSpot)}
+                        title="Click anywhere on the field to gather all selected players right at that spot!"
+                        className="btn-tactile py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer"
+                        style={{
+                          backgroundColor: isPickingGatherSpot ? '#10b981' : 'var(--bg-panel)',
+                          borderColor: isPickingGatherSpot ? '#059669' : 'var(--border-strong)',
+                          color: isPickingGatherSpot ? '#ffffff' : 'var(--text-primary)',
+                        }}
+                      >
+                        {isPickingGatherSpot ? 'Cancel' : '📍 Pick'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* 1-Click Dress / Straighten Line (Row, Col, or Diagonal!) */}
                 {selectedPerformerIds.length >= 2 && (
                   <div className="space-y-1">
@@ -650,7 +698,26 @@ export const InspectorDrawer: React.FC = () => {
                 {selectedProp.label}
               </span>
               <button
-                onClick={() => deleteProp(selectedProp.id)}
+                onClick={async () => {
+                  const ok = await martsaGuard.confirm({
+                    tag: 'DELETE PROP',
+                    title: `Delete "${selectedProp.label}"?`,
+                    description: 'Removes this 3D stage prop from the current formation.',
+                    impact: 'You can press Ctrl+Z to undo.',
+                    tone: 'danger',
+                    confirmLabel: 'Delete Prop',
+                  });
+                  if (!ok) return;
+                  const label = selectedProp.label;
+                  deleteProp(selectedProp.id);
+                  martsaGuard.notify({
+                    tag: 'PROP DELETED',
+                    title: `Removed "${label}"`,
+                    tone: 'danger',
+                    actionLabel: 'Undo',
+                    onAction: () => useBandStore.getState().undo(),
+                  });
+                }}
                 className="p-1.5 rounded-full hover:bg-red-500/15 text-red-500 cursor-pointer"
                 title="Delete prop"
               >

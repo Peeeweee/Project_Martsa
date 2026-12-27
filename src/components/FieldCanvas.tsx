@@ -22,6 +22,8 @@ import {
   Orbit,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { martsaGuard } from '../utils/martsaGuard';
+import { analyzeSoundBalance } from '../utils/acousticStaging';
 import { EmptyDrillCard } from './EmptyDrillCard';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
 import { DEFAULT_VENUES, FIELD_THEMES, VENUE_LABELS } from '../data/themes';
@@ -153,6 +155,9 @@ export const FieldCanvas: React.FC = () => {
     setSnakePath,
     pullSnakeHead,
     clearSnakeChain,
+    isPickingGatherSpot,
+    setIsPickingGatherSpot,
+    gatherSelectedAt,
     advanceFollowTrailHead,
     finishFollowTrail,
     cancelFollowTrail,
@@ -243,6 +248,7 @@ export const FieldCanvas: React.FC = () => {
   const [inspectedMarker, setInspectedMarker] = useState<InteractiveFieldMarker | null>(null);
   const [showHealthModal, setShowHealthModal] = useState(false);
   const [showStepHeatmap, setShowStepHeatmap] = useState(false);
+  const [showSoundCheck, setShowSoundCheck] = useState(false);
   const [soloSectionMode, setSoloSectionMode] = useState(false);
   const [stage3DMode, setStage3DMode] = useState(true);
   const [stageLightingMood, setStageLightingMood] = useState<LightingMood>('golden');
@@ -787,6 +793,43 @@ export const FieldCanvas: React.FC = () => {
         }
       }
 
+      // 5a-3. Optional Live "Sound Check" Acoustic Section Cluster Overlay
+      if (showSoundCheck && framePerformers.length > 0) {
+        const report = analyzeSoundBalance(framePerformers, instMap, venue);
+        ctx.save();
+        for (const cl of report.clusters) {
+          const center = projectPoint(cl.cx, cl.cy, vp);
+          const edgeX = projectPoint(cl.cx + cl.radius, cl.cy, vp);
+          const edgeY = projectPoint(cl.cx, cl.cy + cl.radius * 0.72, vp);
+          const rx = Math.max(22, Math.abs(edgeX.sx - center.sx));
+          const ry = Math.max(14, Math.abs(edgeY.sy - center.sy));
+
+          ctx.fillStyle = `${cl.color}1c`;
+          ctx.strokeStyle = cl.isTight ? cl.color : '#f59e0b';
+          ctx.lineWidth = cl.isTight ? 1.8 : 2.2;
+          ctx.setLineDash(cl.isTight ? [] : [5, 4]);
+          ctx.beginPath();
+          ctx.ellipse(center.sx, center.sy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Crisp section badge centered above the cluster
+          ctx.setLineDash([]);
+          const tag = `${cl.label.toUpperCase()} (${cl.count})`;
+          ctx.font = '800 9.5px "JetBrains Mono", ui-monospace, monospace';
+          const tw = ctx.measureText(tag).width + 12;
+          ctx.fillStyle = 'rgba(11, 15, 23, 0.84)';
+          ctx.beginPath();
+          ctx.roundRect(center.sx - tw / 2, center.sy - ry - 18, tw, 16, 6);
+          ctx.fill();
+          ctx.fillStyle = cl.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, center.sx, center.sy - ry - 10);
+        }
+        ctx.restore();
+      }
+
       // 5a-2. Live Step-Size Heatmap Overlay (Emerald = 8-to-5 easy, Amber = 6-to-5 brisk, Vermilion = Sprint!)
       if (showStepHeatmap && !isAnimating && !previewOverride && previousSet) {
         const prevMap = new Map(previousSet.performers.map((sp) => [sp.id, sp]));
@@ -1043,6 +1086,7 @@ export const FieldCanvas: React.FC = () => {
       showPropLinks,
       showGhostOnionSkin,
       showStepHeatmap,
+      showSoundCheck,
       soloSectionMode,
       activeQuickSection,
       stage3DMode,
@@ -1250,6 +1294,11 @@ export const FieldCanvas: React.FC = () => {
         origPositions: [],
       };
       setLiveSnakeDraft([{ x: fx, y: fy }]);
+      return;
+    }
+
+    if (isPickingGatherSpot && selectedPerformerIds.length > 0 && e.button === 0) {
+      gatherSelectedAt({ x: fx, y: fy });
       return;
     }
 
@@ -2282,8 +2331,58 @@ export const FieldCanvas: React.FC = () => {
             );
           })()}
 
+          {/* Optional Live Sound Balance Strip (when Sound Check toggle is ON!) */}
+          {showSoundCheck && performers.length > 0 && (() => {
+            const report = analyzeSoundBalance(performers, instMap, venue);
+            return (
+              <div
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3.5 py-1.5 rounded-xl border shadow-lg flex items-center gap-2.5 text-[11px] select-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span
+                  className="font-mono-meta text-[10px] font-extrabold px-2 py-0.5 rounded-md shrink-0"
+                  style={{
+                    backgroundColor: report.score >= 85 ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)',
+                    color: report.score >= 85 ? '#10b981' : '#d97706',
+                  }}
+                >
+                  SOUND {report.score}/100
+                </span>
+                <span className="font-semibold truncate">{report.tips[0]}</span>
+              </div>
+            );
+          })()}
+
           {/* Empty Drill Notice when no players are on the field yet */}
           {performers.length === 0 && <EmptyDrillCard context="stage" placement="floating" />}
+
+          {/* Active "Click Anywhere on Field to Gather Selected Group" Banner */}
+          {isPickingGatherSpot && selectedPerformerIds.length > 0 && (
+            <div
+              className="spring-pop absolute top-14 left-1/2 -translate-x-1/2 z-35 px-3.5 py-1.5 rounded-full border-2 shadow-xl flex items-center gap-2.5 text-xs font-bold select-none"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: '#10b981',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">
+                📍 Click ANY spot on the field to gather {selectedPerformerIds.length} players there as one group
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsPickingGatherSpot(false)}
+                className="px-2 py-0.5 rounded-full border text-[11px] font-bold text-rose-500 cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           {/* Active Follow Trail Floating Pill (when drawing an exact S-curve with the Leader!) */}
           {followTrailIds.length >= 2 && (
@@ -2608,9 +2707,22 @@ export const FieldCanvas: React.FC = () => {
                           <span className="opacity-75">{sq.performerIds.length}</span>
                         </button>
                         <button
-                          onClick={(e) => {
+                          onClick={async (e) => {
                             e.stopPropagation();
+                            const ok = await martsaGuard.confirm({
+                              tag: 'DELETE SQUAD',
+                              title: `Delete custom squad "${sq.name}"?`,
+                              description: `Removes the saved squad shortcut (${sq.performerIds.length} players stay on the field).`,
+                              tone: 'warning',
+                              confirmLabel: 'Delete Squad',
+                            });
+                            if (!ok) return;
                             deleteCustomSquad(sq.id);
+                            martsaGuard.notify({
+                              tag: 'SQUAD REMOVED',
+                              title: `Deleted squad "${sq.name}"`,
+                              tone: 'warning',
+                            });
                           }}
                           title={`Delete squad "${sq.name}"`}
                           className="pr-1.5 pl-0.5 py-1 opacity-60 hover:opacity-100 cursor-pointer"
@@ -2700,6 +2812,19 @@ export const FieldCanvas: React.FC = () => {
             >
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showStepHeatmap ? '#ffffff' : '#e5482b' }} />
               <span className="hidden sm:inline">Heatmap</span>
+            </button>
+
+            <button
+              onClick={() => setShowSoundCheck((v) => !v)}
+              title="Sound Check: shows acoustic cluster rings around each instrument family + live band sound tips!"
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: showSoundCheck ? '#10b981' : 'transparent',
+                color: showSoundCheck ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showSoundCheck ? '#ffffff' : '#10b981' }} />
+              <span className="hidden sm:inline">Sound</span>
             </button>
 
             <button

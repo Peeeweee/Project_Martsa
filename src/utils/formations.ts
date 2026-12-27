@@ -1,4 +1,8 @@
 import type { InstrumentDefinition, Performer, PropObject, VenueConfig } from '../types/band';
+import {
+  sortPerformersBySoundFamily,
+  type InstrumentSortStyle,
+} from './acousticStaging';
 
 export type FormationPresetId =
   | 'block'
@@ -54,12 +58,21 @@ function clampToVenue(x: number, y: number, venue: VenueConfig): Point2D {
  */
 export function computeFormationPreset(
   preset: FormationPresetId,
-  performers: Performer[],
+  rawPerformers: Performer[],
   venue: VenueConfig,
-  options?: { inPlace?: boolean }
+  options?: {
+    inPlace?: boolean;
+    clusterByInstrument?: boolean;
+    sortStyle?: InstrumentSortStyle;
+    instMap?: Map<string, InstrumentDefinition>;
+  }
 ): Array<{ id: string; x: number; y: number; facingAngle: number }> {
-  const n = performers.length;
+  const n = rawPerformers.length;
   if (n === 0) return [];
+  const performers =
+    options?.clusterByInstrument && options?.instMap
+      ? sortPerformersBySoundFamily(rawPerformers, options.instMap, options.sortStyle ?? 'front-to-back')
+      : rawPerformers;
 
   // Adapt playable center & footprint cleanly to each Venue's true dimensions & aspect ratio!
   const sideMargin = venue.type === 'football' ? 12 : Math.max(4, venue.width * 0.08);

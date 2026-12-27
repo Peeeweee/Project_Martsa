@@ -76,6 +76,9 @@ export const SelectionMovementBar: React.FC<Props> = ({
     venue,
     selectedPerformerIds,
     straightenSelectedLine,
+    gatherSelectedAt,
+    isPickingGatherSpot,
+    setIsPickingGatherSpot,
     setPerformersMoveStyle,
     setPerformersAction,
     setPerformersTiming,
@@ -198,6 +201,43 @@ export const SelectionMovementBar: React.FC<Props> = ({
           >
             ▶ Preview
           </button>
+        )}
+
+        {selectedList.length >= 2 && (
+          <div
+            className="flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            title="Gather scattered selected players into ONE neat block so you can drag them together"
+          >
+            <button
+              type="button"
+              onClick={() => setIsPickingGatherSpot(!isPickingGatherSpot)}
+              title="Click any spot on the field to gather all selected players there as one group!"
+              className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+              style={{
+                backgroundColor: isPickingGatherSpot ? '#10b981' : 'transparent',
+                color: isPickingGatherSpot ? '#ffffff' : '#10b981',
+              }}
+            >
+              {isPickingGatherSpot ? 'Click Field…' : '📍 Gather'}
+            </button>
+            <button
+              type="button"
+              onClick={() => gatherSelectedAt('back')}
+              title="Gather selected group at the Back"
+              className="hidden md:inline px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={() => gatherSelectedAt('front')}
+              title="Gather selected group at the Front"
+              className="hidden md:inline px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
+            >
+              Front
+            </button>
+          </div>
         )}
 
         {selectedList.length >= 2 && (
