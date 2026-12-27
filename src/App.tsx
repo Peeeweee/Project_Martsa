@@ -3,6 +3,7 @@ import { TopBar } from './components/TopBar';
 import { LandingPage } from './components/LandingPage';
 import { DrillSetupPage } from './components/DrillSetupPage';
 import { MartsaLoader } from './components/MartsaLoader';
+import { MartsaGuardHost } from './components/MartsaGuardHost';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import { YouTubeAudioHost } from './components/YouTubeAudioHost';
 import { useBandStore } from './store/useBandStore';
@@ -140,7 +141,8 @@ export function App() {
             setEntryScreen('studio');
           }}
         />
-        <YouTubeAudioHost />
+        <MartsaGuardHost />
+      <YouTubeAudioHost />
 
       <MartsaLoader
           visible={loaderState.visible}
@@ -165,7 +167,8 @@ export function App() {
             })
           }
         />
-        <YouTubeAudioHost />
+        <MartsaGuardHost />
+      <YouTubeAudioHost />
 
       <MartsaLoader
           visible={loaderState.visible}
@@ -228,6 +231,7 @@ export function App() {
         </StudioErrorBoundary>
       </main>
 
+      <MartsaGuardHost />
       <YouTubeAudioHost />
 
       <MartsaLoader

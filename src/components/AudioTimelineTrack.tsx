@@ -12,6 +12,8 @@ import {
   subscribeSharedShowAudio,
   toggleYouTubeVideoVisible,
 } from '../utils/showAudio';
+import { martsaGuard } from '../utils/martsaGuard';
+import { useBandStore } from '../store/useBandStore';
 
 interface AudioTimelineTrackProps {
   sets: DrillSet[];
@@ -55,16 +57,33 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
 
   if ((!audioSnap.audio && !audioSnap.youtubeVideoId) || !audioSnap.fileName) return null;
 
-  const handleLoadYouTubePrompt = () => {
-    const url = window.prompt(
-      'Paste any YouTube music URL (e.g. https://youtu.be/A1yzuGRnctc):',
-      audioSnap.youtubeUrl || 'https://youtu.be/A1yzuGRnctc'
-    );
+  const handleLoadYouTubePrompt = async () => {
+    const url = await martsaGuard.prompt({
+      tag: 'YOUTUBE AUDIO LINK',
+      title: 'Sync YouTube Track to This Drill',
+      description: 'Paste any youtube.com or youtu.be link to sync with your CapCut audio waveform.',
+      placeholder: 'https://youtu.be/...',
+      defaultValue: audioSnap.youtubeUrl || '',
+      tone: 'info',
+      confirmLabel: 'Load YouTube Link',
+    });
     if (!url) return;
     const ok = loadSharedYouTubeAudio(url, undefined, sets);
     if (!ok) {
-      window.alert('Could not read that YouTube link — please paste a valid youtube.com or youtu.be URL.');
+      martsaGuard.notify({
+        tag: 'INVALID LINK',
+        title: 'Could not read that YouTube URL',
+        description: 'Paste a valid youtube.com or youtu.be link.',
+        tone: 'danger',
+      });
+      return;
     }
+    useBandStore.getState().saveCurrentDrillToLibrary(false);
+    martsaGuard.notify({
+      tag: 'AUDIO LINKED',
+      title: 'YouTube track synced to this drill',
+      tone: 'success',
+    });
   };
 
   const safeTotal = Math.max(1, totalDuration);
@@ -261,7 +280,23 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
 
           <button
             type="button"
-            onClick={() => clearSharedShowAudio()}
+            onClick={async () => {
+              const ok = await martsaGuard.confirm({
+                tag: 'REMOVE AUDIO',
+                title: 'Remove music track from this drill?',
+                description: `Disconnects "${audioSnap.fileName}" from this drill's timeline.`,
+                tone: 'warning',
+                confirmLabel: 'Remove Music',
+              });
+              if (!ok) return;
+              clearSharedShowAudio();
+              useBandStore.getState().saveCurrentDrillToLibrary(false);
+              martsaGuard.notify({
+                tag: 'AUDIO REMOVED',
+                title: 'Cleared music from this drill',
+                tone: 'warning',
+              });
+            }}
             title="Remove music track"
             className="p-1 rounded-md border text-rose-500 hover:bg-rose-500/10 cursor-pointer"
             style={{ borderColor: 'var(--border-color)' }}

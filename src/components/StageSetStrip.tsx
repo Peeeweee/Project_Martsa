@@ -34,6 +34,7 @@ import {
 } from '../utils/showAudio';
 import { AudioTimelineTrack } from './AudioTimelineTrack';
 import { MusicStudioModal } from './MusicStudioModal';
+import { martsaGuard } from '../utils/martsaGuard';
 import type { DrillSet } from '../types/band';
 
 interface Props {
@@ -145,6 +146,12 @@ export const StageSetStrip: React.FC<Props> = ({
       notes: editModal.notes.trim(),
     });
     selectActiveSet(editModal.set.id);
+    martsaGuard.notify({
+      tag: 'SET UPDATED',
+      title: `Saved changes to "${cleanName}"`,
+      description: `${safeCounts} counts · ${safeBpm} BPM · Hold ${safeHold}s`,
+      tone: 'success',
+    });
     setEditModal(null);
   };
 
@@ -376,7 +383,14 @@ export const StageSetStrip: React.FC<Props> = ({
                       </button>
                     )}
                     <button
-                      onClick={() => duplicateSet(s.id)}
+                      onClick={() => {
+                        duplicateSet(s.id);
+                        martsaGuard.notify({
+                          tag: 'SET DUPLICATED',
+                          title: `Copied "${s.name}"`,
+                          tone: 'info',
+                        });
+                      }}
                       title={`Duplicate ${s.name}`}
                       className="p-0.5 rounded text-white/95 hover:bg-white/20 cursor-pointer"
                     >
@@ -386,7 +400,26 @@ export const StageSetStrip: React.FC<Props> = ({
                 )}
                 {!isOpening && (
                   <button
-                    onClick={() => deleteSet(s.id)}
+                    onClick={async () => {
+                      const ok = await martsaGuard.confirm({
+                        tag: 'DELETE SET',
+                        title: `Delete "${s.name}"?`,
+                        description:
+                          'This removes this Set and its formation snapshot from the show sequence.',
+                        impact: 'Tip: You can press Ctrl+Z or click Undo to restore it.',
+                        tone: 'danger',
+                        confirmLabel: 'Delete Set',
+                      });
+                      if (!ok) return;
+                      deleteSet(s.id);
+                      martsaGuard.notify({
+                        tag: 'SET DELETED',
+                        title: `Removed "${s.name}"`,
+                        tone: 'danger',
+                        actionLabel: 'Undo',
+                        onAction: () => useBandStore.getState().undo(),
+                      });
+                    }}
                     title={`Delete ${s.name}`}
                     className={`p-0.5 rounded-full cursor-pointer transition-colors ${
                       isActive
@@ -469,7 +502,24 @@ export const StageSetStrip: React.FC<Props> = ({
               {showAudioTrack ? 'Track ▴' : 'Track ▾'}
             </button>
             <button
-              onClick={() => clearSharedShowAudio()}
+              onClick={async () => {
+                const ok = await martsaGuard.confirm({
+                  tag: 'REMOVE AUDIO',
+                  title: 'Remove show music from this drill?',
+                  description: `Disconnects "${musicName}" from the current drill.`,
+                  impact: 'Other saved drills keep their own music untouched.',
+                  tone: 'warning',
+                  confirmLabel: 'Remove Music',
+                });
+                if (!ok) return;
+                clearSharedShowAudio();
+                useBandStore.getState().saveCurrentDrillToLibrary(false);
+                martsaGuard.notify({
+                  tag: 'AUDIO REMOVED',
+                  title: 'Cleared music from this drill',
+                  tone: 'warning',
+                });
+              }}
               title="Remove Music Track"
               className="p-0.5 rounded-full hover:bg-rose-500/20 text-rose-500 cursor-pointer"
             >

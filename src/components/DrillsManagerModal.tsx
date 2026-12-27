@@ -17,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { martsaGuard } from '../utils/martsaGuard';
 import { buildSharedShowPayload, type SharedShowPayload } from '../utils/shareDrill';
 import {
   decryptMartsaJson,
@@ -88,10 +89,17 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
       props,
       sets,
     });
-    const passphrase = window.prompt(
-      'Optional Security Lock: Enter a password to AES-256 encrypt this .martsa backup file (or leave blank for a standard backup):',
-      ''
-    );
+    const passphrase = await martsaGuard.prompt({
+      tag: 'EXPORT SECURITY LOCK',
+      title: 'Encrypt .martsa.json Backup (Optional)',
+      description:
+        'Enter a password to AES-256 encrypt this drill file, or leave blank for a standard unencrypted backup.',
+      placeholder: 'Leave blank for standard backup',
+      inputType: 'password',
+      allowEmpty: true,
+      tone: 'info',
+      confirmLabel: 'Export Backup',
+    });
     if (passphrase === null) return; // cancelled
 
     const rawJson = JSON.stringify(payload, null, 2);
@@ -119,10 +127,15 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
       try {
         let parsedRaw: unknown = JSON.parse(String(reader.result));
         if (isEncryptedMartsaEnvelope(parsedRaw)) {
-          const pw = window.prompt(
-            'This .martsa.json drill is password-protected. Enter the password to unlock it:',
-            ''
-          );
+          const pw = await martsaGuard.prompt({
+            tag: 'UNLOCK ENCRYPTED DRILL',
+            title: 'Password Required',
+            description: 'This .martsa.json drill is AES-256 password-protected. Enter the password to unlock it.',
+            placeholder: 'Enter drill password',
+            inputType: 'password',
+            tone: 'warning',
+            confirmLabel: 'Unlock & Import',
+          });
           if (!pw) {
             setStatusMsg('Import cancelled — password is required to unlock this encrypted drill.');
             return;

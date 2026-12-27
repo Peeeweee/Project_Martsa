@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
+import { martsaGuard } from '../utils/martsaGuard';
 import { SECTION_COLORS, SECTION_LABELS, STARTER_TEMPLATES } from '../data/instruments';
 import { TEN_MIN_SHOW_PRESETS } from '../data/exampleShows';
 import {
@@ -198,10 +199,15 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
       try {
         let parsedRaw: unknown = JSON.parse(String(reader.result));
         if (isEncryptedMartsaEnvelope(parsedRaw)) {
-          const pw = window.prompt(
-            'This .martsa.json drill is password-protected. Enter the password to unlock it:',
-            ''
-          );
+          const pw = await martsaGuard.prompt({
+            tag: 'UNLOCK ENCRYPTED DRILL',
+            title: 'Password Required',
+            description: 'This .martsa.json drill is AES-256 password-protected. Enter the password to unlock it.',
+            placeholder: 'Enter drill password',
+            inputType: 'password',
+            tone: 'warning',
+            confirmLabel: 'Unlock & Load',
+          });
           if (!pw) return;
           try {
             parsedRaw = JSON.parse(await decryptMartsaJson(parsedRaw, pw.trim()));

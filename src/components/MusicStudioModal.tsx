@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { DrillSet } from '../types/band';
 import { useBandStore } from '../store/useBandStore';
+import { martsaGuard } from '../utils/martsaGuard';
 import {
   clearSharedShowAudio,
   extractYouTubeVideoId,
@@ -418,10 +419,23 @@ export const MusicStudioModal: React.FC<MusicStudioModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    const ok = await martsaGuard.confirm({
+                      tag: 'REMOVE AUDIO',
+                      title: 'Remove active music track?',
+                      description: `Clears "${audioSnap.fileName}" from this drill only.`,
+                      tone: 'warning',
+                      confirmLabel: 'Remove Track',
+                    });
+                    if (!ok) return;
                     clearSharedShowAudio();
                     useBandStore.getState().saveCurrentDrillToLibrary(false);
                     setFeedback(null);
+                    martsaGuard.notify({
+                      tag: 'AUDIO REMOVED',
+                      title: 'Cleared music from this drill',
+                      tone: 'warning',
+                    });
                   }}
                   title="Remove active track"
                   className="p-1.5 rounded-lg border text-rose-500 hover:bg-rose-500/10 cursor-pointer"
