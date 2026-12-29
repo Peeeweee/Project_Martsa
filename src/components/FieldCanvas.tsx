@@ -159,6 +159,7 @@ export const FieldCanvas: React.FC = () => {
     setIsPickingGatherSpot,
     gatherSelectedAt,
     advanceFollowTrailHead,
+    reverseFollowTrail,
     finishFollowTrail,
     cancelFollowTrail,
     autoFillUnplacedPerformers,
@@ -191,6 +192,7 @@ export const FieldCanvas: React.FC = () => {
     x: number;
     y: number;
     targetIds: string[];
+    clickedId?: string;
   } | null>(null);
 
   // Live Set-to-Set Transition Preview state
@@ -199,6 +201,8 @@ export const FieldCanvas: React.FC = () => {
   const previewOverrideRef = useRef<{
     performers: Performer[];
     overlaps: Array<{ x: number; y: number; t: number }>;
+    hudLabel?: string;
+    progress?: number;
   } | null>(null);
 
   useEffect(() => {
@@ -741,6 +745,26 @@ export const FieldCanvas: React.FC = () => {
           ctx.textBaseline = 'middle';
           ctx.fillText(tag, lp.sx, lp.sy - 29.5);
         }
+        const tailP = framePerformers.find((p) => p.id === followTrailIds[followTrailIds.length - 1]);
+        if (tailP && tailP.id !== followTrailIds[0]) {
+          const tp = projectPoint(tailP.x, tailP.y, vp);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(tp.sx, tp.sy, 14, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.font = '800 9.5px "JetBrains Mono", ui-monospace, monospace';
+          const tailTag = 'TAIL';
+          const tw2 = ctx.measureText(tailTag).width + 10;
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.roundRect(tp.sx - tw2 / 2, tp.sy + 14, tw2, 15, 5);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tailTag, tp.sx, tp.sy + 21.5);
+        }
         ctx.restore();
       }
 
@@ -1058,6 +1082,34 @@ export const FieldCanvas: React.FC = () => {
         }
       }
 
+      // 8b. Timeline-style Live Preview HUD when playing "Preview Set X -> Set Y" on 02 Stage!
+      if (previewOverride?.hudLabel) {
+        ctx.save();
+        ctx.font = '800 11px "JetBrains Mono", ui-monospace, monospace';
+        const hudW = ctx.measureText(previewOverride.hudLabel).width + 32;
+        const hx = Math.max(14, (drawW - hudW) / 2);
+        const hy = 14;
+        ctx.fillStyle = 'rgba(11, 15, 23, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect(hx, hy, hudW, 28, 10);
+        ctx.fill();
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath();
+        ctx.arc(hx + 14, hy + 13, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(previewOverride.hudLabel, hx + 24, hy + 13);
+        // Smooth progress bar along bottom edge of HUD
+        const prog = Math.max(0, Math.min(1, previewOverride.progress ?? 0));
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(hx + 8, hy + 23, hudW - 16, 2.5);
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(hx + 8, hy + 23, (hudW - 16) * prog, 2.5);
+        ctx.restore();
+      }
+
       // 8. Box Selection Marquee
       if (marqueeRect) {
         const rx = Math.min(marqueeRect.x1, marqueeRect.x2);
@@ -1239,7 +1291,7 @@ export const FieldCanvas: React.FC = () => {
         ids = [hitP.id];
         setSelectedPerformers(ids);
       }
-      setContextMenu({ x: e.clientX, y: e.clientY, targetIds: ids });
+      setContextMenu({ x: e.clientX, y: e.clientY, targetIds: ids, clickedId: hitP.id });
     } else if (selectedPerformerIds.length > 0) {
       // Right-clicking anywhere on the turf while multiple players are selected opens Group Menu!
       setContextMenu({ x: e.clientX, y: e.clientY, targetIds: selectedPerformerIds });
@@ -1843,8 +1895,30 @@ export const FieldCanvas: React.FC = () => {
   };
 
   const handleAutoFixCollisions = () => {
-    const updates = resolveCollisions(performers, venue, 2.4);
-    applyFormation(updates, 'Auto-Fixed Spacing');
+    // Protect your untouched planned drill! Pin unselected / unmoved players so ONLY overlapping newcomers adjust.
+    let pinnedIds: Set<string> | undefined;
+    if (followTrailIds.length >= 2) {
+      const trailSet = new Set(followTrailIds);
+      pinnedIds = new Set(performers.filter((p) => !trailSet.has(p.id)).map((p) => p.id));
+    } else if (selectedPerformerIds.length > 0 && selectedPerformerIds.length < performers.length) {
+      const selSet = new Set(selectedPerformerIds);
+      pinnedIds = new Set(performers.filter((p) => !selSet.has(p.id)).map((p) => p.id));
+    } else if (!syncStatus.isOpening && syncStatus.movedIds.size > 0 && syncStatus.movedIds.size < performers.length) {
+      pinnedIds = new Set(performers.filter((p) => !syncStatus.movedIds.has(p.id)).map((p) => p.id));
+    }
+    const updates = resolveCollisions(performers, venue, 2.6, pinnedIds);
+    if (updates.length === 0) return;
+    applyFormation(updates, 'Auto-Fixed Spacing (Protected Planned Drill)');
+    martsaGuard.notify({
+      tag: 'SPACING FIXED',
+      title: `Adjusted ${updates.length} overlapping player${updates.length === 1 ? '' : 's'}`,
+      description: pinnedIds
+        ? 'Your untouched planned formation stayed 100% locked in place.'
+        : 'All performers now have clean 2.6-yd spacing.',
+      tone: 'success',
+      actionLabel: 'Undo',
+      onAction: () => useBandStore.getState().undo(),
+    });
   };
 
   const handleStopTransitionPreview = useCallback(() => {
@@ -1857,33 +1931,45 @@ export const FieldCanvas: React.FC = () => {
   const handlePreviewTransition = useCallback(
     (fromIdx: number, toIdx: number) => {
       if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
-      const setA = sets[fromIdx];
-      const setB = sets[toIdx];
+      const liveState = useBandStore.getState();
+      const setA = liveState.sets[fromIdx];
+      const setB = liveState.sets[toIdx];
       if (!setA || !setB) return;
 
+      const basePerfs = liveState.performers;
       const style = setB.transitionStyle;
-      const overlaps = detectMidTransitionOverlaps(performers, setA, setB, style);
+      const overlaps = detectMidTransitionOverlaps(basePerfs, setA, setB, style);
       setPreviewingPairIdx(fromIdx);
 
       const start = performance.now();
-      const durationMs = 2200;
+      const counts = Math.max(4, setB.counts || 16);
+      const bpm = setB.bpm || 120;
+      // Real timeline-tempo duration so Preview Set X -> Y marches smoothly at real show speed!
+      const durationMs = Math.max(1800, Math.min(12000, (setB.durationSeconds || (counts * 60) / bpm) * 1000));
 
       const loop = (now: number) => {
+        const elapsedSec = (now - start) / 1000;
         const t = Math.min(1, (now - start) / durationMs);
-        const frame = interpolatePerformersBetweenSets(performers, setA, setB, t, style);
-        previewOverrideRef.current = { performers: frame, overlaps };
-        drawFrame(1);
+        const frame = interpolatePerformersBetweenSets(basePerfs, setA, setB, t, style);
+        const curCt = Math.min(counts, Math.max(1, Math.floor(t * counts) + 1));
+        previewOverrideRef.current = {
+          performers: frame,
+          overlaps,
+          hudLabel: `${setA.name.replace(' · Opening', '')} → ${setB.name} · CT ${curCt}/${counts} · ${bpm} BPM`,
+          progress: t,
+        };
+        drawFrame(1, elapsedSec);
         if (t < 1) {
           previewRafRef.current = requestAnimationFrame(loop);
         } else {
           previewOverrideRef.current = null;
           setPreviewingPairIdx(null);
-          drawFrame(1);
+          drawFrame(1, 0);
         }
       };
       previewRafRef.current = requestAnimationFrame(loop);
     },
-    [sets, performers, drawFrame]
+    [drawFrame]
   );
 
   const resetCamera = () =>
@@ -1919,8 +2005,11 @@ export const FieldCanvas: React.FC = () => {
                 {performers.length} Performers
               </button>
               <button
-                onClick={() => setActiveStep('roster')}
-                title="Need to add new band members mid-drill? Jump to 01 Roster to add them, then drag or Auto-Fill them right into your formation!"
+                onClick={() => {
+                  if (sets[0]) useBandStore.getState().selectActiveSet(sets[0].id);
+                  setActiveStep('roster');
+                }}
+                title="Add new band members (strictly switches to Set 1 · Opening so you place or Auto-Fill them from the start!)"
                 className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer hover:border-[#E5482B] transition-colors"
                 style={{
                   backgroundColor: 'var(--bg-card)',
@@ -2317,10 +2406,24 @@ export const FieldCanvas: React.FC = () => {
                 <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                   ({unplaced.slice(0, 4).map((p) => p.code).join(', ')}{unplaced.length > 4 ? '…' : ''}) — Drag onto field or:
                 </span>
+                {activeSetIndex > 0 && sets[0] && (
+                  <button
+                    onClick={() => useBandStore.getState().selectActiveSet(sets[0].id)}
+                    title="Jump to Set 1 · Opening so you can place these new members from the start of the show"
+                    className="btn-tactile px-2.5 py-1 rounded-full border text-[11px] font-extrabold cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Go to Set 1
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     const count = autoFillUnplacedPerformers();
-                    if (count > 0) setCaptureToast(`Auto-filled ${count} new member${count === 1 ? '' : 's'} into formation!`);
+                    if (count > 0) setCaptureToast(`Auto-filled ${count} new member${count === 1 ? '' : 's'} into formation (synced from Set 1)!`);
                   }}
                   className="btn-tactile px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer"
                   style={{ backgroundColor: '#10b981', color: '#ffffff' }}
@@ -2395,8 +2498,16 @@ export const FieldCanvas: React.FC = () => {
               }}
             >
               <span className="text-cyan-500 font-extrabold">
-                Follow Trail ({followTrailIds.length}) — Drag cyan LEADER in an S-curve
+                Follow Trail ({followTrailIds.length}) — Drag cyan LEADER
               </span>
+              <button
+                onClick={() => reverseFollowTrail()}
+                title="Swap which end is the cyan LEADER and which end is the amber TAIL"
+                className="px-2 py-0.5 rounded-full border text-[11px] font-bold cursor-pointer hover:border-cyan-500"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                ⇄ Swap Leader/Tail
+              </button>
               <button
                 onClick={() => finishFollowTrail(false)}
                 className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer"
@@ -3175,6 +3286,7 @@ export const FieldCanvas: React.FC = () => {
           x={contextMenu.x}
           y={contextMenu.y}
           targetPerformers={performers.filter((p) => contextMenu.targetIds.includes(p.id))}
+          clickedPerformerId={contextMenu.clickedId}
           movedIds={syncStatus.movedIds}
           onClose={() => setContextMenu(null)}
         />

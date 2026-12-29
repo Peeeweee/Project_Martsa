@@ -43,6 +43,7 @@ import {
   transformPerformers,
   type BandFacingMode,
   type FormationPresetId,
+  type PassThroughZone,
   type RandomChoreoOptions,
   type SnakePresetId,
 } from '../utils/formations';
@@ -138,6 +139,8 @@ export const ChoreoDock: React.FC = () => {
     setSnakeWidth,
     startFollowTrail,
     startFollowTrailByMode,
+    applyFollowTrailCurve,
+    applySnakePassThrough,
     straightenSelectedLine,
     reverseFollowTrail,
     finishFollowTrail,
@@ -158,6 +161,8 @@ export const ChoreoDock: React.FC = () => {
     () => ({ ...DEFAULT_ZONE_ASSIGNMENTS })
   );
   const [zoneSpacing, setZoneSpacing] = useState<ZoneSpacingMode>('normal');
+  const [passZone, setPassZone] = useState<PassThroughZone>('center');
+  const [passReverse, setPassReverse] = useState(false);
 
   const instMap = useMemo(() => new Map(instruments.map((i) => [i.id, i])), [instruments]);
   const activeSet = useMemo(
@@ -368,8 +373,12 @@ export const ChoreoDock: React.FC = () => {
     setSnakeSlide(0);
     snakeSlideRef.current = 0;
     setIsDrawingSnake(false);
-    const updates = computeSnakeFormation(pts, targetPerformers, venue, 0);
-    previewFormation(updates, `Snake: ${label}`);
+    // Connect everyone directly into Follow Trail along this exact curve!
+    applyFollowTrailCurve(
+      targetPerformers.map((p) => p.id),
+      pts,
+      label
+    );
   };
 
   const handleReverseSnake = () => {
@@ -1095,6 +1104,81 @@ export const ChoreoDock: React.FC = () => {
                     }}
                   >
                     {sp.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. SNAKE PASS-THROUGH TUNNEL (March THROUGH a placed Snake Curve in any zone!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span
+                  className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400"
+                >
+                  Snake Pass-Through
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPassReverse((r) => !r)}
+                  title="Swap Entry and Exit direction of the snake tunnel"
+                  className="px-1.5 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: passReverse ? 'var(--accent-color)' : 'var(--bg-panel)',
+                    borderColor: 'var(--border-color)',
+                    color: passReverse ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  ⇄ {passReverse ? 'Reversed' : 'Normal'}
+                </button>
+              </div>
+              <p className="text-[10.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                Place a snake curve in a zone — players stream right THROUGH the curve like a ribbon:
+              </p>
+              <div className="grid grid-cols-5 gap-1 text-[9.5px] font-bold">
+                {(['center', 'front', 'back', 'left', 'right'] as PassThroughZone[]).map((z) => (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => setPassZone(z)}
+                    className="py-1 rounded-md border capitalize cursor-pointer"
+                    style={{
+                      backgroundColor: passZone === z ? 'var(--accent-color)' : 'var(--bg-panel)',
+                      borderColor: passZone === z ? 'var(--accent-color)' : 'var(--border-color)',
+                      color: passZone === z ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {z}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SNAKE_PRESETS.map((sp) => (
+                  <button
+                    key={`pass_${sp.id}`}
+                    type="button"
+                    disabled={targetPerformers.length < 2}
+                    onClick={() =>
+                      applySnakePassThrough(
+                        targetPerformers.map((p) => p.id),
+                        sp.id,
+                        passZone,
+                        sp.label,
+                        passReverse
+                      )
+                    }
+                    className="btn-tactile py-1.5 px-2 rounded-xl border text-[10.5px] font-bold cursor-pointer disabled:opacity-35 hover:border-amber-500"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    {sp.label} Pass
                   </button>
                 ))}
               </div>

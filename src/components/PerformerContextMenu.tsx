@@ -17,6 +17,8 @@ interface Props {
   x: number;
   y: number;
   targetPerformers: Performer[];
+  /** Specific performer directly under the right-click cursor (used for Set as Head / Tail) */
+  clickedPerformerId?: string;
   movedIds: Set<string>;
   onClose: () => void;
 }
@@ -48,6 +50,7 @@ export const PerformerContextMenu: React.FC<Props> = ({
   x,
   y,
   targetPerformers,
+  clickedPerformerId,
   movedIds,
   onClose,
 }) => {
@@ -55,6 +58,10 @@ export const PerformerContextMenu: React.FC<Props> = ({
     instruments,
     performers,
     venue,
+    followTrailIds,
+    setFollowTrailHead,
+    setFollowTrailTail,
+    finishFollowTrail,
     setPerformersAction,
     setPerformersMoveStyle,
     resetPerformersToLastSet,
@@ -168,6 +175,58 @@ export const PerformerContextMenu: React.FC<Props> = ({
         </div>
 
         <div className="p-3 space-y-2.5 max-h-[345px] overflow-y-auto">
+          {/* 0. Direct Right-Click Snake / Follow Trail HEAD & TAIL Selector! */}
+          {(() => {
+            const focusPerf =
+              (clickedPerformerId ? performers.find((p) => p.id === clickedPerformerId) : null) ??
+              single;
+            if (!focusPerf || focusPerf.isStationary) return null;
+            return (
+              <div
+                className="p-2 rounded-xl border space-y-1.5"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: '#06b6d4' }}
+              >
+                <div className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                  Snake / Follow Trail ({focusPerf.name || focusPerf.code})
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowTrailHead(focusPerf.id);
+                      onClose();
+                    }}
+                    className="btn-tactile py-1 px-2 rounded-lg border text-[10px] font-extrabold cursor-pointer bg-cyan-600 text-white border-cyan-700"
+                  >
+                    Set as HEAD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowTrailTail(focusPerf.id);
+                      onClose();
+                    }}
+                    className="btn-tactile py-1 px-2 rounded-lg border text-[10px] font-extrabold cursor-pointer bg-amber-500 text-black border-amber-600"
+                  >
+                    Set as TAIL
+                  </button>
+                </div>
+                {followTrailIds.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      finishFollowTrail(true);
+                      onClose();
+                    }}
+                    className="btn-tactile w-full py-1 px-2 rounded-lg text-[10px] font-extrabold cursor-pointer bg-emerald-600 text-white"
+                  >
+                    🔓 Stop Trail &amp; Next Formation (Next Set)
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {/* 1. Action / Cue */}
           <div className="space-y-1.5">
             <div className="flex items-center gap-1 font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>

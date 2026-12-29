@@ -204,73 +204,19 @@ export const SelectionMovementBar: React.FC<Props> = ({
         )}
 
         {selectedList.length >= 2 && (
-          <div
-            className="flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-            title="Gather scattered selected players into ONE neat block so you can drag them together"
+          <button
+            type="button"
+            onClick={() => setIsPickingGatherSpot(!isPickingGatherSpot)}
+            title="Click any spot on the field to gather all selected players there as one group!"
+            className="px-2 py-0.5 rounded-full border text-[10px] font-extrabold cursor-pointer transition-colors shrink-0"
+            style={{
+              backgroundColor: isPickingGatherSpot ? '#10b981' : 'var(--bg-card)',
+              borderColor: isPickingGatherSpot ? '#059669' : 'var(--border-color)',
+              color: isPickingGatherSpot ? '#ffffff' : '#10b981',
+            }}
           >
-            <button
-              type="button"
-              onClick={() => setIsPickingGatherSpot(!isPickingGatherSpot)}
-              title="Click any spot on the field to gather all selected players there as one group!"
-              className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
-              style={{
-                backgroundColor: isPickingGatherSpot ? '#10b981' : 'transparent',
-                color: isPickingGatherSpot ? '#ffffff' : '#10b981',
-              }}
-            >
-              {isPickingGatherSpot ? 'Click Field…' : '📍 Gather'}
-            </button>
-            <button
-              type="button"
-              onClick={() => gatherSelectedAt('back')}
-              title="Gather selected group at the Back"
-              className="hidden md:inline px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={() => gatherSelectedAt('front')}
-              title="Gather selected group at the Front"
-              className="hidden md:inline px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
-            >
-              Front
-            </button>
-          </div>
-        )}
-
-        {selectedList.length >= 2 && (
-          <div
-            className="flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-            title="Straighten selected players into an even Row, Column, or Line"
-          >
-            <button
-              type="button"
-              onClick={() => straightenSelectedLine('row')}
-              title="Straighten into a clean Horizontal Row"
-              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
-            >
-              — Row
-            </button>
-            <button
-              type="button"
-              onClick={() => straightenSelectedLine('col')}
-              title="Straighten into a clean Vertical Column"
-              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
-            >
-              | Col
-            </button>
-            <button
-              type="button"
-              onClick={() => straightenSelectedLine('auto')}
-              title="Straighten evenly along a Diagonal / Straight Line"
-              className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
-            >
-              ⟋ Line
-            </button>
-          </div>
+            {isPickingGatherSpot ? 'Click Field…' : '📍 Gather'}
+          </button>
         )}
 
         <button
@@ -295,7 +241,7 @@ export const SelectionMovementBar: React.FC<Props> = ({
 
   return (
     <div
-      className="glass-panel spring-pop absolute bottom-16 left-1/2 -translate-x-1/2 z-30 max-w-[94%] rounded-2xl px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 select-none"
+      className="glass-panel spring-pop absolute bottom-16 left-1/2 -translate-x-1/2 z-30 max-w-[min(94%,740px)] rounded-2xl px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 select-none"
       style={{
         color: 'var(--text-primary)',
       }}
@@ -308,6 +254,49 @@ export const SelectionMovementBar: React.FC<Props> = ({
       >
         Compact ▾
       </button>
+      {selectedList.length >= 2 && (
+        <div
+          className="flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+        >
+          <button
+            type="button"
+            onClick={() => gatherSelectedAt('back')}
+            className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
+          >
+            Gather Back
+          </button>
+          <button
+            type="button"
+            onClick={() => gatherSelectedAt('front')}
+            className="px-1.5 py-0.5 rounded-full hover:bg-emerald-500/20 cursor-pointer"
+          >
+            Front
+          </button>
+          <span className="w-px h-3 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+          <button
+            type="button"
+            onClick={() => straightenSelectedLine('row')}
+            className="px-1.5 py-0.5 rounded-full hover:bg-sky-500/20 cursor-pointer"
+          >
+            — Row
+          </button>
+          <button
+            type="button"
+            onClick={() => straightenSelectedLine('col')}
+            className="px-1.5 py-0.5 rounded-full hover:bg-sky-500/20 cursor-pointer"
+          >
+            | Col
+          </button>
+          <button
+            type="button"
+            onClick={() => straightenSelectedLine('auto')}
+            className="px-1.5 py-0.5 rounded-full hover:bg-sky-500/20 cursor-pointer"
+          >
+            ⟋ Line
+          </button>
+        </div>
+      )}
       {/* Count Badge */}
       <div className="flex items-center gap-1.5 pr-1">
         <span
