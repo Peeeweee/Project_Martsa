@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Music, Flag, Scissors, Upload, X, RotateCcw, PlayCircle, Tv } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Music, Flag, Scissors, Upload, X, RotateCcw, PlayCircle, Tv, Sparkles, Trash2 } from 'lucide-react';
 import type { DrillSet } from '../types/band';
 import {
   addSharedBeatMarker,
+  clearSharedBeatMarkers,
   clearSharedShowAudio,
   formatAudioClock,
   getSharedShowAudio,
@@ -48,6 +49,12 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [draggingSetIdx, setDraggingSetIdx] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [beatFlash, setBeatFlash] = useState<string | null>(null);
+  const currentTimeRef = useRef(currentTime);
+
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+  }, [currentTime]);
 
   useEffect(() => {
     const sync = () => setAudioSnap({ ...getSharedShowAudio() });
@@ -55,7 +62,38 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
     return subscribeSharedShowAudio(sync);
   }, []);
 
-  if ((!audioSnap.audio && !audioSnap.youtubeVideoId) || !audioSnap.fileName) return null;
+  const hasAudioLoaded = Boolean((audioSnap.audio || audioSnap.youtubeVideoId) && audioSnap.fileName);
+
+  const dropBeatMarkerNow = useCallback(() => {
+    const t = Number(currentTimeRef.current.toFixed(2));
+    addSharedBeatMarker(t);
+    setBeatFlash(`Marked ${formatAudioClock(t)}`);
+    useBandStore.getState().saveCurrentDrillToLibrary(false);
+  }, []);
+
+  useEffect(() => {
+    if (!beatFlash) return;
+    const timer = window.setTimeout(() => setBeatFlash(null), 1400);
+    return () => window.clearTimeout(timer);
+  }, [beatFlash]);
+
+  // Global CapCut-style shortcut: press "M" while playing or scrubbing to drop a Beat Marker!
+  useEffect(() => {
+    if (!hasAudioLoaded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        dropBeatMarkerNow();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasAudioLoaded, dropBeatMarkerNow]);
+
+  if (!hasAudioLoaded) return null;
 
   const handleLoadYouTubePrompt = async () => {
     const url = await martsaGuard.prompt({
@@ -146,6 +184,31 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
     }
   };
 
+  // Snap ALL Sets (Set 2..N) cleanly onto your sorted yellow Beat Markers!
+  const handleSnapAllSetsToBeats = () => {
+    const sorted = [...audioSnap.beatMarkers].sort((a, b) => a - b);
+    if (sorted.length === 0 || sets.length < 2) return;
+    let prevEnd = Math.max(0, sets[0]?.holdSeconds ?? 0);
+    let snappedCount = 0;
+    for (let i = 1; i < sets.length; i++) {
+      const marker = sorted[i - 1];
+      if (marker === undefined) break;
+      const hold = Math.max(0, sets[i].holdSeconds ?? 0);
+      const nextDur = Math.max(1, Math.min(60, Number((marker - prevEnd - hold).toFixed(1))));
+      onUpdateSetDuration(sets[i].id, nextDur);
+      prevEnd = prevEnd + nextDur + hold;
+      snappedCount++;
+    }
+    if (snappedCount > 0) {
+      martsaGuard.notify({
+        tag: 'BEAT SYNC',
+        title: `Snapped ${snappedCount} ${snappedCount === 1 ? 'Set' : 'Sets'} to your beat markers`,
+        description: 'Each Set duration & count now lands right on your musical hits.',
+        tone: 'success',
+      });
+    }
+  };
+
   const peaks =
     audioSnap.peaks.length > 0
       ? audioSnap.peaks
@@ -170,7 +233,7 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
             <Music className="w-3.5 h-3.5" />
             <span>AUDIO TRACK</span>
           </span>
-          <span className="font-bold truncate max-w-[230px]" title={audioSnap.fileName}>
+          <span className="font-bold truncate max-w-[230px]" title={audioSnap.fileName ?? undefined}>
             {audioSnap.fileName}
           </span>
           {audioSnap.youtubeVideoId && (
@@ -184,13 +247,41 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => addSharedBeatMarker(currentTime)}
-            title="Drop a yellow CapCut beat marker at the current playhead"
-            className="btn-tactile px-2 py-0.5 rounded-md border text-[10px] font-extrabold flex items-center gap-1 cursor-pointer bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40"
+            onClick={dropBeatMarkerNow}
+            title="Drop a yellow CapCut beat marker at the current playhead (Shortcut: press M)"
+            className="btn-tactile px-2 py-0.5 rounded-md border text-[10px] font-extrabold flex items-center gap-1.5 cursor-pointer bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40"
           >
             <Flag className="w-3 h-3" />
-            <span>+ Mark Beat</span>
+            <span>{beatFlash ?? 'Mark Beat'}</span>
+            <kbd className="px-1 py-0 rounded bg-amber-500/20 font-mono-meta text-[9px] leading-tight">M</kbd>
           </button>
+
+          {audioSnap.beatMarkers.length > 0 && sets.length > 1 && (
+            <button
+              type="button"
+              onClick={handleSnapAllSetsToBeats}
+              title="Automatically calculate exact counts & seconds so Sets land right on your marked beats"
+              className="btn-tactile px-2 py-0.5 rounded-md border text-[10px] font-extrabold flex items-center gap-1 cursor-pointer bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/40"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Snap Sets ({Math.min(audioSnap.beatMarkers.length, sets.length - 1)})</span>
+            </button>
+          )}
+
+          {audioSnap.beatMarkers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                clearSharedBeatMarkers();
+                useBandStore.getState().saveCurrentDrillToLibrary(false);
+              }}
+              title="Clear all yellow beat markers"
+              className="p-1 rounded-md border text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 cursor-pointer"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -417,10 +508,10 @@ export const AudioTimelineTrack: React.FC<AudioTimelineTrackProps> = ({
       </div>
 
       <div className="flex items-center justify-between text-[10px] font-mono-meta" style={{ color: 'var(--text-secondary)' }}>
-        <span>Drag waveform to scrub · Drag vertical dividers to time Sets to music beats</span>
+        <span>Press M while playing to drop Beat Markers · Drag dividers or click Snap Sets to sync music</span>
         <span>
           {formatAudioClock(currentTime)} / {formatAudioClock(safeTotal)}
-          {audioSnap.beatMarkers.length > 0 ? ` · ${audioSnap.beatMarkers.length} Beats Marked` : ''}
+          {audioSnap.beatMarkers.length > 0 ? ` · ${audioSnap.beatMarkers.length} Beats` : ''}
         </span>
       </div>
     </div>
