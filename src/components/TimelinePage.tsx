@@ -24,6 +24,8 @@ import {
   Maximize2,
   Minimize2,
   Orbit,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
@@ -143,6 +145,7 @@ export const TimelinePage: React.FC = () => {
   const [orbitYaw3D, setOrbitYaw3D] = useState(0);
   const [orbitTilt3D, setOrbitTilt3D] = useState(1);
   const [autoOrbit3D, setAutoOrbit3D] = useState(false);
+  const [timelineZoom, setTimelineZoom] = useState(1);
   const orbitDragRef = useRef<{ active: boolean; startX: number; startY: number; startYaw: number; startTilt: number }>({
     active: false,
     startX: 0,
@@ -450,7 +453,8 @@ export const TimelinePage: React.FC = () => {
             isBandMoving,
             lightingMood,
             autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
-            orbitTilt3D
+            orbitTilt3D,
+            timelineZoom
           );
           ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
           ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
@@ -502,10 +506,11 @@ export const TimelinePage: React.FC = () => {
           isBandMoving,
           lightingMood,
           autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
-          orbitTilt3D
+          orbitTilt3D,
+          timelineZoom
         );
       } else {
-        renderSceneInRect(0, 0, size.width, size.height, vp);
+        renderSceneInRect(0, 0, size.width, size.height, { ...vp, zoom: timelineZoom });
       }
 
       // Live Band Director HUD: Set Name · Measure · Count / Total · BPM (baked into recorded .webm!)
@@ -549,6 +554,7 @@ export const TimelinePage: React.FC = () => {
       orbitYaw3D,
       orbitTilt3D,
       autoOrbit3D,
+      timelineZoom,
       cameraAngle,
       venue,
       isPlaying,
@@ -946,6 +952,34 @@ export const TimelinePage: React.FC = () => {
                 {cinemaMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 <span className="hidden md:inline">{cinemaMode ? 'Exit Cinema' : 'Cinema'}</span>
               </button>
+
+              {/* Live Zoom Controls (works smoothly while the show is playing!) */}
+              <div className="flex items-center gap-0.5 pl-1 border-l" style={{ borderColor: 'var(--border-color)' }}>
+                <button
+                  type="button"
+                  onClick={() => setTimelineZoom((z) => Math.max(0.6, Number((z / 1.18).toFixed(2))))}
+                  title="Zoom Out (or scroll mouse wheel on stage)"
+                  className="p-1 rounded-full hover:opacity-75 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimelineZoom(1)}
+                  title="Click to reset zoom to 100%"
+                  className="font-mono-meta text-[10px] font-bold px-1 cursor-pointer tabular-nums"
+                >
+                  {Math.round(timelineZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimelineZoom((z) => Math.min(2.8, Number((z * 1.18).toFixed(2))))}
+                  title="Zoom In (works live while band is playing!)"
+                  className="p-1 rounded-full hover:opacity-75 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Group 2: Audio & Tempo */}
@@ -1108,11 +1142,17 @@ export const TimelinePage: React.FC = () => {
             onPointerLeave={() => {
               orbitDragRef.current.active = false;
             }}
+            onWheel={(e) => {
+              e.preventDefault();
+              const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+              setTimelineZoom((z) => Math.max(0.6, Math.min(2.8, Number((z * factor).toFixed(2)))));
+            }}
             onDoubleClick={() => {
               if (realView3D) {
                 setOrbitYaw3D(0);
                 setOrbitTilt3D(1);
               }
+              setTimelineZoom(1);
             }}
             className={`w-full h-full block ${realView3D ? 'cursor-grab active:cursor-grabbing' : ''}`}
           />
@@ -1122,7 +1162,7 @@ export const TimelinePage: React.FC = () => {
               className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-lg font-mono-meta text-[10px] glass-panel"
               style={{ color: 'var(--text-primary)' }}
             >
-              Drag to Orbit 360° &amp; Tilt · Double-click to Reset
+              Drag to Orbit 360° · Scroll to Zoom ({Math.round(timelineZoom * 100)}%) · Double-click to Reset
             </div>
           )}
         </div>

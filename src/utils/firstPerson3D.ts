@@ -46,7 +46,8 @@ export function drawTimeline3DRealView(
   isMoving: boolean,
   lightingMood: LightingMood = 'golden',
   orbitYawDeg = 0,
-  orbitTilt = 1
+  orbitTilt = 1,
+  zoom = 1
 ): boolean {
   const engine = getSharedBand3D();
   if (!engine) return false;
@@ -66,6 +67,7 @@ export function drawTimeline3DRealView(
     lightingMood,
     orbitYawDeg,
     orbitTilt,
+    zoom,
   });
   ctx.drawImage(engine.canvas, 0, 0, width, height);
   return true;

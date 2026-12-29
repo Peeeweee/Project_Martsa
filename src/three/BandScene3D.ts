@@ -985,6 +985,7 @@ export class BandScene3D {
     lightingMood?: LightingMood;
     orbitYawDeg?: number;
     orbitTilt?: number;
+    zoom?: number;
   }) {
     const {
       width,
@@ -1001,6 +1002,7 @@ export class BandScene3D {
       lightingMood = 'golden',
       orbitYawDeg = 0,
       orbitTilt = 1,
+      zoom = 1,
     } = opts;
 
     this.resize(width, height);
@@ -1039,6 +1041,14 @@ export class BandScene3D {
         targetPos.x = cx + dx * Math.cos(rad) - dz * Math.sin(rad);
         targetPos.z = cz + dx * Math.sin(rad) + dz * Math.cos(rad);
       }
+    }
+
+    // Apply live zoom (0.6x..2.8x) smoothly by scaling distance from the field center!
+    const clampedZoom = Math.max(0.55, Math.min(2.8, zoom));
+    if (Math.abs(clampedZoom - 1) > 0.005) {
+      const lookTarget = new THREE.Vector3(cx, 0.8, cz);
+      targetPos.sub(lookTarget).multiplyScalar(1 / clampedZoom).add(lookTarget);
+      targetPos.y = Math.max(2.6, targetPos.y);
     }
 
     // Smooth damped 3D camera swoop between angles!
