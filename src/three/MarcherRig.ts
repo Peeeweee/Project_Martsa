@@ -124,7 +124,8 @@ function getMat(
 function buildInstrumentMesh(
   inst: InstrumentDefinition | undefined,
   secColor: string,
-  flagColor: string
+  flagColor: string,
+  flagLogoTex?: THREE.Texture | null
 ): { group: THREE.Group; flagClothGeo?: THREE.PlaneGeometry; flagBasePos?: Float32Array; batonGroup?: THREE.Group } {
   const group = new THREE.Group();
   const id = (inst?.id ?? '').toLowerCase();
@@ -139,7 +140,7 @@ function buildInstrumentMesh(
   const drumShellMat = getMat('drumshell', secColor, 0.35, 0.25);
   const frameBlackMat = getMat('frameblk', '#18181b', 0.5, 0.45);
 
-  // 1. COLOR GUARD FLAG (6-ft silver pole + animated billowing silk cloth!)
+  // 1. COLOR GUARD FLAG (6-ft silver pole + animated billowing silk cloth + optional Band Crest!)
   if (id.includes('flag') || cat === 'colorguard') {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.08, 8), silverMat);
     pole.position.set(0.22, 1.32, 0.24);
@@ -150,9 +151,10 @@ function buildInstrumentMesh(
 
     const silkGeo = new THREE.PlaneGeometry(0.92, 0.64, 8, 5);
     const silkMat = new THREE.MeshStandardMaterial({
-      color: flagColor || secColor || '#a855f7',
+      color: flagLogoTex ? '#ffffff' : flagColor || secColor || '#a855f7',
+      map: flagLogoTex ?? null,
       emissive: flagColor || secColor || '#a855f7',
-      emissiveIntensity: 0.12,
+      emissiveIntensity: flagLogoTex ? 0.05 : 0.12,
       roughness: 0.48,
       metalness: 0.04,
       side: THREE.DoubleSide,
@@ -416,7 +418,8 @@ export function createMarcherRig(
   inst: InstrumentDefinition | undefined,
   uniformColors: UniformColors,
   isStationary: boolean,
-  gender?: 'male' | 'female'
+  gender?: 'male' | 'female',
+  flagLogoTex?: THREE.Texture | null
 ): MarcherRigHandle {
   const geo = getGeoPool();
   const cat = inst?.category ?? 'brass';
@@ -669,7 +672,7 @@ export function createMarcherRig(
   }
 
   // --- HELD 3D INSTRUMENT / FLAG / PIT ---
-  const instBuilt = buildInstrumentMesh(inst, secColor, uniformColors.flag);
+  const instBuilt = buildInstrumentMesh(inst, secColor, uniformColors.flag, flagLogoTex);
   bodyPivot.add(instBuilt.group);
 
   // --- GROUND RINGS ---
@@ -738,79 +741,141 @@ export function animateMarcherRig(
 
   const act = (action ?? '').toLowerCase();
   const isKneel = act.includes('kneel');
+  const isHornsUp = act.includes('horns up');
   const isHornsDown = act.includes('horns down') || act.includes('carry') || act.includes('rest');
-  const isFlagSpin = act.includes('spin') || act.includes('toss') || act.includes('twirl');
+  const isFlagToss = act.includes('flag toss') || act.includes('toss');
+  const isBatonTwirl = act.includes('baton') || act.includes('twirl');
+  const is360Spin = act.includes('360') || act.includes('spin');
+  const isJazzRun = act.includes('jazz');
+  const isHold = act.includes('hold');
+  const isFlagSpin = isFlagToss || isBatonTwirl || is360Spin;
   const isHighStep = act.includes('high') || act.includes('mark');
-  const isMarching = !rig.isStationary && !isKneel && (isMoving || isHighStep);
+  const isMarching = !rig.isStationary && !isKneel && !isHold && (isMoving || isHighStep || isJazzRun);
 
-  // 1. BPM-Synced Marching Stride (Left on odd beats, Right on even beats!)
+  // Reset per-frame dynamic pivots cleanly so switching actions never leaves stuck transforms
+  rig.bodyPivot.rotation.set(0, 0, 0);
+  rig.instrumentGroup.position.set(0, 0, 0);
+  rig.instrumentGroup.rotation.set(0, 0, 0);
+  rig.headGroup.rotation.x = 0;
+
+  // 1. BPM-Synced Marching Stride + Real Action Body Motion!
   const beatRad = elapsedSec * (Math.max(40, bpm) / 60) * Math.PI;
+  if (is360Spin && !rig.isStationary) {
+    // Full 360° pirouette every 4 beats (2 full radians cycles smoothly!)
+    rig.bodyPivot.rotation.y = (elapsedSec * (Math.max(60, bpm) / 60) * Math.PI) % (Math.PI * 2);
+  }
+
   if (isKneel) {
-    rig.bodyPivot.position.y = -0.36;
-    rig.leftHip.rotation.x = -1.25;
-    rig.leftKnee.rotation.x = 1.35;
-    rig.rightHip.rotation.x = 0.35;
-    rig.rightKnee.rotation.x = 1.45;
-  } else if (isMarching) {
-    const highStepMult = isHighStep ? 1.45 : 1.0;
-    const stride = Math.sin(beatRad) * 0.44 * highStepMult;
-    rig.bodyPivot.position.y = Math.abs(Math.sin(beatRad)) * 0.045;
+    // Crisp one-knee competition kneel salute
+    rig.bodyPivot.position.y = -0.38;
+    rig.leftHip.rotation.x = -1.32;
+    rig.leftKnee.rotation.x = 1.42;
+    rig.rightHip.rotation.x = 0.36;
+    rig.rightKnee.rotation.x = 1.52;
+  } else if (isJazzRun && isMarching) {
+    // Athletic Jazz Run: elongated low stride, forward lean, minimal vertical bounce
+    const stride = Math.sin(beatRad * 1.15) * 0.68;
+    rig.bodyPivot.position.y = -0.05 + Math.abs(Math.sin(beatRad * 1.15)) * 0.025;
+    rig.bodyPivot.rotation.x = 0.14;
     rig.leftHip.rotation.x = -stride;
     rig.rightHip.rotation.x = stride;
-    rig.leftKnee.rotation.x = Math.max(0, stride * 0.95);
-    rig.rightKnee.rotation.x = Math.max(0, -stride * 0.95);
+    rig.leftKnee.rotation.x = Math.max(0.12, stride * 0.85);
+    rig.rightKnee.rotation.x = Math.max(0.12, -stride * 0.85);
+    if (rig.plumeMesh) {
+      rig.plumeMesh.rotation.x = -0.14 + Math.sin(beatRad * 2) * 0.06;
+    }
+  } else if (isMarching) {
+    const highStepMult = isHighStep ? 1.5 : 1.0;
+    const stride = Math.sin(beatRad) * 0.44 * highStepMult;
+    rig.bodyPivot.position.y = Math.abs(Math.sin(beatRad)) * (isHighStep ? 0.065 : 0.045);
+    rig.leftHip.rotation.x = -stride;
+    rig.rightHip.rotation.x = stride;
+    rig.leftKnee.rotation.x = Math.max(0, stride * (isHighStep ? 1.25 : 0.95));
+    rig.rightKnee.rotation.x = Math.max(0, -stride * (isHighStep ? 1.25 : 0.95));
     if (rig.plumeMesh) {
       rig.plumeMesh.rotation.x = Math.sin(beatRad * 2) * 0.09;
     }
   } else {
-    rig.bodyPivot.position.y = Math.sin(elapsedSec * 2.0) * 0.006;
+    rig.bodyPivot.position.y = isHold ? 0 : Math.sin(elapsedSec * 2.0) * 0.006;
     rig.leftHip.rotation.x = 0;
     rig.rightHip.rotation.x = 0;
     rig.leftKnee.rotation.x = 0;
     rig.rightKnee.rotation.x = 0;
   }
 
-  // 2. Exact Instrument-Holding Arm Poses (Hands grip the instrument!)
+  // 2. Exact Instrument-Holding Arm Poses + Dramatic Visual Cues!
   const id = rig.instrumentId.toLowerCase();
   if (rig.category === 'colorguard') {
-    const spinSpeed = isFlagSpin ? 7.5 : 1.4;
-    rig.leftShoulder.rotation.set(-0.68, 0.22, 0.16);
-    rig.leftElbow.rotation.set(-0.78, 0, 0);
-    rig.rightShoulder.rotation.set(-0.98 + Math.sin(elapsedSec * spinSpeed) * (isFlagSpin ? 0.55 : 0.06), -0.15, -0.18);
-    rig.rightElbow.rotation.set(-0.62, 0, 0);
-    rig.instrumentGroup.rotation.z = isFlagSpin ? Math.sin(elapsedSec * 6.5) * 0.85 : Math.sin(elapsedSec * 1.6) * 0.05;
+    if (isFlagToss) {
+      // Real parabolic aerial Flag Toss (launches ~1.7m overhead, spins 360°, catches cleanly!)
+      const tossCycle = (elapsedSec * 0.85) % 1;
+      const inAir = tossCycle < 0.72;
+      const airT = inAir ? tossCycle / 0.72 : 0;
+      const arcY = inAir ? Math.sin(airT * Math.PI) * 1.75 : 0;
+      const launchReach = inAir ? -2.25 + Math.abs(airT - 0.5) * 0.9 : -0.95;
+
+      rig.leftShoulder.rotation.set(launchReach * 0.85, 0.25, 0.35);
+      rig.leftElbow.rotation.set(-0.45, 0, 0);
+      rig.rightShoulder.rotation.set(launchReach, -0.2, -0.32);
+      rig.rightElbow.rotation.set(-0.35, 0, 0);
+      rig.headGroup.rotation.x = inAir ? -0.45 * Math.sin(airT * Math.PI) : 0;
+
+      rig.instrumentGroup.position.set(0, arcY, 0);
+      rig.instrumentGroup.rotation.z = inAir ? airT * Math.PI * 2 : 0;
+      rig.instrumentGroup.rotation.x = inAir ? Math.sin(airT * Math.PI) * 0.4 : 0;
+    } else {
+      const spinSpeed = isFlagSpin ? 7.5 : 1.4;
+      rig.leftShoulder.rotation.set(-0.68, 0.22, 0.16);
+      rig.leftElbow.rotation.set(-0.78, 0, 0);
+      rig.rightShoulder.rotation.set(-0.98 + Math.sin(elapsedSec * spinSpeed) * (isFlagSpin ? 0.55 : 0.06), -0.15, -0.18);
+      rig.rightElbow.rotation.set(-0.62, 0, 0);
+      rig.instrumentGroup.rotation.z = isFlagSpin ? Math.sin(elapsedSec * 6.5) * 0.95 : Math.sin(elapsedSec * 1.6) * 0.05;
+    }
   } else if (rig.category === 'majorettes') {
+    const twirlBoost = isBatonTwirl || isFlagToss;
+    const tossPhase = twirlBoost ? (elapsedSec * 1.05) % 1 : 0;
+    const batonArc = twirlBoost && tossPhase < 0.65 ? Math.sin((tossPhase / 0.65) * Math.PI) * 1.35 : 0;
+
     rig.leftShoulder.rotation.set(-0.22, 0, 0.42);
     rig.leftElbow.rotation.set(-0.85, 0, 0);
-    rig.rightShoulder.rotation.set(-0.82, 0, -0.15);
-    rig.rightElbow.rotation.set(-0.62, 0, 0);
+    rig.rightShoulder.rotation.set(twirlBoost ? -1.85 : -0.82, 0, -0.2);
+    rig.rightElbow.rotation.set(twirlBoost ? -0.28 : -0.62, 0, 0);
     if (rig.batonGroup) {
-      rig.batonGroup.rotation.x = elapsedSec * (isMoving ? 10 : 4);
+      rig.batonGroup.position.y = 1.24 + batonArc;
+      rig.batonGroup.rotation.x = elapsedSec * (twirlBoost ? 18 : isMoving ? 10 : 4);
+      rig.batonGroup.rotation.z = twirlBoost ? elapsedSec * 9 : 0;
     }
   } else if (rig.category === 'leadership') {
+    const saluteLift = isHornsUp ? -1.65 : -0.75;
     rig.leftShoulder.rotation.set(-0.15, 0, 0.15);
     rig.leftElbow.rotation.set(-0.35, 0, 0);
-    rig.rightShoulder.rotation.set(-0.75, 0, -0.12);
-    rig.rightElbow.rotation.set(-0.55, 0, 0);
+    rig.rightShoulder.rotation.set(saluteLift, 0, -0.12);
+    rig.rightElbow.rotation.set(isHornsUp ? -0.35 : -0.55, 0, 0);
+    rig.instrumentGroup.position.y = isHornsUp ? 0.28 : 0;
   } else if (rig.category === 'percussion' || rig.isStationary) {
-    const strike = Math.abs(Math.sin(beatRad * 2)) * 0.22;
-    rig.leftShoulder.rotation.set(-0.58, 0.15, 0.14);
+    const strike = Math.abs(Math.sin(beatRad * 2)) * (isHornsUp ? 0.36 : 0.22);
+    rig.leftShoulder.rotation.set(isHornsUp ? -0.95 : -0.58, 0.15, 0.14);
     rig.leftElbow.rotation.set(-0.95 + strike, 0, 0);
-    rig.rightShoulder.rotation.set(-0.58, -0.15, -0.14);
+    rig.rightShoulder.rotation.set(isHornsUp ? -0.95 : -0.58, -0.15, -0.14);
     rig.rightElbow.rotation.set(-0.95 + (0.22 - strike), 0, 0);
   } else if (id.includes('flute')) {
-    rig.leftShoulder.rotation.set(-1.08, -0.2, -0.25);
-    rig.leftElbow.rotation.set(-1.12, 0, 0);
-    rig.rightShoulder.rotation.set(-0.98, 0.35, -0.65);
-    rig.rightElbow.rotation.set(-1.22, 0, 0);
+    const lift = isHornsUp ? -1.36 : isHornsDown ? -0.45 : -1.08;
+    rig.leftShoulder.rotation.set(lift, -0.2, -0.25);
+    rig.leftElbow.rotation.set(isHornsDown ? -0.55 : -1.12, 0, 0);
+    rig.rightShoulder.rotation.set(lift + 0.1, 0.35, -0.65);
+    rig.rightElbow.rotation.set(isHornsDown ? -0.55 : -1.22, 0, 0);
+    rig.instrumentGroup.position.y = isHornsUp ? 0.16 : isHornsDown ? -0.22 : 0;
+    rig.instrumentGroup.rotation.x = isHornsUp ? -0.28 : isHornsDown ? 0.45 : 0;
   } else {
-    const hornAngle = isHornsDown ? -0.35 : -1.18;
+    // Brass & Woodwinds: Dramatic Horns Up box-push vs standard playing angle vs Horns Down carry!
+    const hornAngle = isHornsUp ? -1.52 : isHornsDown ? -0.35 : -1.18;
     rig.leftShoulder.rotation.set(hornAngle, 0.24, 0.12);
-    rig.leftElbow.rotation.set(isHornsDown ? -0.6 : -1.18, 0, 0);
+    rig.leftElbow.rotation.set(isHornsUp ? -1.02 : isHornsDown ? -0.6 : -1.18, 0, 0);
     rig.rightShoulder.rotation.set(hornAngle, -0.24, -0.12);
-    rig.rightElbow.rotation.set(isHornsDown ? -0.6 : -1.18, 0, 0);
-    rig.instrumentGroup.position.y = isHornsDown ? -0.24 : 0;
-    rig.instrumentGroup.rotation.x = isHornsDown ? 0.55 : 0;
+    rig.rightElbow.rotation.set(isHornsUp ? -1.02 : isHornsDown ? -0.6 : -1.18, 0, 0);
+    rig.headGroup.rotation.x = isHornsUp ? -0.18 : 0;
+    rig.instrumentGroup.position.y = isHornsUp ? 0.18 : isHornsDown ? -0.24 : 0;
+    rig.instrumentGroup.rotation.x = isHornsUp ? -0.34 : isHornsDown ? 0.55 : 0;
   }
 
   // 3. Real-Time Billowing Silk Flag Vertex Wave
