@@ -1683,55 +1683,61 @@ export const PlayerPOVPage: React.FC = () => {
           : '↗';
 
         const renderNeighborTile = (
-          label: string,
-          nb: Performer | null,
-          align: 'center' | 'left' = 'center'
+          dirTag: string,
+          nb: Performer | null
         ) => {
           const nbInst = nb ? instMap.get(nb.instrumentId) : null;
           const stepsAway = nb
             ? Math.round(Math.hypot(nb.x - myPerformer.x, nb.y - myPerformer.y) * 1.6)
             : null;
+
+          if (!nb) {
+            return (
+              <div
+                className="w-full px-2 py-1.5 rounded-lg border border-dashed text-center select-none"
+                style={{
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <div className="font-mono-meta text-[8.5px] font-bold uppercase tracking-wider opacity-70">
+                  {dirTag}
+                </div>
+                <div className="text-[10px] font-medium opacity-55 mt-0.5">Open</div>
+              </div>
+            );
+          }
+
           return (
             <button
               type="button"
-              disabled={!nb}
-              onClick={() => nb && setSelectedId(nb.id)}
-              title={nb ? `Tap to step into ${nb.name || nb.code}'s 3D view` : 'Open space on field'}
-              className={`w-full px-2.5 py-2 rounded-2xl border transition-all ${
-                align === 'center' ? 'text-center' : 'text-left'
-              } ${
-                nb
-                  ? 'cursor-pointer hover:border-sky-500 hover:shadow-sm active:scale-[0.98]'
-                  : 'opacity-50 cursor-default'
-              }`}
+              onClick={() => setSelectedId(nb.id)}
+              title={`Tap to jump into ${nb.name || nb.code}'s 3D view`}
+              className="group w-full px-2.5 py-1.5 rounded-lg border text-left cursor-pointer transition-all hover:border-sky-500 active:scale-[0.98]"
               style={{
                 backgroundColor: 'var(--bg-panel)',
-                borderColor: 'var(--border-color)',
+                borderColor: 'var(--border-strong)',
               }}
             >
-              <div
-                className="font-mono-meta text-[9px] font-bold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {label}
-              </div>
-              <div className="flex items-center justify-center gap-1 mt-0.5">
-                {nb && (
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: nbInst?.defaultColor ?? '#0ea5e9' }}
-                  />
-                )}
-                <span className="font-extrabold text-[11px] truncate">
-                  {nb ? nb.name || nb.code : 'Open Space'}
+              <div className="flex items-center justify-between gap-1">
+                <span
+                  className="font-mono-meta text-[8.5px] font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {dirTag}
+                </span>
+                <span className="font-mono-meta text-[9px] font-extrabold text-sky-600 dark:text-sky-400">
+                  {stepsAway === 0 ? '0 st' : `${stepsAway} st`}
                 </span>
               </div>
-              <div className="text-[10px] font-semibold text-sky-500 mt-0.5">
-                {stepsAway !== null
-                  ? stepsAway === 0
-                    ? 'Right beside you'
-                    : `${stepsAway} ${stepsAway === 1 ? 'step' : 'steps'}`
-                  : 'No one here'}
+              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: nbInst?.defaultColor ?? '#0ea5e9' }}
+                />
+                <span className="font-extrabold text-[11px] truncate group-hover:text-sky-500 transition-colors">
+                  {nb.name || nb.code}
+                </span>
               </div>
             </button>
           );
@@ -1998,45 +2004,55 @@ export const PlayerPOVPage: React.FC = () => {
               )}
             </div>
 
-            {/* 4. WHO'S AROUND YOU — VISUAL COMPASS RADAR (YOU IN THE CENTER!) */}
+            {/* 4. WHO'S AROUND YOU — CRISP SWISS MARCHING COMPASS RADAR */}
             <div
-              className="p-3.5 rounded-2xl border space-y-2.5"
+              className="p-3 rounded-xl border space-y-2.5"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-between gap-1 pb-1.5 border-b" style={{ borderColor: 'var(--border-color)' }}>
                 <span className="flex items-center gap-1.5 text-xs font-extrabold">
                   <Users className="w-3.5 h-3.5 text-sky-500" />
                   <span>Who&rsquo;s Around You</span>
                 </span>
-                <span className="text-[10px] font-bold text-sky-500">
-                  Tap anyone to view
+                <span className="font-mono-meta text-[9px] font-bold uppercase tracking-wider text-sky-500">
+                  Tap to Jump
                 </span>
               </div>
 
-              {/* True Spatial Cross Layout with YOU in the center */}
-              <div className="space-y-1.5">
+              {/* Clean Crosshair Radar Grid with YOU anchored in the center */}
+              <div className="relative space-y-2 py-0.5">
+                {/* Subtle vertical & horizontal axis hairlines connecting neighbors to YOU */}
+                <div
+                  className="pointer-events-none absolute left-1/2 top-4 bottom-4 w-px -translate-x-1/2 opacity-40"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                />
+                <div
+                  className="pointer-events-none absolute top-1/2 left-4 right-4 h-px -translate-y-1/2 opacity-40"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                />
+
                 {/* Behind You (Top Center) */}
-                <div className="w-2/3 mx-auto">
-                  {renderNeighborTile('↑ Behind You', neighbors.back)}
+                <div className="relative z-10 w-[58%] mx-auto">
+                  {renderNeighborTile('↑ Behind', neighbors.back)}
                 </div>
 
                 {/* Left | YOU | Right */}
-                <div className="grid grid-cols-3 gap-1.5 items-center">
+                <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] gap-2 items-center">
                   <div>{renderNeighborTile('← Left', neighbors.left)}</div>
                   <div
-                    className="py-2.5 px-1.5 rounded-2xl border-2 text-center shadow-xs"
+                    className="min-w-[66px] py-2 px-2.5 rounded-xl border-2 text-center shadow-xs"
                     style={{
-                      backgroundColor: 'color-mix(in srgb, var(--accent-color) 14%, var(--bg-panel))',
+                      backgroundColor: 'var(--bg-panel)',
                       borderColor: 'var(--accent-color)',
                     }}
                   >
                     <div
-                      className="font-mono-meta text-[8px] font-extrabold uppercase tracking-wider"
+                      className="font-mono-meta text-[8px] font-extrabold uppercase tracking-widest leading-none"
                       style={{ color: 'var(--accent-color)' }}
                     >
                       YOU
                     </div>
-                    <div className="font-display font-black text-xs truncate">
+                    <div className="font-display font-black text-xs truncate mt-0.5">
                       {myPerformer.code}
                     </div>
                   </div>
@@ -2044,8 +2060,8 @@ export const PlayerPOVPage: React.FC = () => {
                 </div>
 
                 {/* In Front of You (Bottom Center) */}
-                <div className="w-2/3 mx-auto">
-                  {renderNeighborTile('↓ In Front', neighbors.front)}
+                <div className="relative z-10 w-[58%] mx-auto">
+                  {renderNeighborTile('↓ Front', neighbors.front)}
                 </div>
               </div>
 
