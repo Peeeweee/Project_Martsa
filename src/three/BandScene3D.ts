@@ -43,7 +43,8 @@ function buildFieldTexture(
   venue: VenueConfig,
   fieldTheme: FieldThemeId,
   sunlightMode: boolean,
-  tarpImg?: HTMLImageElement | null
+  tarpImg?: HTMLImageElement | null,
+  bandLogoImg?: HTMLImageElement | null
 ): { tex: THREE.CanvasTexture; totalW: number; totalH: number; offsetX: number; offsetZ: number } {
   const extra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
   const padL = Math.max(4, extra.left);
@@ -204,6 +205,25 @@ function buildFieldTexture(
     ctx.save();
     ctx.globalAlpha = Math.max(0.15, Math.min(1, venue.tarpOpacity ?? 0.55));
     ctx.drawImage(tarpImg, fx0, fy0, fw, fh);
+    ctx.restore();
+  }
+
+  // 3c. Custom School / Band Crest Logo stamped crisply on the 50-yard center mark!
+  if (bandLogoImg && bandLogoImg.complete && bandLogoImg.naturalWidth > 0) {
+    const maxW = fw * 0.16;
+    const maxH = fh * 0.34;
+    const ratio = bandLogoImg.naturalWidth / Math.max(1, bandLogoImg.naturalHeight);
+    let drawW = maxW;
+    let drawH = drawW / ratio;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = drawH * ratio;
+    }
+    const cxLogo = fx0 + fw / 2;
+    const cyLogo = fy0 + fh / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.84;
+    ctx.drawImage(bandLogoImg, cxLogo - drawW / 2, cyLogo - drawH / 2, drawW, drawH);
     ctx.restore();
   }
 
@@ -373,6 +393,8 @@ export class BandScene3D {
   private frontFillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private tarpCache = new Map<string, HTMLImageElement>();
+  private flagTexCache = new Map<string, THREE.CanvasTexture>();
+  private podiumTexCache = new Map<string, THREE.CanvasTexture>();
 
   private fieldGroup = new THREE.Group();
   private markersGroup = new THREE.Group();
@@ -534,8 +556,140 @@ export class BandScene3D {
     }
   }
 
-  private syncFieldAndStadium(venue: VenueConfig, fieldTheme: FieldThemeId, sunlightMode: boolean) {
-    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
+  private getLoadedImage(url?: string, onLoadInvalidate?: () => void): HTMLImageElement | null {
+    if (!url) return null;
+    const existing = this.tarpCache.get(url);
+    if (existing) {
+      return existing.complete && existing.naturalWidth > 0 ? existing : null;
+    }
+    const img = new Image();
+    img.onload = () => {
+      onLoadInvalidate?.();
+    };
+    img.src = url;
+    this.tarpCache.set(url, img);
+    return null;
+  }
+
+  private getFlagLogoTexture(flagColor: string, flagImageUrl?: string): THREE.CanvasTexture | null {
+    if (!flagImageUrl) return null;
+    const img = this.getLoadedImage(flagImageUrl, () => {
+      this.rigSignature = '';
+      this.flagTexCache.clear();
+    });
+    if (!img) return null;
+    const key = `${flagColor}|${flagImageUrl.slice(0, 80)}|${flagImageUrl.length}`;
+    const cached = this.flagTexCache.get(key);
+    if (cached) return cached;
+
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 356;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = flagColor || '#a855f7';
+    ctx.fillRect(0, 0, c.width, c.height);
+    // Cover-fit uploaded silk flag design across the cloth cleanly
+    const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const canvasRatio = c.width / c.height;
+    let dw = c.width;
+    let dh = c.height;
+    if (ratio > canvasRatio) {
+      dh = c.height;
+      dw = dh * ratio;
+    } else {
+      dw = c.width;
+      dh = dw / ratio;
+    }
+    ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.flagTexCache.set(key, tex);
+    return tex;
+  }
+
+  private getBackdropTexture(bgHex: string, backdropImageUrl?: string): THREE.CanvasTexture | null {
+    if (!backdropImageUrl) return null;
+    const img = this.getLoadedImage(backdropImageUrl, () => {
+      this.propSignature = '';
+      this.podiumTexCache.clear();
+    });
+    if (!img) return null;
+    const key = `bd|${bgHex}|${backdropImageUrl.slice(0, 80)}|${backdropImageUrl.length}`;
+    const cached = this.podiumTexCache.get(key);
+    if (cached) return cached;
+
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 512;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bgHex || '#1e293b';
+    ctx.fillRect(0, 0, c.width, c.height);
+    const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const canvasRatio = c.width / c.height;
+    let dw = c.width;
+    let dh = c.height;
+    if (ratio > canvasRatio) {
+      dh = c.height;
+      dw = dh * ratio;
+    } else {
+      dw = c.width;
+      dh = dw / ratio;
+    }
+    ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.podiumTexCache.set(key, tex);
+    return tex;
+  }
+
+  private getPodiumLogoTexture(bgHex: string, bandLogoUrl?: string): THREE.CanvasTexture | null {
+    if (!bandLogoUrl) return null;
+    const img = this.getLoadedImage(bandLogoUrl, () => {
+      this.propSignature = '';
+      this.podiumTexCache.clear();
+    });
+    if (!img) return null;
+    const key = `${bgHex}|${bandLogoUrl.slice(0, 80)}|${bandLogoUrl.length}`;
+    const cached = this.podiumTexCache.get(key);
+    if (cached) return cached;
+
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 384;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bgHex || '#0ea5e9';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(14, 14, c.width - 28, c.height - 28);
+    const pad = 42;
+    const maxW = c.width - pad * 2;
+    const maxH = c.height - pad * 2;
+    const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+    let dw = maxW;
+    let dh = dw / ratio;
+    if (dh > maxH) {
+      dh = maxH;
+      dw = dh * ratio;
+    }
+    ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.podiumTexCache.set(key, tex);
+    return tex;
+  }
+
+  private syncFieldAndStadium(
+    venue: VenueConfig,
+    fieldTheme: FieldThemeId,
+    sunlightMode: boolean,
+    bandLogoUrl?: string
+  ) {
+    const logoKey = bandLogoUrl ? `${bandLogoUrl.length}:${bandLogoUrl.slice(-24)}` : '';
+    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${logoKey}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
     if (this.fieldSignature === sig) return;
     this.fieldSignature = sig;
 
@@ -546,21 +700,12 @@ export class BandScene3D {
     const W = venue.width;
     const H = venue.height;
 
-    // Load custom Floor Tarp / School Logo image if configured
-    let tarpImg: HTMLImageElement | null = null;
-    if (venue.tarpImageUrl) {
-      const existingTarp = this.tarpCache.get(venue.tarpImageUrl);
-      if (existingTarp) {
-        tarpImg = existingTarp;
-      } else {
-        const img = new Image();
-        img.onload = () => {
-          this.fieldSignature = '';
-        };
-        img.src = venue.tarpImageUrl;
-        this.tarpCache.set(venue.tarpImageUrl, img);
-      }
-    }
+    const tarpImg = this.getLoadedImage(venue.tarpImageUrl, () => {
+      this.fieldSignature = '';
+    });
+    const bandLogoImg = this.getLoadedImage(bandLogoUrl, () => {
+      this.fieldSignature = '';
+    });
 
     // 1. Outer Stadium Apron Ground (adapts to selected Field Surface Theme while keeping Golden/Midday/Night sky!)
     const activeTheme = FIELD_THEMES[fieldTheme] ?? FIELD_THEMES['turf-green'];
@@ -582,8 +727,8 @@ export class BandScene3D {
     apron.receiveShadow = true;
     this.fieldGroup.add(apron);
 
-    // 2. Full Arena Textured Surface (Field + Extra Competition Space + All Markers + Tarp!)
-    const built = buildFieldTexture(venue, fieldTheme, sunlightMode, tarpImg);
+    // 2. Full Arena Textured Surface (Field + Extra Competition Space + All Markers + Tarp + 50-yd Band Logo!)
+    const built = buildFieldTexture(venue, fieldTheme, sunlightMode, tarpImg, bandLogoImg);
     const fieldMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(built.totalW, built.totalH),
       new THREE.MeshStandardMaterial({ map: built.tex, roughness: 0.85, metalness: 0.02 })
@@ -803,9 +948,11 @@ export class BandScene3D {
   private syncPerformers(
     performers: Performer[],
     instMap: Map<string, InstrumentDefinition>,
-    uniformColors: UniformColors
+    uniformColors: UniformColors,
+    flagImageUrl?: string
   ) {
-    const sig = `${uniformColors.jacket}:${uniformColors.trousers}:${uniformColors.plume}:${uniformColors.bib}:${uniformColors.flag}|${performers
+    const flagKey = flagImageUrl ? `${flagImageUrl.length}:${flagImageUrl.slice(-24)}` : '';
+    const sig = `${uniformColors.jacket}:${uniformColors.trousers}:${uniformColors.plume}:${uniformColors.bib}:${uniformColors.flag}:${flagKey}|${performers
       .map((p) => `${p.id}:${p.instrumentId}:${p.isStationary ? 1 : 0}:${p.gender ?? ''}`)
       .join(',')}`;
     if (this.rigSignature === sig) return;
@@ -814,9 +961,11 @@ export class BandScene3D {
     this.performersGroup.clear();
     this.rigs.clear();
 
+    const flagLogoTex = this.getFlagLogoTexture(uniformColors.flag, flagImageUrl);
+
     for (const p of performers) {
       const inst = instMap.get(p.instrumentId);
-      const rig = createMarcherRig(inst, uniformColors, Boolean(p.isStationary), p.gender);
+      const rig = createMarcherRig(inst, uniformColors, Boolean(p.isStationary), p.gender, flagLogoTex);
       this.rigs.set(p.id, rig);
       this.performersGroup.add(rig.root);
     }
@@ -844,6 +993,9 @@ export class BandScene3D {
     sunlightMode: boolean;
     lightingMood?: LightingMood;
     props?: PropObject[];
+    bandLogoUrl?: string;
+    flagImageUrl?: string;
+    backdropImageUrl?: string;
   }): ProjectedLabel[] {
     const {
       width,
@@ -863,14 +1015,17 @@ export class BandScene3D {
       sunlightMode,
       lightingMood,
       props = [],
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     } = opts;
 
     const resolvedMood: LightingMood = lightingMood ?? (sunlightMode ? 'midday' : 'night');
     this.resize(width, height);
     this.syncLighting(resolvedMood, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, resolvedMood !== 'night');
-    this.syncPerformers(allPerformers, instMap, uniformColors);
-    this.syncProps(props, null);
+    this.syncFieldAndStadium(venue, fieldTheme, resolvedMood !== 'night', bandLogoUrl);
+    this.syncPerformers(allPerformers, instMap, uniformColors, flagImageUrl);
+    this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
 
     // Position camera inside `me`'s eyes (1.68m eye height)
     const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
@@ -986,6 +1141,10 @@ export class BandScene3D {
     orbitYawDeg?: number;
     orbitTilt?: number;
     zoom?: number;
+    props?: PropObject[];
+    bandLogoUrl?: string;
+    flagImageUrl?: string;
+    backdropImageUrl?: string;
   }) {
     const {
       width,
@@ -1003,12 +1162,17 @@ export class BandScene3D {
       orbitYawDeg = 0,
       orbitTilt = 1,
       zoom = 1,
+      props = [],
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     } = opts;
 
     this.resize(width, height);
     this.syncLighting(lightingMood, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night');
-    this.syncPerformers(performers, instMap, uniformColors);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
+    this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
+    this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
     this.beaconGroup.visible = false;
 
     const cx = venue.width / 2;
@@ -1089,8 +1253,15 @@ export class BandScene3D {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private syncProps(props: PropObject[], selectedPropId: string | null) {
-    const sig = `${selectedPropId ?? ''}|${props
+  private syncProps(
+    props: PropObject[],
+    selectedPropId: string | null,
+    bandLogoUrl?: string,
+    backdropImageUrl?: string
+  ) {
+    const logoKey = bandLogoUrl ? `${bandLogoUrl.length}:${bandLogoUrl.slice(-24)}` : '';
+    const bdKey = backdropImageUrl ? `${backdropImageUrl.length}:${backdropImageUrl.slice(-24)}` : '';
+    const sig = `${selectedPropId ?? ''}:${logoKey}:${bdKey}|${props
       .map((pr) => `${pr.id}:${pr.x.toFixed(2)}:${pr.y.toFixed(2)}:${pr.width}:${pr.height}:${pr.wallHeight ?? 3}:${pr.rotation}:${pr.color}`)
       .join(',')}`;
     if (this.propSignature === sig) return;
@@ -1100,16 +1271,42 @@ export class BandScene3D {
     for (const pr of props) {
       const h = Math.max(0.8, pr.wallHeight ?? 3.2);
       const isSel = pr.id === selectedPropId;
-      const mat = new THREE.MeshStandardMaterial({
+      const baseMat = new THREE.MeshStandardMaterial({
         color: pr.color || '#a855f7',
         roughness: 0.55,
         metalness: 0.1,
         emissive: isSel ? '#38bdf8' : '#000000',
         emissiveIntensity: isSel ? 0.3 : 0,
       });
+
+      const isPodium = pr.type === 'podium' || pr.label.toLowerCase().includes('podium');
+      const isBackdrop =
+        pr.type === 'backdrop' ||
+        pr.type === 'banner' ||
+        pr.label.toLowerCase().includes('backdrop');
+
+      const faceTex = isBackdrop
+        ? this.getBackdropTexture(pr.color || '#1e293b', backdropImageUrl)
+        : isPodium
+        ? this.getPodiumLogoTexture(pr.color || '#0ea5e9', bandLogoUrl)
+        : null;
+
+      let materials: THREE.Material | THREE.Material[] = baseMat;
+      if (faceTex) {
+        const logoFaceMat = new THREE.MeshStandardMaterial({
+          map: faceTex,
+          roughness: 0.42,
+          metalness: 0.08,
+          emissive: isSel ? '#38bdf8' : '#000000',
+          emissiveIntensity: isSel ? 0.2 : 0,
+        });
+        // BoxGeometry face order: +x, -x, +y, -y, +z (front audience), -z (back field)
+        materials = [baseMat, baseMat, baseMat, baseMat, logoFaceMat, logoFaceMat];
+      }
+
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(Math.max(0.8, pr.width), h, Math.max(0.6, pr.height)),
-        mat
+        materials
       );
       mesh.position.set(pr.x, h / 2, pr.y);
       mesh.rotation.y = -(pr.rotation || 0);
@@ -1148,6 +1345,9 @@ export class BandScene3D {
     lightingMood: LightingMood;
     focusWorldPos?: { x: number; y: number } | null;
     selfId?: string | null;
+    bandLogoUrl?: string;
+    flagImageUrl?: string;
+    backdropImageUrl?: string;
   }): Stage3DProjector {
     const {
       width,
@@ -1173,13 +1373,16 @@ export class BandScene3D {
       lightingMood,
       focusWorldPos,
       selfId,
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     } = opts;
 
     this.resize(width, height);
     this.syncLighting(lightingMood, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night');
-    this.syncPerformers(performers, instMap, uniformColors);
-    this.syncProps(props, selectedPropId);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
+    this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
+    this.syncProps(props, selectedPropId, bandLogoUrl, backdropImageUrl);
     this.beaconGroup.visible = false;
 
     const safeZoom = Math.max(0.45, Math.min(4.5, zoom));

@@ -164,6 +164,8 @@ export interface DrillSet {
   bpm: number;
   holdSeconds: number;
   transitionStyle: TransitionStyle;
+  /** Optional per-Set broadcast camera angle for 03 Timeline Director Cam & Video Export */
+  cameraAngle?: CameraAngleId;
   notes: string;
   performers: Array<{
     id: string;
@@ -254,6 +256,12 @@ export interface SavedBandDrill {
   customChoreos: CustomChoreo[];
   /** Per-drill saved music track (YouTube URL, direct URL, built-in rehearsal synth, or cached local MP3/WAV) */
   audioConfig?: DrillAudioConfig;
+  /** Optional uploaded School / Band Crest Logo (Data URL) stamped on 50-yd turf & DM podium */
+  bandLogoUrl?: string;
+  /** Optional uploaded Color Guard Flag silk design (Data URL) */
+  flagImageUrl?: string;
+  /** Optional uploaded Competition Backdrop wall design (Data URL) */
+  backdropImageUrl?: string;
 }
 
 export type StudioStep = 'roster' | 'stage' | 'timeline' | 'pov';

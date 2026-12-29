@@ -67,6 +67,12 @@ interface HistorySnapshot {
 interface BandState {
   showName: string;
   bandName: string;
+  /** Optional uploaded School / Band Crest Logo (Data URL) stamped on 50-yd turf & DM podium */
+  bandLogoUrl?: string;
+  /** Optional uploaded Color Guard Flag silk design (Data URL) */
+  flagImageUrl?: string;
+  /** Optional uploaded Competition Backdrop wall design (Data URL) */
+  backdropImageUrl?: string;
   activeDrillId: string;
   activeDrillPurpose: DrillPurpose;
   activeDrillVenueName: string;
@@ -127,6 +133,9 @@ interface BandState {
   // Actions
   setShowName: (name: string) => void;
   setBandName: (name: string) => void;
+  setBandLogoUrl: (url: string | undefined) => void;
+  setFlagImageUrl: (url: string | undefined) => void;
+  setBackdropImageUrl: (url: string | undefined) => void;
   updateActiveDrillMeta: (patch: {
     name?: string;
     purpose?: DrillPurpose;
@@ -554,7 +563,13 @@ export const useBandStore = create<BandState>()(
       showPropLinks: true,
       showGhostOnionSkin: false,
 
+      bandLogoUrl: undefined,
+      flagImageUrl: undefined,
+      backdropImageUrl: undefined,
       setBandName: (bandName) => set({ bandName }),
+      setBandLogoUrl: (bandLogoUrl) => set({ bandLogoUrl }),
+      setFlagImageUrl: (flagImageUrl) => set({ flagImageUrl }),
+      setBackdropImageUrl: (backdropImageUrl) => set({ backdropImageUrl }),
       setShowName: (name) =>
         set((state) => ({
           showName: name,
@@ -3754,6 +3769,9 @@ export const useBandStore = create<BandState>()(
       },
       partialize: (state) => ({
         bandName: state.bandName,
+        bandLogoUrl: state.bandLogoUrl,
+        flagImageUrl: state.flagImageUrl,
+        backdropImageUrl: state.backdropImageUrl,
         showName: state.showName,
         activeDrillId: state.activeDrillId,
         activeDrillPurpose: state.activeDrillPurpose,

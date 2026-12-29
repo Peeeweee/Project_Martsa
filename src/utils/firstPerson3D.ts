@@ -47,7 +47,11 @@ export function drawTimeline3DRealView(
   lightingMood: LightingMood = 'golden',
   orbitYawDeg = 0,
   orbitTilt = 1,
-  zoom = 1
+  zoom = 1,
+  props: PropObject[] = [],
+  bandLogoUrl?: string,
+  flagImageUrl?: string,
+  backdropImageUrl?: string
 ): boolean {
   const engine = getSharedBand3D();
   if (!engine) return false;
@@ -68,6 +72,10 @@ export function drawTimeline3DRealView(
     orbitYawDeg,
     orbitTilt,
     zoom,
+    props,
+    bandLogoUrl,
+    flagImageUrl,
+    backdropImageUrl,
   });
   ctx.drawImage(engine.canvas, 0, 0, width, height);
   return true;
@@ -103,6 +111,9 @@ export function drawStage3DInteractive(
     lightingMood: LightingMood;
     focusWorldPos?: { x: number; y: number } | null;
     selfId?: string | null;
+    bandLogoUrl?: string;
+    flagImageUrl?: string;
+    backdropImageUrl?: string;
   }
 ): Stage3DProjector | null {
   const engine = getSharedBand3D();
@@ -171,7 +182,10 @@ export function drawFirstPerson3DPOV(
   bpm = 120,
   isMoving = false,
   lightingMood?: LightingMood,
-  props?: PropObject[]
+  props?: PropObject[],
+  bandLogoUrl?: string,
+  flagImageUrl?: string,
+  backdropImageUrl?: string
 ) {
   // === PRIMARY ENGINE: TRUE THREE.JS WEBGL 3D REAL-HUMAN BAND VIEW ===
   const engine = getSharedBand3D();
@@ -194,6 +208,9 @@ export function drawFirstPerson3DPOV(
       sunlightMode,
       lightingMood,
       props,
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     });
     ctx.drawImage(engine.canvas, 0, 0, width, height);
 
