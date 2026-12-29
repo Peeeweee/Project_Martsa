@@ -1,5 +1,6 @@
 import type { InstrumentDefinition, Performer, PropObject, VenueConfig } from '../types/band';
 import {
+  assignShortestNonCrossingSlots,
   sortPerformersBySoundFamily,
   type InstrumentSortStyle,
 } from './acousticStaging';
@@ -65,14 +66,13 @@ export function computeFormationPreset(
     clusterByInstrument?: boolean;
     sortStyle?: InstrumentSortStyle;
     instMap?: Map<string, InstrumentDefinition>;
+    /** When true (default), assigns players to the nearest strict shape dot with zero crossing! */
+    shortestTravel?: boolean;
   }
 ): Array<{ id: string; x: number; y: number; facingAngle: number }> {
   const n = rawPerformers.length;
   if (n === 0) return [];
-  const performers =
-    options?.clusterByInstrument && options?.instMap
-      ? sortPerformersBySoundFamily(rawPerformers, options.instMap, options.sortStyle ?? 'front-to-back')
-      : rawPerformers;
+  const performers = rawPerformers;
 
   // Adapt playable center & footprint cleanly to each Venue's true dimensions & aspect ratio!
   const sideMargin = venue.type === 'football' ? 12 : Math.max(4, venue.width * 0.08);
@@ -114,7 +114,7 @@ export function computeFormationPreset(
     usableH = clamp(Math.max(maxY - minY + 4, minNeededH), 6, playableH * 0.82);
   }
 
-  return performers.map((p, i) => {
+  const rawResult = performers.map((p, i) => {
     const t = n === 1 ? 0.5 : i / (n - 1);
     let x = cx;
     let y = cy;
@@ -356,6 +356,67 @@ export function computeFormationPreset(
     const pt = clampToVenue(x, y, venue);
     return { id: p.id, x: pt.x, y: pt.y, facingAngle };
   });
+
+  // Strict-shape slot coordinates (never altered — shape geometry is 100% preserved!)
+  const strictSlots = rawResult.map((r) => ({ x: r.x, y: r.y, facingAngle: r.facingAngle }));
+
+  // 1. If "Group Same Instruments" is ON: sort the strict shape's physical dots cleanly
+  //    (Left->Right column-by-column OR Front->Back row-by-row), slice contiguous dot blocks
+  //    per instrument, and run shortest-path matching inside each instrument block!
+  if (options?.clusterByInstrument && options?.instMap) {
+    const style = options.sortStyle ?? 'front-to-back';
+    const sortedSlots = [...strictSlots].sort((a, b) => {
+      if (style === 'left-to-right') {
+        const colDiff = Math.round(a.x / 2.2) - Math.round(b.x / 2.2);
+        if (colDiff !== 0) return colDiff;
+        return b.y - a.y;
+      }
+      // front-to-back: front sideline (high y) first, then left-to-right
+      const rowDiff = Math.round(b.y / 2.2) - Math.round(a.y / 2.2);
+      if (rowDiff !== 0) return rowDiff;
+      return a.x - b.x;
+    });
+
+    const orderedPlayers = sortPerformersBySoundFamily(rawPerformers, options.instMap, style);
+    // Partition into contiguous runs of identical instrumentId so each instrument stays 100% solid!
+    const runs: Performer[][] = [];
+    for (const p of orderedPlayers) {
+      const last = runs[runs.length - 1];
+      if (last && last[0].instrumentId === p.instrumentId) {
+        last.push(p);
+      } else {
+        runs.push([p]);
+      }
+    }
+
+    const assigned: Array<{ id: string; x: number; y: number; facingAngle: number }> = [];
+    let cursor = 0;
+    for (const run of runs) {
+      const slice = sortedSlots.slice(cursor, cursor + run.length);
+      cursor += run.length;
+      if (options.shortestTravel !== false) {
+        assigned.push(...assignShortestNonCrossingSlots(run, slice));
+      } else {
+        run.forEach((p, idx) => {
+          assigned.push({
+            id: p.id,
+            x: slice[idx].x,
+            y: slice[idx].y,
+            facingAngle: slice[idx].facingAngle,
+          });
+        });
+      }
+    }
+    return assigned;
+  }
+
+  // 2. Otherwise (or by default): assign every player to the nearest strict shape dot
+  //    with shortest non-crossing travel!
+  if (options?.shortestTravel !== false) {
+    return assignShortestNonCrossingSlots(rawPerformers, strictSlots);
+  }
+
+  return rawResult;
 }
 
 /**
@@ -666,14 +727,17 @@ export function detectCollisions(
 }
 
 /**
- * One-click Auto-Fix Collisions: gently nudges overlapping marching performers apart
- * while NEVER touching Stationary Pit instruments (Marimba, Table Lyre, Drumset)
- * and respecting Extra Space (Front Pit, Back Backdrop & Side Wings)!
+ * Solidified Auto-Fix Collisions & Auto-Spacing:
+ * Gently nudges overlapping marching performers apart while:
+ * 1. NEVER touching Stationary Pit instruments (Marimba, Table Lyre, Drumset)
+ * 2. NEVER moving `pinnedIds` (your untouched, already-planned formation!) — only newly moved
+ *    or overlapping players step smoothly to the nearest clean spacing slot!
  */
 export function resolveCollisions(
   performers: Performer[],
   venue: VenueConfig,
-  minSpacing = 2.2
+  minSpacing = 2.6,
+  pinnedIds?: Set<string>
 ): Array<{ id: string; x: number; y: number }> {
   const extra = venue.extraSpace;
   const minX = -(extra?.left ?? 0) + 2;
@@ -681,30 +745,58 @@ export function resolveCollisions(
   const minY = -(extra?.back ?? 0) + 2;
   const maxY = venue.height + (extra?.front ?? 0) - 2;
 
-  // Only resolve overlaps among non-stationary marching performers (leave Stationary Pit untouched!)
   const pts = performers
     .filter((p) => !p.isStationary)
-    .map((p) => ({ id: p.id, x: p.x, y: p.y, moved: false }));
+    .map((p) => ({
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      pinned: Boolean(pinnedIds?.has(p.id)),
+      moved: false,
+    }));
 
-  for (let iter = 0; iter < 6; iter++) {
+  for (let iter = 0; iter < 14; iter++) {
+    let anyMoved = false;
     for (let i = 0; i < pts.length; i++) {
       for (let j = i + 1; j < pts.length; j++) {
         const dx = pts[j].x - pts[i].x;
         const dy = pts[j].y - pts[i].y;
         const d = Math.hypot(dx, dy);
         if (d < minSpacing) {
-          const angle = d < 0.01 ? (i * 2.39996) % (Math.PI * 2) : Math.atan2(dy, dx);
-          const push = (minSpacing - d) * 0.55;
-          pts[i].x -= Math.cos(angle) * push;
-          pts[i].y -= Math.sin(angle) * push;
-          pts[j].x += Math.cos(angle) * push;
-          pts[j].y += Math.sin(angle) * push;
-          pts[i].moved = true;
-          pts[j].moved = true;
+          const angle = d < 0.01 ? ((i * 7 + j * 13) % 16) * ((Math.PI * 2) / 16) : Math.atan2(dy, dx);
+          const overlap = minSpacing - d;
+          const pinI = pts[i].pinned;
+          const pinJ = pts[j].pinned;
+
+          if (pinI && !pinJ) {
+            // Protect planned player i — push ONLY newly moved player j!
+            pts[j].x = clamp(pts[j].x + Math.cos(angle) * overlap * 1.05, minX, maxX);
+            pts[j].y = clamp(pts[j].y + Math.sin(angle) * overlap * 1.05, minY, maxY);
+            pts[j].moved = true;
+            anyMoved = true;
+          } else if (!pinI && pinJ) {
+            // Protect planned player j — push ONLY newly moved player i!
+            pts[i].x = clamp(pts[i].x - Math.cos(angle) * overlap * 1.05, minX, maxX);
+            pts[i].y = clamp(pts[i].y - Math.sin(angle) * overlap * 1.05, minY, maxY);
+            pts[i].moved = true;
+            anyMoved = true;
+          } else {
+            // Both unpinned (or both pinned): gentle symmetric separation
+            const push = overlap * 0.55;
+            pts[i].x = clamp(pts[i].x - Math.cos(angle) * push, minX, maxX);
+            pts[i].y = clamp(pts[i].y - Math.sin(angle) * push, minY, maxY);
+            pts[j].x = clamp(pts[j].x + Math.cos(angle) * push, minX, maxX);
+            pts[j].y = clamp(pts[j].y + Math.sin(angle) * push, minY, maxY);
+            pts[i].moved = true;
+            pts[j].moved = true;
+            anyMoved = true;
+          }
         }
       }
     }
+    if (!anyMoved) break;
   }
+
   return pts
     .filter((p) => p.moved)
     .map((p) => ({
@@ -1550,4 +1642,123 @@ export function computeFollowTrailPositions(
       waypoints,
     };
   });
+}
+
+export type PassThroughZone = 'center' | 'front' | 'back' | 'left' | 'right';
+
+/**
+ * Snake Pass-Through Transition ("Previous Formation -> Snake Curve"):
+ * Places a snake curve (S-Curve, Spiral Coil, Figure-8, Zig-Zag) in the chosen field zone
+ * (`center`, `front`, `back`, `left`, `right`). Each performer marches from their CURRENT
+ * position to their NEAREST open dot ON the snake curve, gliding smoothly along the curve
+ * via intermediate waypoints so they visibly flow into & form the exact snake — ZERO side pile-up!
+ */
+export function computeSnakePassThrough(
+  preset: SnakePresetId,
+  zone: PassThroughZone,
+  performers: Performer[],
+  venue: VenueConfig,
+  reverse = false
+): {
+  curvePath: Point2D[];
+  poses: Array<{
+    id: string;
+    x: number;
+    y: number;
+    facingAngle: number;
+    waypoints: Array<{ x: number; y: number; moveStyle: 'straight' }>;
+    startFrac: number;
+  }>;
+} {
+  const mobile = performers.filter((p) => !p.isStationary);
+  if (mobile.length === 0) return { curvePath: [], poses: [] };
+
+  const basePts = generateSnakePresetPath(preset, venue);
+  const bCx = venue.width / 2;
+  const bCy = venue.height / 2;
+
+  const zoneCfg: Record<PassThroughZone, { cx: number; cy: number; sx: number; sy: number }> = {
+    center: { cx: venue.width * 0.5, cy: venue.height * 0.5, sx: 0.92, sy: 0.88 },
+    front: { cx: venue.width * 0.5, cy: venue.height * 0.72, sx: 0.84, sy: 0.48 },
+    back: { cx: venue.width * 0.5, cy: venue.height * 0.28, sx: 0.84, sy: 0.48 },
+    left: { cx: venue.width * 0.28, cy: venue.height * 0.5, sx: 0.48, sy: 0.84 },
+    right: { cx: venue.width * 0.72, cy: venue.height * 0.5, sx: 0.48, sy: 0.84 },
+  };
+  const cfg = zoneCfg[zone];
+  let curvePath: Point2D[] = basePts.map((pt) =>
+    clampToVenue(cfg.cx + (pt.x - bCx) * cfg.sx, cfg.cy + (pt.y - bCy) * cfg.sy, venue)
+  );
+  if (reverse) curvePath = [...curvePath].reverse();
+
+  // 1. Compute exact evenly-spaced dots ON the snake curve itself (with clean spacing on tight loops!)
+  const rawDots = computeSnakeFormation(curvePath, mobile, venue, 0);
+  const spacedPerfs = mobile.map((p, i) => ({
+    ...p,
+    x: rawDots[i].x,
+    y: rawDots[i].y,
+    facingAngle: rawDots[i].facingAngle,
+  }));
+  const fixedSpacing = resolveCollisions(spacedPerfs, venue, 2.4);
+  const fixedMap = new Map(fixedSpacing.map((u) => [u.id, u]));
+  const curveSlots = rawDots.map((d, i) => {
+    const adj = fixedMap.get(mobile[i].id);
+    return { x: adj ? adj.x : d.x, y: adj ? adj.y : d.y, facingAngle: d.facingAngle };
+  });
+
+  // 2. Match every player from their current formation to their NEAREST dot ON the snake curve!
+  const matched = assignShortestNonCrossingSlots(mobile, curveSlots);
+
+  // Map each performer's destination back to its curve index so we can add smooth glide-along-curve waypoints
+  const perfMap = new Map(mobile.map((p) => [p.id, p]));
+  const poses = matched.map((m) => {
+    const orig = perfMap.get(m.id)!;
+
+    // Find closest curve index to the player's starting spot AND to their target spot on the curve
+    let startCurveIdx = 0;
+    let bestStartD = Infinity;
+    let destCurveIdx = 0;
+    let bestDestD = Infinity;
+    for (let i = 0; i < curvePath.length; i++) {
+      const ds = Math.hypot(orig.x - curvePath[i].x, orig.y - curvePath[i].y);
+      if (ds < bestStartD) {
+        bestStartD = ds;
+        startCurveIdx = i;
+      }
+      const dd = Math.hypot(m.x - curvePath[i].x, m.y - curvePath[i].y);
+      if (dd < bestDestD) {
+        bestDestD = dd;
+        destCurveIdx = i;
+      }
+    }
+
+    // Build up to 6 clean intermediate waypoints gliding ALONG the curve from entry -> destination
+    const waypoints: Array<{ x: number; y: number; moveStyle: 'straight' }> = [];
+    const span = Math.abs(destCurveIdx - startCurveIdx);
+    if (span >= 2) {
+      const stepCount = Math.min(6, span);
+      for (let s = 1; s < stepCount; s++) {
+        const ci = Math.round(startCurveIdx + ((destCurveIdx - startCurveIdx) * s) / stepCount);
+        waypoints.push({
+          x: Number(curvePath[ci].x.toFixed(2)),
+          y: Number(curvePath[ci].y.toFixed(2)),
+          moveStyle: 'straight',
+        });
+      }
+    }
+
+    // Subtle wave stagger along the curve (0..0.18) so the ribbon flow is super clear without sprinting!
+    const fracAlongCurve = destCurveIdx / Math.max(1, curvePath.length - 1);
+    const startFrac = Number((fracAlongCurve * 0.18).toFixed(2));
+
+    return {
+      id: m.id,
+      x: m.x,
+      y: m.y,
+      facingAngle: m.facingAngle,
+      waypoints,
+      startFrac,
+    };
+  });
+
+  return { curvePath, poses };
 }

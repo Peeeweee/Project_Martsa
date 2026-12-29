@@ -823,7 +823,7 @@ export interface GatherOptions {
  * Assigns each performer to a target slot so total marching distance is minimized
  * and crossing paths are untangled cleanly!
  */
-function assignShortestNonCrossingSlots(
+export function assignShortestNonCrossingSlots(
   performers: Performer[],
   slots: Array<{ x: number; y: number; facingAngle: number }>
 ): Array<{ id: string; x: number; y: number; facingAngle: number }> {
