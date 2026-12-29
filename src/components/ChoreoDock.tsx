@@ -18,6 +18,10 @@ import {
   Copy,
   ClipboardPaste,
   Columns2,
+  Upload,
+  X,
+  Flag,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   JiggyDiceIcon,
@@ -107,6 +111,12 @@ const BAND_FACING_OPTIONS: Array<{ mode: BandFacingMode; label: string }> = [
 export const ChoreoDock: React.FC = () => {
   const {
     performers,
+    props,
+    addProp,
+    flagImageUrl,
+    setFlagImageUrl,
+    backdropImageUrl,
+    setBackdropImageUrl,
     instruments,
     sets,
     activeSetId,
@@ -197,6 +207,54 @@ export const ChoreoDock: React.FC = () => {
     symmetrical: true,
     frameGuard: true,
   });
+
+  const flagFileRef = useRef<HTMLInputElement>(null);
+  const backdropFileRef = useRef<HTMLInputElement>(null);
+
+  const handleUploadStageArt = (file: File, kind: 'flag' | 'backdrop') => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result);
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = kind === 'backdrop' ? 1024 : 512;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        const outUrl = ctx ? (ctx.drawImage(img, 0, 0, w, h), c.toDataURL('image/png')) : src;
+        if (kind === 'flag') {
+          setFlagImageUrl(outUrl);
+          martsaGuard.notify({
+            tag: 'FLAG DESIGN APPLIED',
+            title: 'Updated Color Guard silk flags in 3D',
+            tone: 'success',
+          });
+        } else {
+          setBackdropImageUrl(outUrl);
+          const hasBackdrop = props.some(
+            (pr) => pr.type === 'backdrop' || pr.type === 'banner' || pr.label.toLowerCase().includes('backdrop')
+          );
+          if (!hasBackdrop) {
+            addProp('backdrop', 'Show Backdrop');
+          }
+          martsaGuard.notify({
+            tag: 'BACKDROP APPLIED',
+            title: 'Updated 3D Competition Backdrop wall',
+            description: hasBackdrop
+              ? 'Applied your artwork to the Backdrop prop.'
+              : 'Auto-placed a 3D Backfield Backdrop wall with your artwork!',
+            tone: 'success',
+          });
+        }
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const targetPerformers = useMemo(() => {
     // Whole-band shapes automatically protect Stationary Front Pit players (Marimba / Table Lyre)!
@@ -1656,6 +1714,126 @@ export const ChoreoDock: React.FC = () => {
                 >
                   Center Out
                 </button>
+              </div>
+            </div>
+
+            {/* Stage Visual Designs: Separate Color Guard Flag Silk & 3D Backdrop Wall Uploads */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <div className="font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                Stage Designs (Flags &amp; Backdrop)
+              </div>
+
+              <input
+                ref={flagFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadStageArt(f, 'flag');
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={backdropFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadStageArt(f, 'backdrop');
+                  e.target.value = '';
+                }}
+              />
+
+              {/* 1. Color Guard Flag Silk Design */}
+              <div
+                className="flex items-center gap-2 p-1.5 rounded-xl border"
+                style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+              >
+                <div
+                  className="w-9 h-7 rounded-md border overflow-hidden flex items-center justify-center shrink-0"
+                  style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-card)' }}
+                >
+                  {flagImageUrl ? (
+                    <img src={flagImageUrl} alt="Flag Design" className="w-full h-full object-cover" />
+                  ) : (
+                    <Flag className="w-3.5 h-3.5 text-purple-500" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">Color Guard Flags</div>
+                  <div className="text-[9px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                    {flagImageUrl ? 'Custom silk active' : 'Custom silk artwork'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => flagFileRef.current?.click()}
+                  className="px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer hover:border-[#E5482B] shrink-0"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{flagImageUrl ? 'Edit' : 'Upload'}</span>
+                </button>
+                {flagImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setFlagImageUrl(undefined)}
+                    title="Reset Color Guard flags to solid color"
+                    className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* 2. Competition Backdrop Wall Design */}
+              <div
+                className="flex items-center gap-2 p-1.5 rounded-xl border"
+                style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+              >
+                <div
+                  className="w-9 h-7 rounded-md border overflow-hidden flex items-center justify-center shrink-0"
+                  style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-card)' }}
+                >
+                  {backdropImageUrl ? (
+                    <img src={backdropImageUrl} alt="Backdrop Design" className="w-full h-full object-cover" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 text-sky-500" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">Show Backdrop</div>
+                  <div className="text-[9px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                    {backdropImageUrl ? '3D wall art active' : 'Backfield wall banner'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => backdropFileRef.current?.click()}
+                  className="px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer hover:border-[#E5482B] shrink-0"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{backdropImageUrl ? 'Edit' : 'Upload'}</span>
+                </button>
+                {backdropImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setBackdropImageUrl(undefined)}
+                    title="Remove Backdrop artwork"
+                    className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
             </div>
 

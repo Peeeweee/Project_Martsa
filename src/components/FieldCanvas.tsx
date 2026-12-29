@@ -105,6 +105,9 @@ function lerpAngle(a: number, b: number, t: number): number {
 
 export const FieldCanvas: React.FC = () => {
   const {
+    bandLogoUrl,
+    flagImageUrl,
+    backdropImageUrl,
     instruments,
     performers,
     props,
@@ -671,6 +674,9 @@ export const FieldCanvas: React.FC = () => {
           elapsedSec,
           isAnimating: isAnimating || Boolean(previewOverride),
           lightingMood: stageLightingMood,
+          bandLogoUrl,
+          flagImageUrl,
+          backdropImageUrl,
         });
         if (proj) {
           stage3DProjectorRef.current = proj;
@@ -1168,6 +1174,9 @@ export const FieldCanvas: React.FC = () => {
       inspectedMarker,
       isDrawingSnake,
       activeSet?.counts,
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     ]
   );
 

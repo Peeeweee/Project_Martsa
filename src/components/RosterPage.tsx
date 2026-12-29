@@ -96,6 +96,8 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     showName,
     bandName,
     setBandName,
+    bandLogoUrl,
+    setBandLogoUrl,
     activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
@@ -187,6 +189,39 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
   // Saved confirmation toast
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const rosterFileInputRef = useRef<HTMLInputElement>(null);
+  const bandLogoInputRef = useRef<HTMLInputElement>(null);
+
+  const handleUploadBandLogo = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result);
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 512;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          setBandLogoUrl(c.toDataURL('image/png'));
+        } else {
+          setBandLogoUrl(src);
+        }
+        martsaGuard.notify({
+          tag: 'BAND LOGO UPDATED',
+          title: 'School / Band Logo stamped on 3D Stadium',
+          description: 'Visible on the 50-yard line turf and Drum Major Podium. Upload Flag & Backdrop art in 02 Stage → Tools.',
+          tone: 'success',
+        });
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const localSavedDrills = useMemo(
     () => savedDrills.filter((d) => !d.archived),
@@ -476,25 +511,97 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                 <span>{summary.support} PROPS &amp; LEAD</span>
               </div>
 
-              {bandName && (
-                <div className="pt-0.5">
+              {/* Band Identity + Prominent Band Logo Crest Card (50-yd Turf & DM Podium) */}
+              <div className="pt-1 flex flex-wrap items-center gap-3">
+                <input
+                  ref={bandLogoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadBandLogo(f);
+                    e.target.value = '';
+                  }}
+                />
+
+                {/* Dedicated Band Crest Tile — impossible to miss, clean Swiss editorial framing */}
+                <div
+                  className="inline-flex items-center gap-3 pl-2 pr-2.5 py-2 rounded-xl border-l-[3px] border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                    borderLeftColor: '#E5482B',
+                  }}
+                >
                   <button
-                    onClick={handleOpenEditDetails}
-                    title="Your Marching Band Name — click to edit details"
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border cursor-pointer transition-colors hover:border-[#E5482B]"
+                    type="button"
+                    onClick={() => bandLogoInputRef.current?.click()}
+                    title="Click to upload or replace your School / Band Logo (50-yard line turf & Drum Major Podium)"
+                    className="w-11 h-11 rounded-lg border border-dashed flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors hover:border-[#E5482B]"
                     style={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-color)',
-                      color: 'var(--text-primary)',
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: bandLogoUrl ? 'var(--border-strong)' : 'rgba(229,72,43,0.45)',
                     }}
                   >
-                    <JiggyBandShieldIcon size={16} className="shrink-0" />
-                    <span className="font-display text-sm font-bold tracking-tight">
-                      {bandName}
-                    </span>
+                    {bandLogoUrl ? (
+                      <img
+                        src={bandLogoUrl}
+                        alt="Band Crest"
+                        className="w-full h-full object-contain p-0.5"
+                      />
+                    ) : (
+                      <JiggyBandShieldIcon size={22} />
+                    )}
                   </button>
+
+                  <div className="min-w-0">
+                    {bandName && (
+                      <button
+                        type="button"
+                        onClick={handleOpenEditDetails}
+                        title="Click to edit Band Name & Drill Details"
+                        className="block font-display text-sm font-extrabold tracking-tight leading-tight hover:text-[#E5482B] transition-colors cursor-pointer text-left truncate max-w-[220px]"
+                      >
+                        {bandName}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => bandLogoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold cursor-pointer transition-colors bg-[#E5482B] text-white hover:opacity-90"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>{bandLogoUrl ? 'Change Band Logo' : 'Upload Band Logo'}</span>
+                      </button>
+                      <span
+                        className="font-mono-meta text-[9px] uppercase tracking-wider"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        50-yd Turf · Podium
+                      </span>
+                      {bandLogoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBandLogoUrl(undefined);
+                            martsaGuard.notify({
+                              tag: 'LOGO REMOVED',
+                              title: 'Cleared Band Logo from turf & podium',
+                              tone: 'info',
+                            });
+                          }}
+                          title="Remove Band Logo"
+                          className="p-0.5 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              )}
+              </div>
 
               {!isRenamingShow ? (
                 <div className="space-y-1.5">

@@ -78,6 +78,9 @@ function directionLabel(dx: number, dy: number): string {
 export const PlayerPOVPage: React.FC = () => {
   const {
     showName,
+    bandLogoUrl,
+    flagImageUrl,
+    backdropImageUrl,
     performers,
     instruments,
     props,
@@ -656,6 +659,9 @@ export const PlayerPOVPage: React.FC = () => {
           lightingMood: povLightingMood,
           focusWorldPos: focusPos,
           selfId: liveMe?.id ?? null,
+          bandLogoUrl,
+          flagImageUrl,
+          backdropImageUrl,
         });
 
         if (proj && liveMe) {
@@ -765,7 +771,10 @@ export const PlayerPOVPage: React.FC = () => {
           nextSet?.bpm ?? currentSet?.bpm ?? 120,
           isPlayingMove,
           povLightingMood,
-          props
+          props,
+          bandLogoUrl,
+          flagImageUrl,
+          backdropImageUrl
         );
         eyeClickTargetsRef.current = (quadEyeLabels ?? [])
           .filter((l) => l.id !== '__next__')
@@ -815,7 +824,10 @@ export const PlayerPOVPage: React.FC = () => {
           nextSet?.bpm ?? currentSet?.bpm ?? 120,
           isPlayingMove,
           povLightingMood,
-          props
+          props,
+          bandLogoUrl,
+          flagImageUrl,
+          backdropImageUrl
         );
         eyeClickTargetsRef.current = (heroLabels ?? [])
           .filter((l) => l.id !== '__next__')
@@ -928,6 +940,9 @@ export const PlayerPOVPage: React.FC = () => {
       sunlightMode,
       isPlayingMove,
       fieldTheme,
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     ]
   );
 
