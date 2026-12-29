@@ -97,6 +97,9 @@ interface TimelineSegment {
 export const TimelinePage: React.FC = () => {
   const {
     showName,
+    bandLogoUrl,
+    flagImageUrl,
+    backdropImageUrl,
     sets,
     customSquads,
     performers,
@@ -141,6 +144,7 @@ export const TimelinePage: React.FC = () => {
   const [voiceCallerOn, setVoiceCallerOn] = useState(false);
   const [splitScreen, setSplitScreen] = useState(false);
   const [realView3D, setRealView3D] = useState(true);
+  const [directorCamOn, setDirectorCamOn] = useState(false);
   const [lightingMood, setLightingMood] = useState<LightingMood>('golden');
   const [orbitYaw3D, setOrbitYaw3D] = useState(0);
   const [orbitTilt3D, setOrbitTilt3D] = useState(1);
@@ -430,6 +434,10 @@ export const TimelinePage: React.FC = () => {
       const isBandMoving =
         isPlaying &&
         Boolean(activeSeg && activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0);
+      const effectiveCameraAngle: CameraAngleId =
+        directorCamOn && activeSeg && sets[activeSeg.setIndex]?.cameraAngle
+          ? sets[activeSeg.setIndex].cameraAngle!
+          : cameraAngle;
 
       if (splitScreen) {
         const hw = Math.floor(size.width / 2);
@@ -442,7 +450,7 @@ export const TimelinePage: React.FC = () => {
             ctx,
             hw,
             size.height,
-            cameraAngle,
+            effectiveCameraAngle,
             framePerformers,
             instMap,
             venue,
@@ -454,7 +462,11 @@ export const TimelinePage: React.FC = () => {
             lightingMood,
             autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
             orbitTilt3D,
-            timelineZoom
+            timelineZoom,
+            frameProps,
+            bandLogoUrl,
+            flagImageUrl,
+            backdropImageUrl
           );
           ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
           ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
@@ -472,7 +484,7 @@ export const TimelinePage: React.FC = () => {
             0,
             hw,
             size.height,
-            { ...vp, width: hw, height: size.height, viewMode: 'stadium-25d', cameraAngle: 'front-press' },
+            { ...vp, width: hw, height: size.height, viewMode: 'stadium-25d', cameraAngle: effectiveCameraAngle },
             'PRESS BOX · 2.5D'
           );
         }
@@ -495,7 +507,7 @@ export const TimelinePage: React.FC = () => {
           ctx,
           size.width,
           size.height,
-          cameraAngle,
+          effectiveCameraAngle,
           framePerformers,
           instMap,
           venue,
@@ -507,10 +519,19 @@ export const TimelinePage: React.FC = () => {
           lightingMood,
           autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
           orbitTilt3D,
-          timelineZoom
+          timelineZoom,
+          frameProps,
+          bandLogoUrl,
+          flagImageUrl,
+          backdropImageUrl
         );
       } else {
-        renderSceneInRect(0, 0, size.width, size.height, { ...vp, zoom: timelineZoom });
+        renderSceneInRect(0, 0, size.width, size.height, {
+          ...vp,
+          cameraAngle: effectiveCameraAngle,
+          viewMode: effectiveCameraAngle === 'top-down' ? 'top-down' : 'stadium-25d',
+          zoom: timelineZoom,
+        });
       }
 
       // Live Band Director HUD: Set Name · Measure · Count / Total · BPM (baked into recorded .webm!)
@@ -550,6 +571,7 @@ export const TimelinePage: React.FC = () => {
       instMap,
       splitScreen,
       realView3D,
+      directorCamOn,
       lightingMood,
       orbitYaw3D,
       orbitTilt3D,
@@ -563,6 +585,9 @@ export const TimelinePage: React.FC = () => {
       performers.length,
       uniformColors,
       sets,
+      bandLogoUrl,
+      flagImageUrl,
+      backdropImageUrl,
     ]
   );
 
@@ -861,11 +886,37 @@ export const TimelinePage: React.FC = () => {
               className="flex items-center gap-1 p-0.5 rounded-full border"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
-              <label className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold">
-                <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+              <label
+                className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold"
+                title={
+                  directorCamOn && activeEditSet
+                    ? `Editing camera angle for ${activeEditSet.name} (Per-Set Cam is ON)`
+                    : 'Global camera angle for the entire show'
+                }
+              >
+                <Camera
+                  className="w-3.5 h-3.5"
+                  style={{ color: directorCamOn ? '#10b981' : 'var(--text-secondary)' }}
+                />
+                {directorCamOn && activeEditSet && (
+                  <span className="font-mono-meta text-[9px] font-extrabold uppercase text-emerald-600 dark:text-emerald-400">
+                    S{selectedSetIdx + 1}:
+                  </span>
+                )}
                 <select
-                  value={cameraAngle}
-                  onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
+                  value={
+                    directorCamOn && activeEditSet
+                      ? activeEditSet.cameraAngle ?? cameraAngle
+                      : cameraAngle
+                  }
+                  onChange={(e) => {
+                    const nextCam = e.target.value as CameraAngleId;
+                    if (directorCamOn && activeEditSet) {
+                      updateSet(activeEditSet.id, { cameraAngle: nextCam });
+                    } else {
+                      setCameraAngle(nextCam);
+                    }
+                  }}
                   className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
                 >
                   {CAMERA_ANGLES.map((c) => (
@@ -924,6 +975,50 @@ export const TimelinePage: React.FC = () => {
                     <Orbit className="w-3 h-3" />
                     <span className="hidden md:inline">360° Orbit</span>
                   </button>
+
+                  <button
+                    onClick={() => setDirectorCamOn((v) => !v)}
+                    title={
+                      directorCamOn
+                        ? 'Per-Set Cam ON: each Set uses its own camera angle (pick any Set below, then change the camera dropdown on the left)'
+                        : 'Per-Set Cam OFF: one camera for the whole show. Turn ON to switch camera angles per Set during playback & Record Video!'
+                    }
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: directorCamOn ? '#10b981' : 'transparent',
+                      color: directorCamOn ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span className="hidden md:inline">Per-Set Cam</span>
+                  </button>
+
+                  {directorCamOn && sets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const broadcastCycle: CameraAngleId[] = [
+                          'front-press',
+                          'high-bleachers',
+                          'left-sideline',
+                          'top-down',
+                          'right-sideline',
+                          'back-field',
+                        ];
+                        sets.forEach((s, idx) => {
+                          const angle =
+                            idx === 0 || idx === sets.length - 1
+                              ? 'front-press'
+                              : broadcastCycle[idx % broadcastCycle.length];
+                          updateSet(s.id, { cameraAngle: angle });
+                        });
+                      }}
+                      title="Auto-assign varied broadcast camera angles across all Sets for Record Video"
+                      className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors"
+                    >
+                      Auto-Mix
+                    </button>
+                  )}
                 </>
               )}
 
@@ -1358,8 +1453,15 @@ export const TimelinePage: React.FC = () => {
                       {idx === 0 ? `Hold ${s.holdSeconds}s` : `${s.counts}ct · ${s.durationSeconds}s`}
                     </span>
                   </div>
-                  <div className="text-[10px] opacity-75 mt-0.5 truncate">
-                    {idx === 0 ? 'Opening Formation' : `${STYLE_LABELS[s.transitionStyle]} · ${s.bpm} BPM`}
+                  <div className="flex items-center justify-between gap-1 text-[10px] opacity-75 mt-0.5">
+                    <span className="truncate">
+                      {idx === 0 ? 'Opening Formation' : `${STYLE_LABELS[s.transitionStyle]} · ${s.bpm} BPM`}
+                    </span>
+                    {directorCamOn && s.cameraAngle && (
+                      <span className="font-mono-meta text-[9px] px-1 py-0 rounded bg-black/15 shrink-0">
+                        {CAMERA_ANGLES.find((c) => c.id === s.cameraAngle)?.label ?? s.cameraAngle}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
