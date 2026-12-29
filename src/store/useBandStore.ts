@@ -7,10 +7,19 @@ import { MARKER_PRESETS, type MarkerPresetId } from '../data/drillMeta';
 import {
   buildSnakeChainIds,
   computeFollowTrailPositions,
+  computeSnakeFormation,
+  computeSnakePassThrough,
   pullSnakeChain,
+  resolveCollisions,
   snapPositionsToLines,
+  type PassThroughZone,
+  type SnakePresetId,
 } from '../utils/formations';
-import { gatherPerformersAtSpot, type GatherOptions } from '../utils/acousticStaging';
+import {
+  assignShortestNonCrossingSlots,
+  gatherPerformersAtSpot,
+  type GatherOptions,
+} from '../utils/acousticStaging';
 import { buildTenMinuteExampleShow } from '../data/exampleShows';
 import {
   clearSharedShowAudio,
@@ -253,6 +262,16 @@ interface BandState {
   autoFillUnplacedPerformers: () => number;
   startFollowTrail: (ids: string[]) => void;
   startFollowTrailByMode: (mode: 'row' | 'col') => number;
+  setFollowTrailHead: (performerId: string) => void;
+  setFollowTrailTail: (performerId: string) => void;
+  applyFollowTrailCurve: (ids: string[], curvePath: Array<{ x: number; y: number }>, label: string) => void;
+  applySnakePassThrough: (
+    ids: string[],
+    preset: SnakePresetId,
+    zone: PassThroughZone,
+    label: string,
+    reverse?: boolean
+  ) => void;
   straightenSelectedLine: (axis: 'row' | 'col' | 'auto', customIds?: string[]) => number;
   isPickingGatherSpot: boolean;
   setIsPickingGatherSpot: (picking: boolean) => void;
@@ -1416,14 +1435,33 @@ export const useBandStore = create<BandState>()(
             y: p.y,
             facingAngle: p.facingAngle,
           }));
-          set((state) => ({
-            venue: nextVenue,
-            performers: [...others, ...existingOfInst, ...newPerformers],
-            sets: state.sets.map((s) => ({
+          set((state) => {
+            const nextSets = state.sets.map((s) => ({
               ...s,
               performers: [...s.performers, ...newSnaps],
-            })),
-          }));
+            }));
+            // STRICTLY switch to Set 1 · Opening when adding new members mid-show so you place them from Set 1!
+            if (isMidShow && nextSets.length > 0) {
+              const set1 = nextSets[0];
+              const set1Map = new Map(set1.performers.map((sp) => [sp.id, sp]));
+              const allPerfs = [...others, ...existingOfInst, ...newPerformers].map((p) => {
+                const s1 = set1Map.get(p.id);
+                return s1 ? { ...p, x: s1.x, y: s1.y, facingAngle: s1.facingAngle } : p;
+              });
+              return {
+                venue: nextVenue,
+                activeSetId: set1.id,
+                performers: allPerfs,
+                sets: nextSets,
+                selectedPerformerIds: newPerformers.map((p) => p.id),
+              };
+            }
+            return {
+              venue: nextVenue,
+              performers: [...others, ...existingOfInst, ...newPerformers],
+              sets: nextSets,
+            };
+          });
         }
       },
 
@@ -2050,6 +2088,7 @@ export const useBandStore = create<BandState>()(
         const maxY = venue.height + (extra?.front ?? 0) - 1.5;
         set((state) => {
           const stationaryMoved = new Map<string, { x: number; y: number }>();
+          const newlyPlacedInShow = new Map<string, { x: number; y: number }>();
           const performers = state.performers.map((p) => {
             const u = map.get(p.id);
             if (!u) return p;
@@ -2058,12 +2097,16 @@ export const useBandStore = create<BandState>()(
             if (p.isStationary) {
               stationaryMoved.set(p.id, { x: nx, y: ny });
             }
+            const placedNow = Boolean(p.isUnplaced && ny >= 0 && ny <= venue.height);
+            if (placedNow) {
+              newlyPlacedInShow.set(p.id, { x: nx, y: ny });
+            }
             return {
               ...p,
               x: nx,
               y: ny,
               // Once dragged onto the playable field, clear the New Member unplaced alert!
-              isUnplaced: p.isUnplaced && ny >= 0 && ny <= venue.height ? false : p.isUnplaced,
+              isUnplaced: placedNow ? false : p.isUnplaced,
             };
           });
           return {
@@ -2084,13 +2127,18 @@ export const useBandStore = create<BandState>()(
                   })),
                 };
               }
-              // Stationary Pit players stay synced at their assigned fixed Pit spot across ALL Sets!
-              if (stationaryMoved.size > 0) {
+              // Sync stationary Pit players AND any newly placed mid-show newcomers still parked in staging (including Set 1!)
+              if (stationaryMoved.size > 0 || newlyPlacedInShow.size > 0) {
                 return {
                   ...s,
                   performers: s.performers.map((sp) => {
                     const sm = stationaryMoved.get(sp.id);
-                    return sm ? { ...sp, x: sm.x, y: sm.y } : sp;
+                    if (sm) return { ...sp, x: sm.x, y: sm.y };
+                    const np = newlyPlacedInShow.get(sp.id);
+                    if (np) {
+                      return { ...sp, x: np.x, y: np.y };
+                    }
+                    return sp;
                   }),
                 };
               }
@@ -2750,6 +2798,342 @@ export const useBandStore = create<BandState>()(
         });
       },
 
+      setFollowTrailHead: (performerId) => {
+        const { performers, followTrailIds, snakeChainIds, selectedPerformerIds } = get();
+        const perfMap = new Map(performers.map((p) => [p.id, p]));
+        const anchor = perfMap.get(performerId);
+        if (!anchor || anchor.isStationary) return;
+
+        // If Connected Snake is active and includes this player, re-chain Connected Snake with this player as HEAD!
+        if (snakeChainIds.length >= 2 && snakeChainIds.includes(performerId)) {
+          const pool = snakeChainIds
+            .map((id) => perfMap.get(id))
+            .filter((p): p is Performer => Boolean(p && p.id !== performerId));
+          const ordered: Performer[] = [anchor];
+          const remaining = [...pool];
+          while (remaining.length > 0) {
+            const last = ordered[ordered.length - 1];
+            let bestIdx = 0;
+            let bestD = Infinity;
+            for (let i = 0; i < remaining.length; i++) {
+              const d = Math.hypot(remaining[i].x - last.x, remaining[i].y - last.y);
+              if (d < bestD) {
+                bestD = d;
+                bestIdx = i;
+              }
+            }
+            ordered.push(remaining.splice(bestIdx, 1)[0]);
+          }
+          set({ snakeChainIds: ordered.map((p) => p.id) });
+          martsaGuard.notify({
+            tag: 'SNAKE HEAD SET',
+            title: `${anchor.name || anchor.code} is now the Snake HEAD`,
+            tone: 'info',
+          });
+          return;
+        }
+
+        // Otherwise build/re-chain Follow Trail with `performerId` as index 0 (cyan LEADER) — zero player movement!
+        const baseIds =
+          followTrailIds.length >= 2 && followTrailIds.includes(performerId)
+            ? followTrailIds
+            : selectedPerformerIds.length >= 2 && selectedPerformerIds.includes(performerId)
+            ? selectedPerformerIds
+            : performers.filter((p) => !p.isStationary).map((p) => p.id);
+
+        const remaining = baseIds
+          .filter((id) => id !== performerId)
+          .map((id) => perfMap.get(id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (remaining.length === 0) return;
+
+        const ordered: Performer[] = [anchor];
+        while (remaining.length > 0) {
+          const last = ordered[ordered.length - 1];
+          let bestIdx = 0;
+          let bestD = Infinity;
+          for (let i = 0; i < remaining.length; i++) {
+            const d = Math.hypot(remaining[i].x - last.x, remaining[i].y - last.y);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = i;
+            }
+          }
+          ordered.push(remaining.splice(bestIdx, 1)[0]);
+        }
+
+        const orderedIds = ordered.map((p) => p.id);
+        const startPoints = ordered.map((p) => ({ x: p.x, y: p.y }));
+        set({
+          snakeChainIds: [],
+          snakeChainBackup: null,
+          followTrailIds: orderedIds,
+          followTrailStartPoints: startPoints,
+          followTrailDrawnPath: [{ x: startPoints[0].x, y: startPoints[0].y }],
+          selectedPerformerIds: orderedIds,
+          lastChoreoLabel: `Leader set to ${anchor.name || anchor.code} (${orderedIds.length})`,
+        });
+        martsaGuard.notify({
+          tag: 'FOLLOW TRAIL LEADER',
+          title: `${anchor.name || anchor.code} is now the cyan LEADER (Head)`,
+          description: 'Drag them to lead the curve, or click Stop & Free Band for the next formation.',
+          tone: 'success',
+        });
+      },
+
+      setFollowTrailTail: (performerId) => {
+        const { performers, followTrailIds, snakeChainIds, selectedPerformerIds } = get();
+        const perfMap = new Map(performers.map((p) => [p.id, p]));
+        const tailAnchor = perfMap.get(performerId);
+        if (!tailAnchor || tailAnchor.isStationary) return;
+
+        if (snakeChainIds.length >= 2 && snakeChainIds.includes(performerId)) {
+          const pool = snakeChainIds
+            .map((id) => perfMap.get(id))
+            .filter((p): p is Performer => Boolean(p && p.id !== performerId));
+          const rev: Performer[] = [tailAnchor];
+          const remaining = [...pool];
+          while (remaining.length > 0) {
+            const last = rev[rev.length - 1];
+            let bestIdx = 0;
+            let bestD = Infinity;
+            for (let i = 0; i < remaining.length; i++) {
+              const d = Math.hypot(remaining[i].x - last.x, remaining[i].y - last.y);
+              if (d < bestD) {
+                bestD = d;
+                bestIdx = i;
+              }
+            }
+            rev.push(remaining.splice(bestIdx, 1)[0]);
+          }
+          rev.reverse(); // Now tailAnchor is strictly LAST (TAIL)!
+          set({ snakeChainIds: rev.map((p) => p.id) });
+          martsaGuard.notify({
+            tag: 'SNAKE TAIL SET',
+            title: `${tailAnchor.name || tailAnchor.code} is now the Snake TAIL`,
+            tone: 'info',
+          });
+          return;
+        }
+
+        const baseIds =
+          followTrailIds.length >= 2 && followTrailIds.includes(performerId)
+            ? followTrailIds
+            : selectedPerformerIds.length >= 2 && selectedPerformerIds.includes(performerId)
+            ? selectedPerformerIds
+            : performers.filter((p) => !p.isStationary).map((p) => p.id);
+
+        const remaining = baseIds
+          .filter((id) => id !== performerId)
+          .map((id) => perfMap.get(id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (remaining.length === 0) return;
+
+        // Chain outward from Tail, then reverse so Tail is strictly LAST and opposite end is LEADER!
+        const rev: Performer[] = [tailAnchor];
+        while (remaining.length > 0) {
+          const last = rev[rev.length - 1];
+          let bestIdx = 0;
+          let bestD = Infinity;
+          for (let i = 0; i < remaining.length; i++) {
+            const d = Math.hypot(remaining[i].x - last.x, remaining[i].y - last.y);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = i;
+            }
+          }
+          rev.push(remaining.splice(bestIdx, 1)[0]);
+        }
+        rev.reverse();
+
+        const orderedIds = rev.map((p) => p.id);
+        const startPoints = rev.map((p) => ({ x: p.x, y: p.y }));
+        set({
+          snakeChainIds: [],
+          snakeChainBackup: null,
+          followTrailIds: orderedIds,
+          followTrailStartPoints: startPoints,
+          followTrailDrawnPath: [{ x: startPoints[0].x, y: startPoints[0].y }],
+          selectedPerformerIds: orderedIds,
+          lastChoreoLabel: `Tail set to ${tailAnchor.name || tailAnchor.code} (${orderedIds.length})`,
+        });
+        martsaGuard.notify({
+          tag: 'FOLLOW TRAIL TAIL',
+          title: `${tailAnchor.name || tailAnchor.code} is now the amber TAIL`,
+          description: `${rev[0].name || rev[0].code} is now the cyan LEADER (Head).`,
+          tone: 'warning',
+        });
+      },
+
+      applyFollowTrailCurve: (ids, curvePath, label) => {
+        const { performers, venue } = get();
+        if (curvePath.length < 2) return;
+        const selected = ids
+          .map((id) => performers.find((p) => p.id === id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (selected.length < 2) return;
+
+        get().pushHistorySnapshot();
+
+        // 1. Place selected players DIRECTLY onto the exact Quick Snake Curve (S-Curve / Spiral / Figure-8 / Zig-Zag)
+        //    using shortest non-crossing slot assignment so they march the shortest nearby distance onto the curve!
+        const rawCurveDots = computeSnakeFormation(curvePath, selected, venue, 0);
+        // Enhanced spacing pass on tight inner curves (e.g. Spiral Coil center) so zero players overlap!
+        const spacedPerformers = selected.map((p, i) => ({
+          ...p,
+          x: rawCurveDots[i].x,
+          y: rawCurveDots[i].y,
+          facingAngle: rawCurveDots[i].facingAngle,
+        }));
+        const fixedSpacing = resolveCollisions(spacedPerformers, venue, 2.5);
+        const fixedMap = new Map(fixedSpacing.map((u) => [u.id, u]));
+        const curveSlots = rawCurveDots.map((d, i) => {
+          const adj = fixedMap.get(selected[i].id);
+          return { x: adj ? adj.x : d.x, y: adj ? adj.y : d.y, facingAngle: d.facingAngle };
+        });
+        const matched = assignShortestNonCrossingSlots(selected, curveSlots);
+
+        // Order Follow Trail strictly from curve Head (slot 0) -> curve Tail (slot N-1)
+        const slotIndexOf = new Map<string, number>();
+        matched.forEach((m) => {
+          let bestIdx = 0;
+          let bestD = Infinity;
+          for (let i = 0; i < curveSlots.length; i++) {
+            const d = Math.hypot(m.x - curveSlots[i].x, m.y - curveSlots[i].y);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = i;
+            }
+          }
+          slotIndexOf.set(m.id, bestIdx);
+        });
+        const orderedMatched = [...matched].sort(
+          (a, b) => (slotIndexOf.get(a.id) ?? 0) - (slotIndexOf.get(b.id) ?? 0)
+        );
+
+        const orderedIds = orderedMatched.map((m) => m.id);
+        const startPoints = orderedMatched.map((m) => ({ x: m.x, y: m.y }));
+        const poseMap = new Map(orderedMatched.map((m) => [m.id, m]));
+
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const pose = poseMap.get(p.id);
+            if (!pose) return p;
+            return {
+              ...p,
+              x: pose.x,
+              y: pose.y,
+              facingAngle: pose.facingAngle,
+              currentMoveStyle: 'straight' as const,
+            };
+          });
+          return {
+            snakeChainIds: [],
+            snakeChainBackup: null,
+            snakePath: [],
+            followTrailIds: orderedIds,
+            followTrailStartPoints: startPoints,
+            followTrailDrawnPath: [{ x: startPoints[0].x, y: startPoints[0].y }],
+            selectedPerformerIds: orderedIds,
+            performers: nextPerformers,
+            transitionTick: state.transitionTick + 1,
+            lastChoreoLabel: `Follow Trail ${label} (${orderedIds.length}) — Drag cyan LEADER!`,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+        martsaGuard.notify({
+          tag: 'FOLLOW TRAIL READY',
+          title: `Formed ${label} (${orderedIds.length} players) & connected Follow Trail`,
+          description: 'Drag the glowing cyan LEADER anywhere (or click Swap Leader / Tail)!',
+          tone: 'success',
+          actionLabel: 'Undo',
+          onAction: () => get().undo(),
+        });
+      },
+
+      applySnakePassThrough: (ids, preset, zone, label, reverse = false) => {
+        const { performers, venue } = get();
+        const selected = ids
+          .map((id) => performers.find((p) => p.id === id))
+          .filter((p): p is Performer => Boolean(p && !p.isStationary));
+        if (selected.length < 2) return;
+
+        get().pushHistorySnapshot();
+        const { curvePath, poses } = computeSnakePassThrough(preset, zone, selected, venue, reverse);
+        const poseMap = new Map(poses.map((p) => [p.id, p]));
+
+        set((state) => {
+          const nextPerformers = state.performers.map((p) => {
+            const pose = poseMap.get(p.id);
+            if (!pose) return p;
+            return {
+              ...p,
+              x: pose.x,
+              y: pose.y,
+              facingAngle: pose.facingAngle,
+              currentMoveStyle: 'straight' as const,
+              currentWaypoints: pose.waypoints,
+              currentTiming: {
+                ...(p.currentTiming ?? {}),
+                startFrac: pose.startFrac,
+                endFrac: 1,
+              },
+            };
+          });
+          return {
+            snakePath: curvePath,
+            snakeChainIds: [],
+            followTrailIds: [],
+            followTrailStartPoints: [],
+            followTrailDrawnPath: [],
+            performers: nextPerformers,
+            transitionTick: state.transitionTick + 1,
+            lastChoreoLabel: `Snake Pass-Through: ${label} (${zone})`,
+            sets: state.sets.map((s) =>
+              s.id === state.activeSetId
+                ? {
+                    ...s,
+                    performers: nextPerformers.map((p) => ({
+                      id: p.id,
+                      x: p.x,
+                      y: p.y,
+                      facingAngle: p.facingAngle,
+                      action: p.currentAction,
+                      moveStyle: p.currentMoveStyle,
+                      waypoints: p.currentWaypoints,
+                      timing: p.currentTiming,
+                    })),
+                  }
+                : s
+            ),
+          };
+        });
+        martsaGuard.notify({
+          tag: 'SNAKE PASS-THROUGH',
+          title: `Routed ${poses.length} players through ${label} (${zone})`,
+          description: 'Hit Preview Set or open 03 Timeline to watch everyone stream through the snake!',
+          tone: 'success',
+          actionLabel: 'Undo',
+          onAction: () => get().undo(),
+        });
+      },
+
       advanceFollowTrailHead: (x, y) => {
         const { followTrailIds, followTrailStartPoints, followTrailDrawnPath, venue } = get();
         if (followTrailIds.length < 2 || followTrailStartPoints.length !== followTrailIds.length) {
@@ -2968,9 +3352,9 @@ export const useBandStore = create<BandState>()(
               ...s,
               performers: s.performers.map((sp) => {
                 const slot = slotMap.get(sp.id);
-                return slot && s.id === state.activeSetId
-                  ? { ...sp, x: slot.x, y: slot.y, facingAngle: slot.facingAngle }
-                  : sp;
+                if (!slot) return sp;
+                // Sync newcomer's placed field spot across EVERY Set (Set 1 through Set N) so there is zero phantom travel from staging!
+                return { ...sp, x: slot.x, y: slot.y, facingAngle: slot.facingAngle };
               }),
             })),
           };
