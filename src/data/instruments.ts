@@ -54,7 +54,8 @@ export const DEFAULT_INSTRUMENTS: InstrumentDefinition[] = [
 
   // Color Guard (Star)
   { id: 'cg_flag', name: 'Color Guard (Flags)', shortCode: 'FG', category: 'colorguard', defaultColor: '#a855f7', shape: 'star', symbol: '⚑' },
-  { id: 'cg_rifle', name: 'Color Guard (Rifles/Sabres)', shortCode: 'RF', category: 'colorguard', defaultColor: '#9333ea', shape: 'star', symbol: '✦' },
+  { id: 'cg_rifle', name: 'Color Guard (Rifle)', shortCode: 'RF', category: 'colorguard', defaultColor: '#9333ea', shape: 'star', symbol: '✦' },
+  { id: 'cg_sabre', name: 'Color Guard (Sabre)', shortCode: 'SB', category: 'colorguard', defaultColor: '#c084fc', shape: 'star', symbol: '⚔' },
   { id: 'parade_banner', name: 'Parade Banner Bearer', shortCode: 'BN', category: 'colorguard', defaultColor: '#eab308', shape: 'shield', symbol: '▬' },
 
   // Majorettes (Triangle)

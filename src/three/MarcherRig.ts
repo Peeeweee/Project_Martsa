@@ -140,7 +140,63 @@ function buildInstrumentMesh(
   const drumShellMat = getMat('drumshell', secColor, 0.35, 0.25);
   const frameBlackMat = getMat('frameblk', '#18181b', 0.5, 0.45);
 
-  // 1. COLOR GUARD FLAG (6-ft silver pole + animated billowing silk cloth + optional Band Crest!)
+  // 1a. COLOR GUARD RIFLE (Competition white spinning wooden rifle with strap & bolt!)
+  if (id.includes('rifle')) {
+    const rifleWhiteMat = getMat('rifle-white', '#f8fafc', 0.35, 0.08);
+    const strapMat = getMat('rifle-strap', '#18181b', 0.65, 0.12);
+    const rifleGroup = new THREE.Group();
+    rifleGroup.position.set(0.06, 1.32, 0.28);
+    rifleGroup.rotation.z = -0.35;
+
+    // Butt stock
+    const butt = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.045), rifleWhiteMat);
+    butt.position.set(-0.32, -0.02, 0);
+    butt.castShadow = true;
+    // Neck + main body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.068, 0.042), rifleWhiteMat);
+    body.position.set(0.02, 0.01, 0);
+    body.castShadow = true;
+    // Tapered barrel tip
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.34, 8), rifleWhiteMat);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(0.36, 0.02, 0);
+    // Black competition bolt & leather sling accent
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.052), strapMat);
+    bolt.position.set(-0.04, 0.05, 0);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.014, 0.048), strapMat);
+    strap.position.set(0.04, -0.04, 0);
+    rifleGroup.add(butt, body, barrel, bolt, strap);
+    group.add(rifleGroup);
+    return { group };
+  }
+
+  // 1b. COLOR GUARD SABRE (Polished chrome curved cavalry blade + sculpted knuckle-guard hilt!)
+  if (id.includes('sabre') || id.includes('saber')) {
+    const sabreGroup = new THREE.Group();
+    sabreGroup.position.set(0.18, 1.34, 0.28);
+    sabreGroup.rotation.z = -0.28;
+
+    // Grip & pommel
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), frameBlackMat);
+    grip.position.set(-0.24, 0, 0);
+    grip.rotation.z = Math.PI / 2;
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 8, 14, Math.PI), chromeMat);
+    guard.position.set(-0.18, -0.01, 0);
+    guard.rotation.z = Math.PI;
+    // Tapered metallic blade
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.026, 0.01), chromeMat);
+    blade.position.set(0.24, 0.015, 0);
+    blade.rotation.z = 0.05;
+    blade.castShadow = true;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.12, 6), chromeMat);
+    tip.rotation.z = -Math.PI / 2 + 0.05;
+    tip.position.set(0.71, 0.036, 0);
+    sabreGroup.add(grip, guard, blade, tip);
+    group.add(sabreGroup);
+    return { group };
+  }
+
+  // 1c. COLOR GUARD FLAG (6-ft silver pole + animated billowing silk cloth + optional Band Crest!)
   if (id.includes('flag') || cat === 'colorguard') {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.08, 8), silverMat);
     pole.position.set(0.22, 1.32, 0.24);
@@ -805,13 +861,14 @@ export function animateMarcherRig(
 
   // 2. Exact Instrument-Holding Arm Poses + Dramatic Visual Cues!
   const id = rig.instrumentId.toLowerCase();
+  const isRifleOrSabre = id.includes('rifle') || id.includes('sabre') || id.includes('saber');
   if (rig.category === 'colorguard') {
-    if (isFlagToss) {
-      // Real parabolic aerial Flag Toss (launches ~1.7m overhead, spins 360°, catches cleanly!)
-      const tossCycle = (elapsedSec * 0.85) % 1;
+    if (isFlagToss || (isRifleOrSabre && isFlagSpin)) {
+      // Real parabolic aerial Toss! Rifles & Sabres spin extra-fast (triple/quad rotation) in mid-air!
+      const tossCycle = (elapsedSec * (isRifleOrSabre ? 0.95 : 0.85)) % 1;
       const inAir = tossCycle < 0.72;
       const airT = inAir ? tossCycle / 0.72 : 0;
-      const arcY = inAir ? Math.sin(airT * Math.PI) * 1.75 : 0;
+      const arcY = inAir ? Math.sin(airT * Math.PI) * (isRifleOrSabre ? 2.05 : 1.75) : 0;
       const launchReach = inAir ? -2.25 + Math.abs(airT - 0.5) * 0.9 : -0.95;
 
       rig.leftShoulder.rotation.set(launchReach * 0.85, 0.25, 0.35);
@@ -821,8 +878,16 @@ export function animateMarcherRig(
       rig.headGroup.rotation.x = inAir ? -0.45 * Math.sin(airT * Math.PI) : 0;
 
       rig.instrumentGroup.position.set(0, arcY, 0);
-      rig.instrumentGroup.rotation.z = inAir ? airT * Math.PI * 2 : 0;
+      rig.instrumentGroup.rotation.z = inAir ? airT * Math.PI * (isRifleOrSabre ? 6 : 2) : 0;
       rig.instrumentGroup.rotation.x = inAir ? Math.sin(airT * Math.PI) * 0.4 : 0;
+    } else if (isRifleOrSabre) {
+      // Crisp competition Rifle / Sabre spin flourish while marching or port-arms at attention
+      const spinAmp = isMoving ? 0.55 : 0.08;
+      rig.leftShoulder.rotation.set(-0.78, 0.28, 0.14);
+      rig.leftElbow.rotation.set(-0.92, 0, 0);
+      rig.rightShoulder.rotation.set(-0.88 + Math.sin(elapsedSec * 5.2) * spinAmp * 0.4, -0.22, -0.14);
+      rig.rightElbow.rotation.set(-0.85, 0, 0);
+      rig.instrumentGroup.rotation.z = isMoving ? Math.sin(elapsedSec * 5.2) * spinAmp : 0.04;
     } else {
       const spinSpeed = isFlagSpin ? 7.5 : 1.4;
       rig.leftShoulder.rotation.set(-0.68, 0.22, 0.16);

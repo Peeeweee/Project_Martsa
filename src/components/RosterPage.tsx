@@ -98,6 +98,8 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     setBandName,
     bandLogoUrl,
     setBandLogoUrl,
+    uniformColors,
+    setUniformColors,
     activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
@@ -127,6 +129,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     setActiveStep,
   } = useBandStore();
 
+  const [showUniformDesigner, setShowUniformDesigner] = useState(false);
   const [pitZone, setPitZone] = useState<'front' | 'back'>('front');
   const [pitSpacing, setPitSpacing] = useState<'tight' | 'normal' | 'wide'>('normal');
 
@@ -601,7 +604,110 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                     </div>
                   </div>
                 </div>
+
+                {/* 3D Uniform & Plume Designer Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setShowUniformDesigner((v) => !v)}
+                  title="Customize your band's 3D Jacket, Bib/Sash, Trousers, Plume & Flag colors"
+                  className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer transition-colors hover:border-[#E5482B]"
+                  style={{
+                    backgroundColor: showUniformDesigner ? 'var(--bg-panel)' : 'var(--bg-card)',
+                    borderColor: showUniformDesigner ? '#E5482B' : 'var(--border-strong)',
+                  }}
+                >
+                  <div className="flex items-center -space-x-1">
+                    {[
+                      uniformColors.jacket,
+                      uniformColors.bib,
+                      uniformColors.trousers,
+                      uniformColors.plume,
+                      uniformColors.flag,
+                    ].map((hex, i) => (
+                      <span
+                        key={i}
+                        className="w-3.5 h-3.5 rounded-full border border-white/80 shadow-xs"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                  <div className="text-left">
+                    <div className="text-[11px] font-extrabold leading-tight">3D Uniforms</div>
+                    <div className="font-mono-meta text-[9px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                      {showUniformDesigner ? 'Hide Palette' : 'Jacket · Plume · Flag'}
+                    </div>
+                  </div>
+                </button>
               </div>
+
+              {/* Clean Swiss-Editorial 3D Uniform & Plume Designer Panel */}
+              {showUniformDesigner && (
+                <div
+                  className="mt-2 p-3 rounded-xl border space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                      3D UNIFORM &amp; PLUME DESIGNER · LIVE ON STAGE, TIMELINE &amp; POV
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { label: 'Crimson Gold', colors: { jacket: '#991b1b', bib: '#fef3c7', trousers: '#18181b', plume: '#facc15', flag: '#dc2626' } },
+                        { label: 'Royal Navy', colors: { jacket: '#1e3a8a', bib: '#f8fafc', trousers: '#0f172a', plume: '#38bdf8', flag: '#2563eb' } },
+                        { label: 'Emerald Gold', colors: { jacket: '#065f46', bib: '#fef9c3', trousers: '#111827', plume: '#f59e0b', flag: '#10b981' } },
+                        { label: 'Onyx Flame', colors: { jacket: '#18181b', bib: '#f8fafc', trousers: '#09090b', plume: '#E5482B', flag: '#E5482B' } },
+                        { label: 'Maroon Cream', colors: { jacket: '#7f1d1d', bib: '#fffbeb', trousers: '#27272a', plume: '#fbbf24', flag: '#b91c1c' } },
+                        { label: 'Regal Purple', colors: { jacket: '#581c87', bib: '#f8fafc', trousers: '#18181b', plume: '#e9d5ff', flag: '#a855f7' } },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setUniformColors(preset.colors)}
+                          className="px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center gap-1 cursor-pointer hover:border-[#E5482B]"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: preset.colors.jacket }} />
+                          <span>{preset.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(
+                      [
+                        { key: 'jacket', label: 'Jacket' },
+                        { key: 'bib', label: 'Bib / Sash' },
+                        { key: 'trousers', label: 'Trousers' },
+                        { key: 'plume', label: 'Shako Plume' },
+                        { key: 'flag', label: 'Guard Flag' },
+                      ] as const
+                    ).map((slot) => (
+                      <label
+                        key={slot.key}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        <input
+                          type="color"
+                          value={uniformColors[slot.key]}
+                          onChange={(e) => setUniformColors({ [slot.key]: e.target.value })}
+                          className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-extrabold leading-tight truncate">{slot.label}</div>
+                          <div className="font-mono-meta text-[9px] uppercase" style={{ color: 'var(--text-secondary)' }}>
+                            {uniformColors[slot.key]}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {!isRenamingShow ? (
                 <div className="space-y-1.5">
