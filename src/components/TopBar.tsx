@@ -479,6 +479,32 @@ export const TopBar: React.FC<{
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVenueType('stage');
+                        setCustomVenueSize(60, 44, 'steps');
+                        setFieldTheme('street-asphalt');
+                        updateVenueExtraSpace({ front: 12, back: 6, left: 4, right: 4 });
+                        updateVenueMarkers({
+                          markerStyle: 'cone',
+                          markerElementColor: '#f97316',
+                          centerMarkerStyle: 'tall-cone',
+                          centerMarkerColor: '#f97316',
+                          showNumbers: true,
+                          showCenterMark: true,
+                        });
+                      }}
+                      title="Open-air Philippine Competition Plaza Court (60×44 steps, concrete surface, orange front traffic cones & Front Pit!)"
+                      className="px-3.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer"
+                      style={{
+                        backgroundColor: 'rgba(249, 115, 22, 0.14)',
+                        color: '#ea580c',
+                        borderColor: 'rgba(249, 115, 22, 0.45)',
+                      }}
+                    >
+                      ★ PH Plaza Court
+                    </button>
                   </div>
 
                 {venue.type === 'custom' && (

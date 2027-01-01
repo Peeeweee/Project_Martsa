@@ -33,7 +33,9 @@ export type SoundLayoutPresetId =
   | 'woodwind-ballad'
   | 'brass-power-wall'
   | 'symphonic-shell'
-  | 'soloist-window';
+  | 'soloist-window'
+  | 'percussion-corner'
+  | 'guard-diagonal';
 
 export type SectionWaveMode = 'melody-first' | 'drums-first' | 'center-out';
 
@@ -103,6 +105,8 @@ export const SOUND_LAYOUT_PRESETS: Array<{
   { id: 'brass-power-wall', label: 'Brass Power Wall', shortHint: 'Full brass company front · Winds & drums behind' },
   { id: 'symphonic-shell', label: 'Symphonic Shell', shortHint: '3 curved concert arcs: Lead → Harmony → Bass/Drums' },
   { id: 'soloist-window', label: 'Soloist Window', shortHint: 'Open 50-yd spotlight window framed by full band' },
+  { id: 'percussion-corner', label: 'Percussion Corner Break', shortHint: 'Battery front-right box · Brass curved wall · Guard left' },
+  { id: 'guard-diagonal', label: 'Guard Diagonal Sweep', shortHint: 'Color Guard front diagonal wave · Hornline power wedge' },
 ];
 
 export const FIELD_ZONE_LABELS: Record<FieldZoneId, string> = {
@@ -612,6 +616,29 @@ export function computeSoundLayoutPreset(
         ...layoutGroupInZone(restRight, { cx: w * 0.76, cy: h * 0.54, width: w * 0.26, height: h * 0.44 }, 'arc', 'normal', venue),
         ...layoutGroupInZone(restBack, { cx: w * 0.5, cy: h * 0.24, width: w * 0.46, height: h * 0.18 }, 'arc', 'normal', venue),
         ...layoutFrameGroup(byFam.guard, venue, 'wide'),
+      ];
+    }
+
+    case 'percussion-corner': {
+      // Las Piñas Band Competition Style: Battery breaks out into front-right feature corner,
+      // Brass + Woodwinds project in a curved diagonal arc left-center, Color Guard frames left wing!
+      const horns = [...byFam['lead-brass'], ...byFam['mid-brass'], ...byFam.woodwinds];
+      return [
+        ...layoutGroupInZone(byFam.percussion, { cx: w * 0.76, cy: h * 0.76, width: w * 0.22, height: h * 0.22 }, 'block', 'tight', venue),
+        ...layoutGroupInZone(horns, { cx: w * 0.44, cy: h * 0.52, width: w * 0.44, height: h * 0.28 }, 'arc', 'normal', venue),
+        ...layoutGroupInZone(byFam['low-brass'], { cx: w * 0.38, cy: h * 0.25, width: w * 0.38, height: h * 0.16 }, 'arc', 'normal', venue),
+        ...layoutGroupInZone(byFam.guard, { cx: w * 0.18, cy: h * 0.68, width: w * 0.18, height: h * 0.38 }, 'line', 'wide', venue),
+      ];
+    }
+
+    case 'guard-diagonal': {
+      // Sweeping Color Guard front-right diagonal wave framing a tight acoustic Brass/Percussion wedge behind!
+      const frontBrass = [...byFam['lead-brass'], ...byFam['mid-brass']];
+      const backSupport = [...byFam['low-brass'], ...byFam.woodwinds, ...byFam.percussion];
+      return [
+        ...layoutGroupInZone(byFam.guard, { cx: w * 0.66, cy: h * 0.74, width: w * 0.46, height: h * 0.26 }, 'line', 'wide', venue),
+        ...layoutGroupInZone(frontBrass, { cx: w * 0.42, cy: h * 0.52, width: w * 0.38, height: h * 0.22 }, 'wedge', 'normal', venue),
+        ...layoutGroupInZone(backSupport, { cx: w * 0.38, cy: h * 0.26, width: w * 0.42, height: h * 0.18 }, 'arc', 'normal', venue),
       ];
     }
   }
