@@ -318,55 +318,139 @@ export const MusicStudioModal: React.FC<MusicStudioModalProps> = ({
             </form>
           )}
 
-          {/* TAB 3: BUILT-IN REHEARSAL TRACKS (100% OFFLINE & GUARANTEED TO PLAY) */}
+          {/* TAB 3: BUILT-IN AUDIO LIBRARY (BUNDLED REAL TRACKS + OFFLINE BPM SYNTHS) */}
           {tab === 'rehearsal' && (
-            <div className="space-y-2.5">
-              <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                Need instant synced music without uploading a file? Generate a real waveform backing track timed 1:1 to every Set &amp; BPM in your drill:
-              </p>
-
-              <div
-                className="p-3 rounded-xl border flex items-center justify-between gap-3"
-                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold">Persis Overture Rehearsal Synth</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Hijaz/Persian brass &amp; percussion motif that follows your exact BPM shifts (138 → 92 → 144 BPM).
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleLoadRehearsal('persis')}
-                  className="btn-tactile px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer shrink-0"
-                  style={{ backgroundColor: 'var(--accent-color)', color: '#ffffff' }}
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <div
+                  className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
                 >
-                  Load
-                </button>
-              </div>
-
-              <div
-                className="p-3 rounded-xl border flex items-center justify-between gap-3"
-                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold">Marching Drumline Cadence</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Crisp snare, diddles &amp; bass drum pulse locked to every Set count and tempo change.
-                  </div>
+                  BUNDLED REAL AUDIO TRACKS · 1-CLICK
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleLoadRehearsal('cadence')}
-                  className="btn-tactile px-3 py-1.5 rounded-lg border text-[11px] font-extrabold cursor-pointer shrink-0"
+
+                <div
+                  className="p-3 rounded-xl border border-l-[3px] flex items-center justify-between gap-3"
                   style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text-primary)',
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    borderLeftColor: '#f59e0b',
                   }}
                 >
-                  Load
-                </button>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold">
+                      Happy — Pharrell Williams (arr. Michael Brown)
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      2:10 · 128 BPM · Real marching band pep &amp; street parade arrangement.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadSharedAudioUrl(
+                        '/audio/happy-michael-brown-parade.m4a',
+                        'Happy — Pharrell Williams (arr. Michael Brown)'
+                      );
+                      setFeedback('Loaded Happy — Pharrell Williams (arr. Michael Brown)!');
+                      onAudioLoaded?.();
+                    }}
+                    className="btn-tactile px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer shrink-0"
+                    style={{ backgroundColor: '#f59e0b', color: '#09090b' }}
+                  >
+                    Load
+                  </button>
+                </div>
+
+                <div
+                  className="p-3 rounded-xl border border-l-[3px] flex items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    borderLeftColor: '#E5482B',
+                  }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold">
+                      120 BPM Marching Drumline Street Cadence
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      3:51 · 120 BPM · Real snare, bombo &amp; cymbal military street rhythm.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadSharedAudioUrl(
+                        '/audio/parade-cadence-120bpm.m4a',
+                        '120 BPM Marching Drumline Street Cadence'
+                      );
+                      setFeedback('Loaded 120 BPM Marching Drumline Street Cadence!');
+                      onAudioLoaded?.();
+                    }}
+                    className="btn-tactile px-3 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer shrink-0"
+                    style={{ backgroundColor: 'var(--accent-color)', color: '#ffffff' }}
+                  >
+                    Load
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                <div
+                  className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  GENERATED BPM-LOCKED SYNTH TRACKS (OFFLINE)
+                </div>
+
+                <div
+                  className="p-3 rounded-xl border flex items-center justify-between gap-3"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold">Persis Overture Rehearsal Synth</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Hijaz/Persian brass &amp; percussion motif that follows your exact BPM shifts (138 → 92 → 144 BPM).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadRehearsal('persis')}
+                    className="btn-tactile px-3 py-1.5 rounded-lg border text-[11px] font-extrabold cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Load
+                  </button>
+                </div>
+
+                <div
+                  className="p-3 rounded-xl border flex items-center justify-between gap-3"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold">Generated BPM Drumline Pulse</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Crisp snare, diddles &amp; bass drum pulse locked to every Set count and tempo change.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadRehearsal('cadence')}
+                    className="btn-tactile px-3 py-1.5 rounded-lg border text-[11px] font-extrabold cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Load
+                  </button>
+                </div>
               </div>
             </div>
           )}
