@@ -51,7 +51,13 @@ export function drawTimeline3DRealView(
   props: PropObject[] = [],
   bandLogoUrl?: string,
   flagImageUrl?: string,
-  backdropImageUrl?: string
+  backdropImageUrl?: string,
+  paradeLandmarks?: {
+    judgesStand?: 'none' | 'right' | 'left';
+    showCrosswalk?: boolean;
+    showPinchPoint?: boolean;
+    leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+  }
 ): boolean {
   const engine = getSharedBand3D();
   if (!engine) return false;
@@ -76,6 +82,7 @@ export function drawTimeline3DRealView(
     bandLogoUrl,
     flagImageUrl,
     backdropImageUrl,
+    paradeLandmarks,
   });
   ctx.drawImage(engine.canvas, 0, 0, width, height);
   return true;
@@ -114,6 +121,12 @@ export function drawStage3DInteractive(
     bandLogoUrl?: string;
     flagImageUrl?: string;
     backdropImageUrl?: string;
+    paradeLandmarks?: {
+    judgesStand?: 'none' | 'right' | 'left';
+    showCrosswalk?: boolean;
+    showPinchPoint?: boolean;
+    leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+  };
   }
 ): Stage3DProjector | null {
   const engine = getSharedBand3D();
@@ -238,7 +251,15 @@ export function drawFirstPerson3DPOV(
       const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
       const normDeg = ((((yaw * 180) / Math.PI) % 360) + 360) % 360;
       const dirText =
-        normDeg >= 45 && normDeg < 135
+        venue.type === 'parade'
+          ? normDeg >= 45 && normDeg < 135
+            ? 'EYES RIGHT (CURB)'
+            : normDeg >= 135 && normDeg < 225
+            ? 'FACING REAR (COUNTERMARCH)'
+            : normDeg >= 225 && normDeg < 315
+            ? 'EYES LEFT (CURB)'
+            : 'FACING DOWN AVENUE'
+          : normDeg >= 45 && normDeg < 135
           ? 'LOOKING FRONT · PRESS BOX'
           : normDeg >= 135 && normDeg < 225
           ? 'LOOKING SIDE 1 (LEFT)'

@@ -703,8 +703,8 @@ export function drawProjectedVenue(
     ctx.stroke();
   }
 
-  // Customizable Major Marker Lines & Numbers (applies to ALL courts & venues!)
-  if (markerCount > 0) {
+  // Customizable Major Marker Lines & Numbers (Showdown courts/fields only — Street Parade uses road lane divider!)
+  if (markerCount > 0 && venue.type !== 'parade') {
     const intervals = markerCount + 1;
     for (let i = 1; i <= markerCount; i++) {
       const frac = i / intervals;
@@ -848,8 +848,8 @@ export function drawProjectedVenue(
     });
   }
 
-  // Customizable Hash Marks / Lane Guides (applies to ALL venues!)
-  if (markers.showHashes) {
+  // Customizable Hash Marks / Lane Guides (non-parade venues)
+  if (markers.showHashes && venue.type !== 'parade') {
     ctx.strokeStyle = theme.hashMark;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
@@ -868,10 +868,13 @@ export function drawProjectedVenue(
     ctx.stroke();
   }
 
-  // Parade Dashed Center Road Divider
-  if (venue.type === 'parade' && markers.showCenterMark) {
+  // Parade Sidewalk Curbs + Yellow Dashed Center Road Divider
+  if (venue.type === 'parade') {
+    const curbDepth = Math.max(1.5, H * 0.08);
+    drawQuad(ctx, [p(0, 0), p(W, 0), p(W, curbDepth), p(0, curbDepth)], '#334155');
+    drawQuad(ctx, [p(0, H - curbDepth), p(W, H - curbDepth), p(W, H), p(0, H)], '#334155');
     ctx.save();
-    ctx.strokeStyle = theme.lineMajor;
+    ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 2.5;
     ctx.setLineDash([12, 10]);
     const a = p(0, H / 2);
@@ -914,17 +917,19 @@ export function drawProjectedVenue(
   // Crisp outer field border
   drawQuad(ctx, corners, undefined, theme.lineMajor, 2.4);
 
-  // Front Sideline / Audience Label
-  const frontCenter = p(W / 2, H);
-  ctx.fillStyle = theme.labelText;
-  ctx.font = `600 10px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(
-    venue.type === 'parade' ? 'SPECTATORS / CURBSIDE' : 'FRONT SIDELINE · AUDIENCE VIEW',
-    frontCenter.sx,
-    frontCenter.sy + 10
-  );
+  // Front Sideline / Audience Label (skip inside tiny PiP mini-maps so it never overlaps the PiP badge!)
+  if (vp.width >= 280) {
+    const frontCenter = p(W / 2, H);
+    ctx.fillStyle = theme.labelText;
+    ctx.font = `600 10px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(
+      venue.type === 'parade' ? 'SPECTATORS / CURBSIDE' : 'FRONT SIDELINE · AUDIENCE VIEW',
+      frontCenter.sx,
+      frontCenter.sy + 10
+    );
+  }
 }
 
 /**

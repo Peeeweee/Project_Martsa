@@ -153,25 +153,146 @@ function buildFieldTexture(
     ctx.arc(fx0 + fw - keyW * 0.35, fy0 + fh / 2, rThree, Math.PI * 0.56, Math.PI * 1.44);
     ctx.stroke();
   } else if (venue.type === 'parade') {
-    // Street Parade Asphalt Road + Concrete Curbs + Dashed Yellow Center Highway Line!
-    ctx.fillStyle = baseA;
-    ctx.fillRect(fx0, fy0, fw, fh);
-    // Subtle asphalt lane shading
-    ctx.fillStyle = baseB;
-    ctx.fillRect(fx0, fy0 + fh * 0.12, fw, fh * 0.76);
-    // Sidewalk Curb Borders (Front & Back)
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
-    ctx.fillRect(fx0, fy0, fw, fh * 0.06);
-    ctx.fillRect(fx0, fy0 + fh * 0.94, fw, fh * 0.06);
-    // Bold Dashed Yellow Center Road Stripe
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 7;
-    ctx.setLineDash([28, 22]);
-    ctx.beginPath();
-    ctx.moveTo(fx0, fy0 + fh / 2);
-    ctx.lineTo(fx0 + fw, fy0 + fh / 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (fieldTheme === 'turf-green' || fieldTheme === 'high-contrast') {
+      const isCityOval = fieldTheme === 'high-contrast';
+      // BIG, Full-Scale 3D Oval Circuit (260 x 136 — fits 200-300+ marchers ON the oval road!)
+      // Supports BOTH Sports Oval Track (green infield) & City Street Oval (concrete urban plaza)!
+      ctx.fillStyle = isCityOval ? '#1f2937' : '#1b5e20';
+      ctx.fillRect(0, 0, texW, texH);
+
+      const wxPad = venue.width * 0.035;
+      const wyPad = venue.height * 0.05;
+      const pxL = toX(wxPad);
+      const pxR = toX(venue.width - wxPad);
+      const pyT = toY(wyPad);
+      const pyB = toY(venue.height - wyPad);
+      const ovW = pxR - pxL;
+      const ovH = pyB - pyT;
+      const trackPx = toY(venue.height * 0.22) - toY(0);
+
+      const traceOval = (insetPx: number) => {
+        const x = pxL + insetPx;
+        const y = pyT + insetPx;
+        const w = Math.max(10, ovW - insetPx * 2);
+        const h = Math.max(10, ovH - insetPx * 2);
+        const r = Math.min(w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(x + r, y + h);
+        ctx.arc(x + r, y + r, r, Math.PI / 2, (Math.PI * 3) / 2);
+        ctx.closePath();
+      };
+
+      // 1. Wide Outer Oval Road Surface
+      traceOval(0);
+      ctx.fillStyle = isCityOval ? '#18181b' : '#2d2d34';
+      ctx.fill();
+
+      // Track lane divider rings + dashed yellow parade centerline right down the middle of the road!
+      for (const frac of [0.25, 0.5, 0.75]) {
+        ctx.strokeStyle = frac === 0.5 ? 'rgba(250, 204, 21, 0.90)' : 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = frac === 0.5 ? 5 : 2.2;
+        if (frac === 0.5) ctx.setLineDash([20, 16]);
+        else ctx.setLineDash([]);
+        traceOval(trackPx * frac);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // 2. Inner Center: Green Mowed Grass Infield (Sports Oval) OR Urban Civic Plaza (City Street Oval)!
+      ctx.save();
+      traceOval(trackPx);
+      ctx.clip();
+      if (isCityOval) {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(pxL, pyT, ovW, ovH);
+        // Subtle civic plaza paving grid + central monument circle
+        ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+        ctx.lineWidth = 2;
+        for (let gx = pxL; gx <= pxR; gx += 48) {
+          ctx.beginPath();
+          ctx.moveTo(gx, pyT);
+          ctx.lineTo(gx, pyB);
+          ctx.stroke();
+        }
+        for (let gy = pyT; gy <= pyB; gy += 48) {
+          ctx.beginPath();
+          ctx.moveTo(pxL, gy);
+          ctx.lineTo(pxR, gy);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc((pxL + pxR) / 2, (pyT + pyB) / 2, Math.min(ovW, ovH) * 0.16, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const cols = 14;
+        const stripeW = (pxR - pxL) / cols;
+        for (let i = 0; i < cols; i++) {
+          ctx.fillStyle = i % 2 === 0 ? '#2e7d32' : '#256c29';
+          ctx.fillRect(pxL + i * stripeW, pyT, stripeW + 1, ovH);
+        }
+        const rad = ovH / 2;
+        const straightL = pxL + rad;
+        const straightR = pxR - rad;
+        const infieldTop = pyT + trackPx;
+        const infieldBot = pyB - trackPx;
+        ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+        ctx.lineWidth = 3;
+        for (let i = 0; i <= 6; i++) {
+          const lx = straightL + ((straightR - straightL) * i) / 6;
+          ctx.beginPath();
+          ctx.moveTo(lx, infieldTop);
+          ctx.lineTo(lx, infieldBot);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // 3. Crisp White Outer & Inner Curbs
+      ctx.strokeStyle = isCityOval ? 'rgba(226,232,240,0.92)' : 'rgba(255,255,255,0.95)';
+      ctx.lineWidth = isCityOval ? 7 : 5.5;
+      traceOval(0);
+      ctx.stroke();
+      traceOval(trackPx);
+      ctx.stroke();
+    } else {
+      // Seamless full-width Street Parade Asphalt Road (draws 0..texW so RepeatWrapping scrolling NEVER has broken seams!)
+      ctx.fillStyle = baseA;
+      ctx.fillRect(0, fy0, texW, fh);
+      ctx.fillStyle = baseB;
+      ctx.fillRect(0, fy0 + fh * 0.10, texW, fh * 0.80);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+      ctx.fillRect(0, fy0, texW, fh * 0.07);
+      ctx.fillRect(0, fy0 + fh * 0.93, texW, fh * 0.07);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, fy0 + fh * 0.075);
+      ctx.lineTo(texW, fy0 + fh * 0.075);
+      ctx.moveTo(0, fy0 + fh * 0.925);
+      ctx.lineTo(texW, fy0 + fh * 0.925);
+      ctx.stroke();
+      const dashCount = 32;
+      const tileW = texW / dashCount;
+      ctx.fillStyle = '#facc15';
+      for (let i = 0; i < dashCount; i++) {
+        ctx.fillRect(i * tileW + tileW * 0.15, fy0 + fh / 2 - 4, tileW * 0.52, 8);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.font = '900 30px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const chevCount = 8;
+      for (let i = 0; i < chevCount; i++) {
+        const cx = (i + 0.5) * (texW / chevCount);
+        ctx.fillText('»', cx, fy0 + fh * 0.29);
+        ctx.fillText('»', cx, fy0 + fh * 0.71);
+      }
+    }
   } else if (venue.type === 'stage') {
     // Open Stage Deck + Performance Panel Tiles + Front Audience Footlight Lip!
     const panels = 12;
@@ -225,6 +346,20 @@ function buildFieldTexture(
     ctx.globalAlpha = 0.84;
     ctx.drawImage(bandLogoImg, cxLogo - drawW / 2, cyLogo - drawH / 2, drawW, drawH);
     ctx.restore();
+  }
+
+  // 3d. Street Parade Mode: Return seamless Civic Avenue texture immediately (ZERO football yard numbers or seams!)
+  if (venue.type === 'parade') {
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 8;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return {
+      tex,
+      totalW,
+      totalH,
+      offsetX: (padR - padL) / 2,
+      offsetZ: (padF - padB) / 2,
+    };
   }
 
   // 4. Horizontal & Vertical Precision Grid Lines (`markers.showGrid` & `markers.gridStep`)
@@ -397,6 +532,7 @@ export class BandScene3D {
   private podiumTexCache = new Map<string, THREE.CanvasTexture>();
 
   private fieldGroup = new THREE.Group();
+  private fieldTex: THREE.CanvasTexture | null = null;
   private markersGroup = new THREE.Group();
   private stadiumGroup = new THREE.Group();
   private performersGroup = new THREE.Group();
@@ -689,10 +825,17 @@ export class BandScene3D {
     venue: VenueConfig,
     fieldTheme: FieldThemeId,
     sunlightMode: boolean,
-    bandLogoUrl?: string
+    bandLogoUrl?: string,
+    paradeLandmarks?: {
+      judgesStand?: 'none' | 'right' | 'left';
+      showCrosswalk?: boolean;
+      showPinchPoint?: boolean;
+      leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+    }
   ) {
     const logoKey = bandLogoUrl ? `${bandLogoUrl.length}:${bandLogoUrl.slice(-24)}` : '';
-    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${logoKey}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
+    const lmKey = `${paradeLandmarks?.judgesStand ?? 'none'}:${paradeLandmarks?.showCrosswalk ? 1 : 0}:${paradeLandmarks?.showPinchPoint ? 1 : 0}:${paradeLandmarks?.leadVehicle ?? 'none'}`;
+    const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${logoKey}:${lmKey}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
     if (this.fieldSignature === sig) return;
     this.fieldSignature = sig;
 
@@ -732,6 +875,9 @@ export class BandScene3D {
 
     // 2. Full Arena Textured Surface (Field + Extra Competition Space + All Markers + Tarp + 50-yd Band Logo!)
     const built = buildFieldTexture(venue, fieldTheme, sunlightMode, tarpImg, bandLogoImg);
+    built.tex.wrapS = THREE.RepeatWrapping;
+    built.tex.wrapT = THREE.ClampToEdgeWrapping;
+    this.fieldTex = built.tex;
     const fieldMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(built.totalW, built.totalH),
       new THREE.MeshStandardMaterial({ map: built.tex, roughness: 0.85, metalness: 0.02 })
@@ -741,9 +887,9 @@ export class BandScene3D {
     fieldMesh.receiveShadow = true;
     this.fieldGroup.add(fieldMesh);
 
-    // 3. 3D Standing Sideline Markers (Readable Double-Sided Numbered Yard Tents, Cones, Pylons & Tall Center 50 Cone!)
+    // 3. 3D Standing Sideline Markers (only for Field/Showdown venues — Street Parades stay clean road curbs!)
     const markers = venue.markers;
-    if (markers) {
+    if (markers && venue.type !== 'parade') {
       const frontMax = Math.max(20, Math.min(100, markers.frontMarkerMax ?? 50));
       const markerCount = Math.max(1, Math.min(21, Math.round(frontMax / 10) * 2 - 1));
       const startX = venue.type === 'football' ? 10 : 0;
@@ -946,6 +1092,283 @@ export class BandScene3D {
       lamp.position.set(fx, 22, zBack - 12.6);
       this.stadiumGroup.add(pole, lamp);
     }
+
+    // 4B. 3D Stadium Jumbotron Scoreboard (Showdown) OR Festive Philippine Fiesta Banderitas (Street Parade)!
+    if (venue.type !== 'parade') {
+      const jumboG = new THREE.Group();
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 9.2, 1.2),
+        new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.55, metalness: 0.35 })
+      );
+      jumboG.add(frame);
+
+      const jc = document.createElement('canvas');
+      jc.width = 512;
+      jc.height = 192;
+      const jctx = jc.getContext('2d')!;
+      jctx.fillStyle = '#09090b';
+      jctx.fillRect(0, 0, 512, 192);
+      jctx.fillStyle = '#E5482B';
+      jctx.fillRect(0, 0, 512, 12);
+      jctx.fillRect(0, 180, 512, 12);
+      jctx.fillStyle = '#f8fafc';
+      jctx.font = '900 44px "JetBrains Mono", ui-monospace, monospace';
+      jctx.textAlign = 'center';
+      jctx.textBaseline = 'middle';
+      jctx.fillText('MARTSA! STADIUM', 256, 76);
+      jctx.fillStyle = '#38bdf8';
+      jctx.font = '800 24px "JetBrains Mono", ui-monospace, monospace';
+      jctx.fillText('LIVE SHOWDOWN BROADCAST', 256, 132);
+      const jTex = new THREE.CanvasTexture(jc);
+      jTex.colorSpace = THREE.SRGBColorSpace;
+      const screen = new THREE.Mesh(
+        new THREE.PlaneGeometry(22.4, 7.8),
+        new THREE.MeshBasicMaterial({ map: jTex })
+      );
+      screen.position.z = 0.64;
+      jumboG.add(screen);
+
+      jumboG.position.set(W / 2, 15.6, zBack - 12.2);
+      this.stadiumGroup.add(jumboG);
+    } else if (fieldTheme !== 'turf-green' && fieldTheme !== 'high-contrast') {
+      // Overhead Festive Philippine Fiesta Banderitas strung across City Street!
+      const bandColors = ['#E5482B', '#facc15', '#2563eb', '#10b981', '#f97316', '#ec4899'];
+      const poleMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.6 });
+      const stringMat = new THREE.MeshBasicMaterial({ color: '#cbd5e1' });
+      const flagGeom = new THREE.ConeGeometry(0.65, 1.3, 3);
+      const flagMats = bandColors.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+      const lineXs = [W * 0.22, W * 0.42, W * 0.62, W * 0.82];
+      const topZ = -2.2;
+      const botZ = H + 2.2;
+      const spanZ = botZ - topZ;
+      const flagCount = 12;
+
+      lineXs.forEach((lx, lineIdx) => {
+        // Sidewalk support poles
+        const pTop = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 9.5, 6), poleMat);
+        pTop.position.set(lx, 4.75, topZ);
+        const pBot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 9.5, 6), poleMat);
+        pBot.position.set(lx, 4.75, botZ);
+        // Overhead cable
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, spanZ, 4), stringMat);
+        cable.rotation.x = Math.PI / 2;
+        cable.position.set(lx, 9.1, (topZ + botZ) / 2);
+        this.stadiumGroup.add(pTop, pBot, cable);
+
+        // Hanging festive triangular pennants
+        for (let f = 0; f < flagCount; f++) {
+          const frac = (f + 0.5) / flagCount;
+          const sag = Math.sin(frac * Math.PI) * 1.15;
+          const fz = topZ + frac * spanZ;
+          const pennant = new THREE.Mesh(flagGeom, flagMats[(f + lineIdx) % flagMats.length]);
+          pennant.rotation.x = Math.PI; // point downward
+          pennant.position.set(lx, 8.55 - sag, fz);
+          this.stadiumGroup.add(pennant);
+        }
+      });
+    }
+    // 5. Street Parade Landmarks (3D Judges' Reviewing Stand + Crosswalk Intersection!)
+    if (venue.type === 'parade' && paradeLandmarks) {
+      if (paradeLandmarks.judgesStand && paradeLandmarks.judgesStand !== 'none') {
+        const onRight = paradeLandmarks.judgesStand === 'right';
+        // Place slightly further curb-side so Front Press camera NEVER clips the front rank's legs!
+        const standZ = onRight ? H + 6.4 : -5.6;
+        const standG = new THREE.Group();
+        const deckMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.7 });
+        const canopyMat = new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.45 });
+        const poleMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.6 });
+
+        // Elevated Reviewing Platform
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 1.1, 4.0), deckMat);
+        deck.position.y = 0.55;
+        deck.castShadow = true;
+        deck.receiveShadow = true;
+        standG.add(deck);
+
+        // 4 Canopy Support Poles
+        for (const px of [-7.4, 7.4]) {
+          for (const pz of [-1.8, 1.8]) {
+            const pMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 4.2, 8), poleMat);
+            pMesh.position.set(px, 3.5, pz);
+            standG.add(pMesh);
+          }
+        }
+
+        // Sloped Canopy Roof
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(17, 0.35, 5.2), canopyMat);
+        roof.position.y = 5.65;
+        roof.castShadow = true;
+        standG.add(roof);
+
+        // Crisp Readable Front Banner ("JUDGES' REVIEWING STAND")
+        const bc = document.createElement('canvas');
+        bc.width = 512;
+        bc.height = 96;
+        const bctx = bc.getContext('2d')!;
+        bctx.fillStyle = '#09090b';
+        bctx.fillRect(0, 0, 512, 96);
+        bctx.strokeStyle = '#f59e0b';
+        bctx.lineWidth = 8;
+        bctx.strokeRect(4, 4, 504, 88);
+        bctx.fillStyle = '#fef3c7';
+        bctx.font = '900 32px "JetBrains Mono", ui-monospace, monospace';
+        bctx.textAlign = 'center';
+        bctx.textBaseline = 'middle';
+        bctx.fillText("JUDGES' REVIEWING STAND", 256, 50);
+        const bTex = new THREE.CanvasTexture(bc);
+        bTex.colorSpace = THREE.SRGBColorSpace;
+        const banner = new THREE.Mesh(
+          new THREE.PlaneGeometry(14.5, 1.6),
+          new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
+        );
+        banner.position.set(0, 4.75, onRight ? -2.25 : 2.25);
+        standG.add(banner);
+
+        standG.position.set(W / 2, 0, standZ);
+        this.stadiumGroup.add(standG);
+      }
+
+      if (paradeLandmarks.showCrosswalk) {
+        const isOval = fieldTheme === 'turf-green' || fieldTheme === 'high-contrast';
+        const cwX = W / 2 + 18;
+        const laneTop = isOval ? H * 0.77 : H * 0.12;
+        const laneBot = isOval ? H * 0.94 : H * 0.88;
+        const stripeMat = new THREE.MeshBasicMaterial({
+          color: '#f8fafc',
+          transparent: true,
+          opacity: 0.82,
+          side: THREE.DoubleSide,
+        });
+        const stripes = 6;
+        const span = laneBot - laneTop;
+        for (let i = 0; i < stripes; i++) {
+          const zPos = laneTop + ((i + 0.5) / stripes) * span;
+          const stripe = new THREE.Mesh(new THREE.PlaneGeometry(3.4, (span / stripes) * 0.52), stripeMat);
+          stripe.rotation.x = -Math.PI / 2;
+          stripe.position.set(cwX, 0.04, zPos);
+          this.stadiumGroup.add(stripe);
+        }
+      }
+
+      // 5B. Street Pinch-Point / Narrow Bridge Barriers (narrows curb-to-curb to ~4-file choke point!)
+      if (paradeLandmarks.showPinchPoint) {
+        const isOval = fieldTheme === 'turf-green' || fieldTheme === 'high-contrast';
+        const px = W / 2 + 26;
+        const roadMidZ = isOval ? H * 0.855 : H * 0.5;
+        const chokeHalfZ = isOval ? H * 0.055 : Math.max(4.5, H * 0.22);
+        const barrierOrange = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.55 });
+        const barrierWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.5 });
+        const coneMat = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.45 });
+
+        for (const side of [-1, 1]) {
+          const bz = roadMidZ + side * (chokeHalfZ + 1.8);
+          // 2 alternating orange/white Jersey barrier segments on each curb
+          for (let k = 0; k < 2; k++) {
+            const seg = new THREE.Mesh(
+              new THREE.BoxGeometry(5.2, 1.35, 1.4),
+              k % 2 === 0 ? barrierOrange : barrierWhite
+            );
+            seg.position.set(px + (k - 0.5) * 5.4, 0.68, bz);
+            seg.castShadow = true;
+            this.stadiumGroup.add(seg);
+          }
+          // Tapered safety cones leading into & out of the pinch-point
+          for (const cxOff of [-6.8, 6.8]) {
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.1, 10), coneMat);
+            cone.position.set(px + cxOff, 0.55, bz + side * 0.9);
+            cone.castShadow = true;
+            this.stadiumGroup.add(cone);
+          }
+        }
+      }
+
+      // 5C. 3D Lead Escort Vehicle (Banner Jeep / Fiesta Float / Sound Truck) ahead of the corps!
+      if (paradeLandmarks.leadVehicle && paradeLandmarks.leadVehicle !== 'none') {
+        const isOval = fieldTheme === 'turf-green' || fieldTheme === 'high-contrast';
+        const vx = W / 2 + 21;
+        const vz = isOval ? H * 0.855 : H * 0.5;
+        const vehG = new THREE.Group();
+        const wheelMat = new THREE.MeshStandardMaterial({ color: '#09090b', roughness: 0.85 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.2, metalness: 0.4 });
+        const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.25, metalness: 0.7 });
+
+        const addWheels = (xs: number[], halfW: number) => {
+          for (const wx of xs) {
+            for (const sz of [-halfW, halfW]) {
+              const wMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.45, 14), wheelMat);
+              wMesh.rotation.x = Math.PI / 2;
+              wMesh.position.set(wx, 0.62, sz);
+              wMesh.castShadow = true;
+              vehG.add(wMesh);
+            }
+          }
+        };
+
+        if (paradeLandmarks.leadVehicle === 'fiesta-float') {
+          // Festive Tiered Fiesta Parade Float with gold trim & floral arch!
+          const baseMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.5 });
+          const trimMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, metalness: 0.3 });
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.3, 4.4), baseMat);
+          deck.position.y = 1.15;
+          deck.castShadow = true;
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.28, 4.6), trimMat);
+          trim.position.y = 1.85;
+          const tier = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.2, 3.0), new THREE.MeshStandardMaterial({ color: '#047857', roughness: 0.5 }));
+          tier.position.set(-1.2, 2.5, 0);
+          tier.castShadow = true;
+          const arch = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.28, 10, 24, Math.PI), trimMat);
+          arch.position.set(0.6, 2.6, 0);
+          arch.rotation.y = Math.PI / 2;
+          vehG.add(deck, trim, tier, arch);
+          addWheels([-3.4, 0, 3.4], 2.1);
+        } else if (paradeLandmarks.leadVehicle === 'sound-truck') {
+          // Escort PA Sound Truck with rear speaker stacks!
+          const cabMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45 });
+          const spkMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.7 });
+          const bed = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.0, 3.8), cabMat);
+          bed.position.y = 1.1;
+          bed.castShadow = true;
+          const cab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 3.4), new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }));
+          cab.position.set(3.0, 2.4, 0);
+          cab.castShadow = true;
+          const wind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 2.9), glassMat);
+          wind.position.set(4.32, 2.7, 0);
+          // Twin PA Speaker Stacks facing back toward the band!
+          for (const sz of [-1.0, 1.0]) {
+            const stack = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.5, 1.25), spkMat);
+            stack.position.set(-2.6, 2.85, sz);
+            stack.castShadow = true;
+            vehG.add(stack);
+          }
+          vehG.add(bed, cab, wind);
+          addWheels([-2.8, 2.8], 1.85);
+        } else {
+          // School Banner Jeep (sleek open escort jeep + raised banner crossbar)
+          const bodyMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.4 });
+          const body = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.2, 3.2), bodyMat);
+          body.position.y = 1.15;
+          body.castShadow = true;
+          const hood = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 2.9), bodyMat);
+          hood.position.set(2.0, 1.85, 0);
+          const wind = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 2.7), glassMat);
+          wind.position.set(0.8, 2.35, 0);
+          const poleL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 8), chromeMat);
+          poleL.position.set(-2.4, 2.9, -1.35);
+          const poleR = poleL.clone();
+          poleR.position.z = 1.35;
+          const banner = new THREE.Mesh(
+            new THREE.BoxGeometry(0.14, 1.1, 2.85),
+            new THREE.MeshStandardMaterial({ color: '#E5482B', roughness: 0.45 })
+          );
+          banner.position.set(-2.4, 3.65, 0);
+          vehG.add(body, hood, wind, poleL, poleR, banner);
+          addWheels([-1.9, 1.9], 1.55);
+        }
+
+        vehG.position.set(vx, 0, vz);
+        this.stadiumGroup.add(vehG);
+      }
+    }
   }
 
   private syncPerformers(
@@ -1102,6 +1525,11 @@ export class BandScene3D {
     this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
     this.syncAbsentHoles(allPerformers, elapsedSec);
 
+    if (this.fieldTex) {
+      this.fieldTex.offset.x =
+        venue.type === 'parade' && isMoving ? (elapsedSec * (Math.max(60, bpm) / 60) * 0.009) % 1 : 0;
+    }
+
     // Position camera inside `me`'s eyes (1.68m eye height)
     const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
     const eyeY = (me.currentAction ?? '').toLowerCase().includes('kneel') ? 1.18 : 1.68;
@@ -1220,6 +1648,12 @@ export class BandScene3D {
     bandLogoUrl?: string;
     flagImageUrl?: string;
     backdropImageUrl?: string;
+    paradeLandmarks?: {
+      judgesStand?: 'none' | 'right' | 'left';
+      showCrosswalk?: boolean;
+      showPinchPoint?: boolean;
+      leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+    };
   }) {
     const {
       width,
@@ -1241,18 +1675,42 @@ export class BandScene3D {
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
+      paradeLandmarks,
     } = opts;
 
     this.resize(width, height);
     this.syncLighting(lightingMood, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl, paradeLandmarks);
     this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
     this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
     this.syncAbsentHoles(performers, elapsedSec);
+
+    if (this.fieldTex) {
+      this.fieldTex.offset.x =
+        venue.type === 'parade' && fieldTheme === 'street-asphalt' && isMoving
+          ? (elapsedSec * (Math.max(60, bpm) / 60) * 0.0032) % 1
+          : 0;
+    }
     this.beaconGroup.visible = false;
 
-    const cx = venue.width / 2;
-    const cz = venue.height / 2;
+    // In Street Parade mode, automatically keep the camera centered directly on the marching band!
+    let cx = venue.width / 2;
+    let cz = venue.height / 2;
+    if (venue.type === 'parade' && performers.length > 0) {
+      let sumX = 0;
+      let sumZ = 0;
+      let count = 0;
+      for (const p of performers) {
+        if (p.isAbsent) continue;
+        sumX += p.x;
+        sumZ += p.y;
+        count++;
+      }
+      if (count > 0) {
+        cx = sumX / count;
+        cz = sumZ / count;
+      }
+    }
     this.camera.fov = 44;
 
     const targetPos = new THREE.Vector3();
@@ -1424,6 +1882,12 @@ export class BandScene3D {
     bandLogoUrl?: string;
     flagImageUrl?: string;
     backdropImageUrl?: string;
+    paradeLandmarks?: {
+      judgesStand?: 'none' | 'right' | 'left';
+      showCrosswalk?: boolean;
+      showPinchPoint?: boolean;
+      leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+    };
   }): Stage3DProjector {
     const {
       width,
@@ -1452,19 +1916,43 @@ export class BandScene3D {
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
+      paradeLandmarks,
     } = opts;
 
     this.resize(width, height);
     this.syncLighting(lightingMood, venue);
-    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
+    this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl, paradeLandmarks);
     this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
     this.syncProps(props, selectedPropId, bandLogoUrl, backdropImageUrl);
     this.syncAbsentHoles(performers, elapsedSec);
+
+    if (this.fieldTex) {
+      this.fieldTex.offset.x =
+        venue.type === 'parade' && fieldTheme === 'street-asphalt' && isAnimating
+          ? (elapsedSec * 0.008) % 1
+          : 0;
+    }
     this.beaconGroup.visible = false;
 
     const safeZoom = Math.max(0.45, Math.min(4.5, zoom));
-    const cx = venue.width / 2;
-    const cz = venue.height / 2;
+    // In Street/Oval Parade mode, anchor the 3D Stage camera directly on the marching band's center!
+    let cx = venue.width / 2;
+    let cz = venue.height / 2;
+    if (venue.type === 'parade' && performers.length > 0) {
+      let sx = 0;
+      let sz = 0;
+      let n = 0;
+      for (const p of performers) {
+        if (p.isAbsent) continue;
+        sx += p.x;
+        sz += p.y;
+        n++;
+      }
+      if (n > 0) {
+        cx = sx / n;
+        cz = sz / n;
+      }
+    }
 
     // Map screen pan pixels smoothly into world yard offsets (intuitive 2D pan over 3D turf!)
     const yardsPerPx = (venue.width / Math.max(320, width)) / safeZoom;
