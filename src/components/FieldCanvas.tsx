@@ -67,6 +67,10 @@ import {
   interpolatePerformersBetweenSets,
 } from '../utils/transitions';
 import { ChoreoDock } from './ChoreoDock';
+import { ParadeDock } from './ParadeDock';
+import { applyParadeSaluteZone, computeLiveParadeTraversal, sortPerformersForParade } from '../utils/paradeFormations';
+import { paradeCadence } from '../utils/paradeCadence';
+import type { ParadeMarchCommand } from '../types/band';
 import { InspectorDrawer } from './InspectorDrawer';
 import { StageSetStrip } from './StageSetStrip';
 import { NamesCodesModal } from './NamesCodesModal';
@@ -108,6 +112,11 @@ function lerpAngle(a: number, b: number, t: number): number {
 
 export const FieldCanvas: React.FC = () => {
   const {
+    showName,
+    drillMode,
+    paradeConfig,
+    updateParadeConfig,
+    transferRosterToMode,
     bandLogoUrl,
     flagImageUrl,
     backdropImageUrl,
@@ -261,6 +270,22 @@ export const FieldCanvas: React.FC = () => {
   const [showSoundCheck, setShowSoundCheck] = useState(false);
   const [symmetryMirror, setSymmetryMirror] = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
+  const [paradeCommand, setParadeCommand] = useState<ParadeMarchCommand>('halt');
+  const [cadenceOn, setCadenceOn] = useState(false);
+  const [showParadeGuides, setShowParadeGuides] = useState(false);
+  const paradeOffsetRef = useRef<number>(0);
+
+  // Sync built-in Web Audio Street Cadence BPM & cleanup cleanly on unmount
+  useEffect(() => {
+    if (drillMode === 'parade' && cadenceOn) {
+      paradeCadence.start(paradeConfig.cadenceBpm || 120);
+    } else {
+      paradeCadence.stop();
+    }
+    return () => {
+      paradeCadence.stop();
+    };
+  }, [drillMode, cadenceOn, paradeConfig.cadenceBpm]);
   const [soloSectionMode, setSoloSectionMode] = useState(false);
   const [stage3DMode, setStage3DMode] = useState(true);
   const [stageLightingMood, setStageLightingMood] = useState<LightingMood>('golden');
@@ -678,11 +703,23 @@ export const FieldCanvas: React.FC = () => {
           fieldTheme,
           uniformColors,
           elapsedSec,
-          isAnimating: isAnimating || Boolean(previewOverride),
+          isAnimating:
+            isAnimating ||
+            Boolean(previewOverride) ||
+            (drillMode === 'parade' && paradeCommand !== 'halt'),
           lightingMood: stageLightingMood,
           bandLogoUrl,
           flagImageUrl,
           backdropImageUrl,
+          paradeLandmarks:
+            drillMode === 'parade'
+              ? {
+                  judgesStand: paradeConfig.judgesStand ?? 'none',
+                  showCrosswalk: Boolean(paradeConfig.showCrosswalk),
+                  showPinchPoint: Boolean(paradeConfig.showPinchPoint),
+                  leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                }
+              : undefined,
         });
         if (proj) {
           stage3DProjectorRef.current = proj;
@@ -888,6 +925,104 @@ export const FieldCanvas: React.FC = () => {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(tag, pt.sx, pt.sy - r - 10);
+        }
+        ctx.restore();
+      }
+
+      // 5a-2c. Cover-Down (Amber Files) & Dress-Right (Cyan Ranks) Alignment Guide Lines — works in BOTH Parade AND Showdown!
+      if (showParadeGuides && framePerformers.length > 1) {
+        ctx.save();
+        if (drillMode === 'parade') {
+          const ordered = sortPerformersForParade(framePerformers, instMap, paradeConfig);
+          const fWide = Math.max(1, Math.min(24, Math.round(paradeConfig.filesWide || 6)));
+          const totalR = Math.ceil(ordered.length / fWide);
+          // Cyan Rank Dress Lines (side-by-side in each rank)
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 4]);
+          for (let r = 0; r < totalR; r++) {
+            ctx.beginPath();
+            for (let f = 0; f < fWide; f++) {
+              const p = ordered[r * fWide + f];
+              if (!p) break;
+              const pt = projectPoint(p.x, p.y, vp);
+              if (f === 0) ctx.moveTo(pt.sx, pt.sy);
+              else ctx.lineTo(pt.sx, pt.sy);
+            }
+            ctx.stroke();
+          }
+          // Amber File Cover-Down Lines (front-to-back in each file)
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([]);
+          for (let f = 0; f < fWide; f++) {
+            ctx.beginPath();
+            let started = false;
+            for (let r = 0; r < totalR; r++) {
+              const p = ordered[r * fWide + f];
+              if (!p) continue;
+              const pt = projectPoint(p.x, p.y, vp);
+              if (!started) {
+                ctx.moveTo(pt.sx, pt.sy);
+                started = true;
+              } else {
+                ctx.lineTo(pt.sx, pt.sy);
+              }
+            }
+            ctx.stroke();
+          }
+        } else {
+          // Showdown Mode: cluster aligned Rows (Cyan dashed dress lines) & aligned Files/Columns (Amber cover-down lines)!
+          const tol = 2.2;
+          const byY = [...framePerformers].sort((a, b) => a.y - b.y || a.x - b.x);
+          const rows: Performer[][] = [];
+          for (const p of byY) {
+            const lastRow = rows[rows.length - 1];
+            if (lastRow && Math.abs(p.y - lastRow[0].y) <= tol) {
+              lastRow.push(p);
+            } else {
+              rows.push([p]);
+            }
+          }
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 4]);
+          for (const row of rows) {
+            if (row.length < 2) continue;
+            row.sort((a, b) => a.x - b.x);
+            ctx.beginPath();
+            row.forEach((p, idx) => {
+              const pt = projectPoint(p.x, p.y, vp);
+              if (idx === 0) ctx.moveTo(pt.sx, pt.sy);
+              else ctx.lineTo(pt.sx, pt.sy);
+            });
+            ctx.stroke();
+          }
+
+          const byX = [...framePerformers].sort((a, b) => a.x - b.x || a.y - b.y);
+          const cols: Performer[][] = [];
+          for (const p of byX) {
+            const lastCol = cols[cols.length - 1];
+            if (lastCol && Math.abs(p.x - lastCol[0].x) <= tol) {
+              lastCol.push(p);
+            } else {
+              cols.push([p]);
+            }
+          }
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([]);
+          for (const col of cols) {
+            if (col.length < 2) continue;
+            col.sort((a, b) => a.y - b.y);
+            ctx.beginPath();
+            col.forEach((p, idx) => {
+              const pt = projectPoint(p.x, p.y, vp);
+              if (idx === 0) ctx.moveTo(pt.sx, pt.sy);
+              else ctx.lineTo(pt.sx, pt.sy);
+            });
+            ctx.stroke();
+          }
         }
         ctx.restore();
       }
@@ -1247,8 +1382,89 @@ export const FieldCanvas: React.FC = () => {
       flagImageUrl,
       backdropImageUrl,
       symmetryMirror,
+      drillMode,
+      paradeCommand,
+      paradeConfig,
+      showParadeGuides,
     ]
   );
+
+  // Continuous 60 FPS Drum Major Parade Command Traversal Loop
+  // (Forward March, Half Step, Mark Time, & Systematic Return around City Oval / Sports Oval / City Street!)
+  useEffect(() => {
+    if (drillMode !== 'parade' || paradeCommand === 'halt') {
+      return;
+    }
+
+    let rafId = 0;
+    const startMs = performance.now();
+    let lastMs = startMs;
+    const bpm = Math.max(60, Math.min(200, paradeConfig.cadenceBpm || 120));
+    // Authentic 8-to-5 marching band stride = 0.625 yards per beat!
+    const fullSpeedYdsPerSec = (bpm / 60) * 0.625;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastMs) / 1000);
+      lastMs = now;
+      const elapsedSec = (now - startMs) / 1000;
+
+      if (
+        paradeCommand === 'forward-march' ||
+        paradeCommand === 'column-left' ||
+        paradeCommand === 'column-right'
+      ) {
+        paradeOffsetRef.current += fullSpeedYdsPerSec * dt;
+      } else if (paradeCommand === 'half-step') {
+        paradeOffsetRef.current += fullSpeedYdsPerSec * 0.5 * dt;
+      } else if (paradeCommand === 'countermarch') {
+        paradeOffsetRef.current -= fullSpeedYdsPerSec * dt;
+      }
+
+      const rawPerfs = computeLiveParadeTraversal(
+        performers,
+        instMap,
+        venue,
+        paradeConfig,
+        paradeCommand,
+        paradeOffsetRef.current
+      );
+      const { performers: livePerfs, salutingCount } = applyParadeSaluteZone(
+        rawPerfs,
+        instMap,
+        venue,
+        paradeConfig
+      );
+      const saluteSuffix =
+        salutingCount > 0
+          ? ` · ★ EYES ${paradeConfig.judgesStand === 'left' ? 'LEFT' : 'RIGHT'} SALUTE (${salutingCount})`
+          : '';
+      previewOverrideRef.current = {
+        performers: livePerfs,
+        overlaps: [],
+        hudLabel:
+          (paradeCommand === 'forward-march'
+            ? `FORWARD MARCH · ${bpm} BPM (8-to-5)`
+            : paradeCommand === 'half-step'
+            ? `HALF STEP · ${bpm} BPM`
+            : paradeCommand === 'mark-time'
+            ? `MARK TIME · ${bpm} BPM`
+            : paradeCommand === 'column-left'
+            ? `90° COLUMN LEFT TURN · ${bpm} BPM`
+            : paradeCommand === 'column-right'
+            ? `90° COLUMN RIGHT TURN · ${bpm} BPM`
+            : `INSIDE-OUT COUNTERMARCH · ${bpm} BPM`) + saluteSuffix,
+      };
+      drawFrame(1, elapsedSec);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      previewOverrideRef.current = null;
+      drawFrame(1);
+    };
+  }, [drillMode, paradeCommand, performers, instMap, venue, paradeConfig, drawFrame]);
 
   // Trigger zero-React-overhead 60 FPS march transition whenever transitionTick increments
   useEffect(() => {
@@ -2117,7 +2333,17 @@ export const FieldCanvas: React.FC = () => {
         >
           <div className="flex items-center gap-3 flex-wrap">
             <div className="flex items-center gap-2 font-mono-meta text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-              <span>02 · {VENUE_LABELS[venue.type]}</span>
+              <span>
+                {drillMode === 'parade'
+                  ? `02 · PARADE ROUTE (${
+                      paradeConfig.routeStyle === 'oval'
+                        ? 'SPORTS OVAL'
+                        : paradeConfig.routeStyle === 'city-oval'
+                        ? 'CITY STREET OVAL'
+                        : 'CITY STREET'
+                    })`
+                  : `02 · ${VENUE_LABELS[venue.type]}`}
+              </span>
               <span>·</span>
               <button
                 onClick={() => setActiveStep('roster')}
@@ -2160,19 +2386,21 @@ export const FieldCanvas: React.FC = () => {
               </button>
             )}
 
-            {/* 1-Click Whole-Show Competition Health Audit */}
-            <button
-              onClick={() => setShowHealthModal(true)}
-              title="Run a full competition readiness audit across EVERY Set in your show!"
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer hover:opacity-85"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <span>🩺 Show Health</span>
-            </button>
+            {/* 1-Click Whole-Show Competition Health Audit (Showdown Only) */}
+            {drillMode !== 'parade' && (
+              <button
+                onClick={() => setShowHealthModal(true)}
+                title="Run a full competition readiness audit across EVERY Set in your show!"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer hover:opacity-85"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span>🩺 Show Health</span>
+              </button>
+            )}
 
             {/* Live 8-to-5 Step-Size / Sprint Realism Alert */}
             {strideStats.impossibleIds.length > 0 && (
@@ -2352,6 +2580,47 @@ export const FieldCanvas: React.FC = () => {
                 )}
               </div>
             )}
+
+            {/* 1-Click Showdown ↔ Parade Roster Transfer right inside 02 Stage / 02 Parade Route! */}
+            {performers.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetMode = drillMode === 'parade' ? 'showdown' : 'parade';
+                  const targetLabel = targetMode === 'parade' ? 'Street Parade' : 'Showdown Field';
+                  const ok = await martsaGuard.confirm({
+                    tag: 'ROSTER TRANSFER',
+                    title: `Transfer all ${performers.length} players to ${targetLabel}?`,
+                    description: `Copies every exact player (names, codes, avatars, genders, instruments, 3D uniforms & band logo) into a fresh ${targetLabel} drill. Your current "${showName}" drill stays safely saved in your library.`,
+                    confirmLabel: `Transfer to ${targetLabel}`,
+                    cancelLabel: 'Cancel',
+                    tone: 'warning',
+                  });
+                  if (ok) {
+                    transferRosterToMode(targetMode);
+                  }
+                }}
+                title={
+                  drillMode === 'parade'
+                    ? `Copy all ${performers.length} exact players (names, codes, avatars, uniforms) into Showdown Field mode`
+                    : `Copy all ${performers.length} exact players (names, codes, avatars, uniforms) into Street Parade mode`
+                }
+                className="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold tracking-wide cursor-pointer transition-colors hover:opacity-90"
+                style={{
+                  backgroundColor:
+                    drillMode === 'parade'
+                      ? 'rgba(14, 165, 233, 0.12)'
+                      : 'rgba(245, 158, 11, 0.15)',
+                  color: drillMode === 'parade' ? '#0284c7' : '#b45309',
+                  borderColor:
+                    drillMode === 'parade'
+                      ? 'rgba(14, 165, 233, 0.45)'
+                      : 'rgba(245, 158, 11, 0.5)',
+                }}
+              >
+                {drillMode === 'parade' ? 'Transfer → Showdown' : 'Transfer → Parade'}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -2483,6 +2752,234 @@ export const FieldCanvas: React.FC = () => {
           </div>
         </div>
 
+        {/* Clean, Non-Redundant Parade Route Controls Strip (Route Type · Per Line · Spacing · Oval Advance) */}
+        {drillMode === 'parade' && (
+          <div
+            className="px-3 py-1.5 border-b border-l-[3px] flex flex-wrap items-center gap-1.5 shrink-0 select-none"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-color)',
+              borderLeftColor: '#f59e0b',
+            }}
+          >
+            {/* Live Drum Major Parade March Commands (traverses City Oval, Sports Oval & City Street at real 8-to-5 BPM!) */}
+            <div
+              className="inline-flex rounded-lg border p-0.5 text-[10px] font-extrabold shrink-0"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'rgba(245,158,11,0.45)' }}
+              title="Drum Major Parade Commands: march continuously around the Oval or Street at authentic 8-to-5 stride speed!"
+            >
+              {(
+                [
+                  { id: 'forward-march', label: '▶ Forward March', bg: '#10b981', fg: '#ffffff', whistle: 'forward-march' as const },
+                  { id: 'half-step', label: '½ Half Step', bg: '#0ea5e9', fg: '#ffffff', whistle: 'attention' as const },
+                  { id: 'mark-time', label: '↑ Mark Time', bg: '#f59e0b', fg: '#09090b', whistle: 'attention' as const },
+                  { id: 'column-left', label: '↰ Col Left', bg: '#0284c7', fg: '#ffffff', whistle: 'turn' as const },
+                  { id: 'column-right', label: '↱ Col Right', bg: '#0284c7', fg: '#ffffff', whistle: 'turn' as const },
+                  { id: 'countermarch', label: '↺ Return', bg: '#8b5cf6', fg: '#ffffff', whistle: 'turn' as const },
+                  { id: 'halt', label: '■ Halt', bg: '#ef4444', fg: '#ffffff', whistle: 'halt' as const },
+                ] as Array<{
+                  id: ParadeMarchCommand;
+                  label: string;
+                  bg: string;
+                  fg: string;
+                  whistle: 'attention' | 'forward-march' | 'salute' | 'turn' | 'halt';
+                }>
+              ).map((cmd) => {
+                const active = paradeCommand === cmd.id;
+                return (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => {
+                      if (cmd.id !== paradeCommand) {
+                        paradeCadence.playWhistle(cmd.whistle);
+                      }
+                      if (cmd.id === 'halt') {
+                        if (
+                          (paradeConfig.routeStyle === 'oval' || paradeConfig.routeStyle === 'city-oval') &&
+                          Math.abs(paradeOffsetRef.current) > 0.5
+                        ) {
+                          const totalDelta = Math.round(paradeOffsetRef.current);
+                          paradeOffsetRef.current = 0;
+                          updateParadeConfig({
+                            ovalOffsetYds: (paradeConfig.ovalOffsetYds ?? 0) + totalDelta,
+                          });
+                        } else {
+                          paradeOffsetRef.current = 0;
+                        }
+                      } else if (cmd.id === 'column-left' || cmd.id === 'column-right' || cmd.id === 'countermarch') {
+                        paradeOffsetRef.current = 0;
+                      }
+                      setParadeCommand(cmd.id);
+                    }}
+                    className="px-2 py-0.5 rounded-md cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: active ? cmd.bg : 'transparent',
+                      color: active ? cmd.fg : 'var(--text-secondary)',
+                    }}
+                  >
+                    {cmd.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Built-In Street Drumline Cadence Beat + Cover-Down / Dress-Right Guide Lines */}
+            <button
+              type="button"
+              onClick={() => setCadenceOn((v) => !v)}
+              title="Play/Stop built-in Street Drumline Cadence (Snare + Bombo + Cymbal) synced to your exact Parade BPM!"
+              className="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              style={{
+                backgroundColor: cadenceOn ? '#E5482B' : 'var(--bg-card)',
+                color: cadenceOn ? '#ffffff' : 'var(--text-primary)',
+                borderColor: cadenceOn ? '#b91c1c' : 'var(--border-color)',
+              }}
+            >
+              {cadenceOn ? '■ Cadence ON' : '♪ Street Cadence'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowParadeGuides((v) => !v)}
+              title="Show Cover-Down (amber file lines) & Dress-Right (cyan rank lines) across the road/oval"
+              className="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              style={{
+                backgroundColor: showParadeGuides ? '#0891b2' : 'var(--bg-card)',
+                color: showParadeGuides ? '#ffffff' : 'var(--text-primary)',
+                borderColor: showParadeGuides ? '#0e7490' : 'var(--border-color)',
+              }}
+            >
+              Guide Lines
+            </button>
+
+            {/* 3 Parade Ground Styles: City Street · City Street Oval · Sports Oval */}
+            <div
+              className="inline-flex rounded-lg border p-0.5 text-[10px] font-extrabold shrink-0"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              {(
+                [
+                  { id: 'street', label: 'City Street', color: '#f59e0b', fg: '#09090b' },
+                  { id: 'city-oval', label: 'City Oval', color: '#0ea5e9', fg: '#ffffff' },
+                  { id: 'oval', label: 'Sports Oval', color: '#10b981', fg: '#ffffff' },
+                ] as const
+              ).map((rt) => {
+                const active = (paradeConfig.routeStyle ?? 'street') === rt.id;
+                return (
+                  <button
+                    key={rt.id}
+                    type="button"
+                    onClick={() => updateParadeConfig({ routeStyle: rt.id })}
+                    className="px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? rt.color : 'transparent',
+                      color: active ? rt.fg : 'var(--text-secondary)',
+                    }}
+                  >
+                    {rt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Custom Players Per Line Input (1–24) */}
+            <div
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] font-bold shrink-0"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              title="Choose exactly how many players stand side-by-side per line (1–24)"
+            >
+              <span className="font-mono-meta text-[9.5px]" style={{ color: 'var(--text-secondary)' }}>
+                Per Line
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateParadeConfig({ filesWide: Math.max(1, (paradeConfig.filesWide || 6) - 1) })
+                }
+                className="w-4 h-4 rounded border font-extrabold flex items-center justify-center cursor-pointer hover:border-amber-500"
+                style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+              >
+                −
+              </button>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                value={paradeConfig.filesWide}
+                onChange={(e) => {
+                  const v = Math.max(1, Math.min(24, Math.floor(Number(e.target.value) || 1)));
+                  updateParadeConfig({ filesWide: v });
+                }}
+                className="w-8 text-center font-mono-meta text-[11px] font-extrabold bg-transparent outline-none"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  updateParadeConfig({ filesWide: Math.min(24, (paradeConfig.filesWide || 6) + 1) })
+                }
+                className="w-4 h-4 rounded border font-extrabold flex items-center justify-center cursor-pointer hover:border-amber-500"
+                style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+              >
+                +
+              </button>
+            </div>
+
+            {/* Rank Spacing */}
+            <div
+              className="inline-flex rounded-lg border p-0.5 text-[10px] font-bold shrink-0"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              {(['tight', 'normal', 'relaxed'] as const).map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => updateParadeConfig({ rankSpacing: sp })}
+                  className="px-2 py-0.5 rounded-md capitalize cursor-pointer"
+                  style={{
+                    backgroundColor: paradeConfig.rankSpacing === sp ? 'var(--bg-panel)' : 'transparent',
+                    color: paradeConfig.rankSpacing === sp ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {sp}
+                </button>
+              ))}
+            </div>
+
+            {/* Advance Around Oval Loop (shown on City Oval & Sports Oval) */}
+            {(paradeConfig.routeStyle === 'oval' || paradeConfig.routeStyle === 'city-oval') && (
+              <div
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] font-bold shrink-0"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'rgba(16,185,129,0.45)' }}
+                title="March the entire parade block forward or backward around the Oval loop!"
+              >
+                <span className="font-mono-meta text-[9px] text-emerald-600 dark:text-emerald-400">
+                  OVAL LOOP
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateParadeConfig({ ovalOffsetYds: (paradeConfig.ovalOffsetYds ?? 0) - 30 })
+                  }
+                  className="px-1.5 py-0.5 rounded border font-extrabold cursor-pointer hover:border-emerald-500"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  ◀ −30
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateParadeConfig({ ovalOffsetYds: (paradeConfig.ovalOffsetYds ?? 0) + 30 })
+                  }
+                  className="px-1.5 py-0.5 rounded border font-extrabold cursor-pointer hover:border-emerald-500 bg-emerald-600 text-white border-emerald-700"
+                >
+                  +30 ▶
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Main 2.5D Stadium Canvas Area */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
           <canvas
@@ -2506,8 +3003,8 @@ export const FieldCanvas: React.FC = () => {
             }}
           />
 
-          {/* Floating Choreography Studio Dock (Left) & Responsive Performer Inspector (Right, locked safely between SOLO bar and Undo dock!) */}
-          <ChoreoDock />
+          {/* Mode-Isolated Left Studio Dock: ParadeDock for Street/Oval Parade (ZERO Showdown shapes!), ChoreoDock for Showdown */}
+          {drillMode === 'parade' ? <ParadeDock /> : <ChoreoDock />}
           <InspectorDrawer />
 
           {/* Unplaced New Members Notifier Banner (appears when new band members are added mid-drill!) */}
@@ -3036,8 +3533,21 @@ export const FieldCanvas: React.FC = () => {
             </button>
 
             <button
+              onClick={() => setShowParadeGuides((v) => !v)}
+              title="Alignment Guide Lines: Amber cover-down file lines + Cyan dashed rank dress lines!"
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: showParadeGuides ? '#0891b2' : 'transparent',
+                color: showParadeGuides ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showParadeGuides ? '#ffffff' : '#22d3ee' }} />
+              <span className="hidden sm:inline">Guides</span>
+            </button>
+
+            <button
               onClick={() => setShowStepHeatmap((v) => !v)}
-              title="Step-Size Heatmap: color-codes every transition path Emerald (8-to-5 easy), Amber (6-to-5 brisk), or Vermilion (sprint!)"
+              title="Step-Size & Fatigue Heatmap: color-codes every transition path Emerald (8-to-5 easy), Amber (6-to-5 brisk), or Vermilion (sprint / high fatigue!)"
               className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
               style={{
                 backgroundColor: showStepHeatmap ? 'var(--accent-color)' : 'transparent',
@@ -3048,18 +3558,20 @@ export const FieldCanvas: React.FC = () => {
               <span className="hidden sm:inline">Heatmap</span>
             </button>
 
-            <button
-              onClick={() => setSymmetryMirror((v) => !v)}
-              title="Live Symmetry Mirror (Left ↔ Right): dragging any player on the left automatically mirrors their matching partner on the right side of the 50-yard line!"
-              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: symmetryMirror ? '#0891b2' : 'transparent',
-                color: symmetryMirror ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <FlipHorizontal2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Mirror</span>
-            </button>
+            {drillMode !== 'parade' && (
+              <button
+                onClick={() => setSymmetryMirror((v) => !v)}
+                title="Live Symmetry Mirror (Left ↔ Right): dragging any player on the left automatically mirrors their matching partner on the right side of the 50-yard line!"
+                className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: symmetryMirror ? '#0891b2' : 'transparent',
+                  color: symmetryMirror ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Mirror</span>
+              </button>
+            )}
 
             <button
               onClick={() => setShowSoundCheck((v) => !v)}
@@ -3102,15 +3614,17 @@ export const FieldCanvas: React.FC = () => {
               <span className="hidden sm:inline">Reset</span>
             </button>
 
-            <button
-              onClick={() => addProp('backdrop')}
-              title="Add a standing 3D Stage Wall prop"
-              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer hover:opacity-80"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <Box className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">+ Prop</span>
-            </button>
+            {drillMode !== 'parade' && (
+              <button
+                onClick={() => addProp('backdrop')}
+                title="Add a standing 3D Stage Wall prop"
+                className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer hover:opacity-80"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">+ Prop</span>
+              </button>
+            )}
 
             <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
 

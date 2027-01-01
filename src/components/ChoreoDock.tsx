@@ -72,6 +72,7 @@ import {
   type ZoneSubShape,
 } from '../utils/acousticStaging';
 import { martsaGuard } from '../utils/martsaGuard';
+import { SavedChoreoLibraryCard } from './SavedChoreoLibraryCard';
 
 type DockTab = 'shapes' | 'snake' | 'random' | 'tools';
 
@@ -1558,6 +1559,9 @@ export const ChoreoDock: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Saved Signature Moves Library */}
+            <SavedChoreoLibraryCard />
 
             {/* Whiteboard Field Sound Zone Mapper (Pick Where Each Instrument Group Goes!) */}
             <div
