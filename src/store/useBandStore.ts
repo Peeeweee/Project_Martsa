@@ -21,6 +21,7 @@ import {
   type GatherOptions,
 } from '../utils/acousticStaging';
 import { buildTenMinuteExampleShow } from '../data/exampleShows';
+import { buildParadeExampleDrill } from '../data/paradeExamples';
 import {
   clearSharedShowAudio,
   exportActiveAudioConfig,
@@ -30,9 +31,19 @@ import {
 import { martsaGuard } from '../utils/martsaGuard';
 import { autoSolveCrossingsBetweenSets } from '../utils/transitions';
 import type { SharedShowPayload } from '../utils/shareDrill';
+import {
+  computeParadeFormation,
+  DEFAULT_PARADE_CONFIG,
+  DEFAULT_PARADE_SECTION_ORDER,
+  OVAL_TRACK_DIMENSIONS,
+  PARADE_STREET_DIMENSIONS,
+} from '../utils/paradeFormations';
 import type {
   CameraAngleId,
   CustomChoreo,
+  DrillMode,
+  ParadeConfig,
+  ParadeFormationId,
   CustomSquad,
   DrillPurpose,
   DrillSet,
@@ -67,6 +78,9 @@ interface HistorySnapshot {
 interface BandState {
   showName: string;
   bandName: string;
+  /** Separates Showdown / Field Show mode from dedicated forward-marching Street Parade mode */
+  drillMode: DrillMode;
+  paradeConfig: ParadeConfig;
   /** Optional uploaded School / Band Crest Logo (Data URL) stamped on 50-yd turf & DM podium */
   bandLogoUrl?: string;
   /** Optional uploaded Color Guard Flag silk design (Data URL) */
@@ -133,6 +147,11 @@ interface BandState {
   // Actions
   setShowName: (name: string) => void;
   setBandName: (name: string) => void;
+  setDrillMode: (mode: DrillMode, autoArrange?: boolean) => void;
+  transferRosterToMode: (targetMode: DrillMode) => void;
+  updateParadeConfig: (patch: Partial<ParadeConfig>, autoRearrange?: boolean) => void;
+  applyParadeFormation: (formationId: ParadeFormationId, label?: string) => void;
+  loadParadeExample: (presetId: string) => void;
   setBandLogoUrl: (url: string | undefined) => void;
   setFlagImageUrl: (url: string | undefined) => void;
   setBackdropImageUrl: (url: string | undefined) => void;
@@ -563,10 +582,501 @@ export const useBandStore = create<BandState>()(
       showPropLinks: true,
       showGhostOnionSkin: false,
 
+      drillMode: 'showdown',
+      paradeConfig: { ...DEFAULT_PARADE_CONFIG },
       bandLogoUrl: undefined,
       flagImageUrl: undefined,
       backdropImageUrl: undefined,
       setBandName: (bandName) => set({ bandName }),
+      setDrillMode: (mode, autoArrange = true) => {
+        const s = get();
+        if (s.drillMode === mode) return;
+
+        // 1. Safely save current workspace before switching modes so nothing is ever lost
+        if (s.performers.length > 0 || s.sets.length > 1) {
+          s.saveCurrentDrillToLibrary(false);
+        }
+        clearSharedShowAudio();
+
+        const refreshed = get();
+        // 2. If user already has a saved drill in the target mode, restore it cleanly!
+        const existingInTarget = refreshed.savedDrills.find(
+          (d) => !d.archived && (d.drillMode ?? (d.venue?.type === 'parade' ? 'parade' : 'showdown')) === mode
+        );
+        if (existingInTarget) {
+          refreshed.loadDrillFromLibrary(existingInTarget.id, true);
+          return;
+        }
+
+        // 3. Otherwise start a completely fresh, isolated workspace in the target mode (zero Showdown/Persis leakage!)
+        if (mode === 'parade') {
+          const built = buildParadeExampleDrill('sinulog-fiesta-dlc');
+          const newId = uid('drill');
+          set((state) => ({
+            drillMode: 'parade',
+            activeDrillId: newId,
+            showName: 'Untitled Street Parade',
+            activeDrillPurpose: 'parade',
+            activeDrillVenueName: 'Main Fiesta Avenue',
+            paradeConfig: built.paradeConfig,
+            venue: built.venue,
+            fieldTheme: 'street-asphalt',
+            performers: autoArrange ? built.performers : [],
+            props: [],
+            sets: autoArrange ? [built.sets[0]] : [createOpeningSet([], [])],
+            activeSetId: autoArrange ? built.sets[0].id : 'set_opening',
+            selectedPerformerIds: [],
+            selectedPropId: null,
+            pendingFormation: null,
+            historyPast: [],
+            historyFuture: [],
+            transitionTick: state.transitionTick + 1,
+          }));
+        } else {
+          const newId = uid('drill');
+          const opening = createOpeningSet([], []);
+          set((state) => ({
+            drillMode: 'showdown',
+            activeDrillId: newId,
+            showName: 'Untitled Band Drill',
+            activeDrillPurpose: 'competition',
+            activeDrillVenueName: '',
+            venue: DEFAULT_VENUES.football,
+            fieldTheme: 'turf-green',
+            performers: [],
+            props: [],
+            sets: [opening],
+            activeSetId: opening.id,
+            selectedPerformerIds: [],
+            selectedPropId: null,
+            pendingFormation: null,
+            historyPast: [],
+            historyFuture: [],
+            transitionTick: state.transitionTick + 1,
+          }));
+        }
+      },
+      transferRosterToMode: (targetMode) => {
+        const s = get();
+        if (s.drillMode === targetMode) return;
+        if (s.performers.length === 0) {
+          s.setDrillMode(targetMode, true);
+          return;
+        }
+
+        // 1. Safely save 100% of current drill progress (all Sets, formations, music, notes) BEFORE transferring!
+        s.saveCurrentDrillToLibrary(false);
+        clearSharedShowAudio();
+
+        const refreshed = get();
+        const instMap = new Map(refreshed.instruments.map((i) => [i.id, i]));
+        const cleanBaseName = refreshed.showName
+          .replace(/\s*\((Parade|Showdown)\)\s*$/i, '')
+          .trim() || 'Untitled Band Drill';
+        const normalizeBase = (name: string) =>
+          name.replace(/\s*\((Parade|Showdown)\)\s*$/i, '').trim().toLowerCase();
+        const baseKey = normalizeBase(cleanBaseName);
+
+        // 2. Check if a companion drill ALREADY exists in the target mode so we NEVER lose saved Sets/progress!
+        const companion = refreshed.savedDrills.find(
+          (d) =>
+            !d.archived &&
+            (d.drillMode ?? (d.venue?.type === 'parade' ? 'parade' : 'showdown')) === targetMode &&
+            normalizeBase(d.name) === baseKey
+        );
+
+        if (companion) {
+          // Restore full saved companion drill (all Sets, formations, music, notes) AND sync latest roster identity!
+          const latestById = new Map(refreshed.performers.map((p) => [p.id, p]));
+          const latestByCode = new Map(refreshed.performers.map((p) => [p.code, p]));
+          const existingIds = new Set<string>();
+
+          // Update existing companion performers with latest names, codes, avatars, genders, instruments
+          const mergedPerformers: Performer[] = companion.performers.map((cp) => {
+            const fresh = latestById.get(cp.id) ?? latestByCode.get(cp.code);
+            if (fresh) {
+              existingIds.add(fresh.id);
+              return {
+                ...cp,
+                code: fresh.code,
+                name: fresh.name,
+                instrumentId: fresh.instrumentId,
+                avatarUrl: fresh.avatarUrl,
+                gender: fresh.gender,
+                isStationary: fresh.isStationary,
+                stationaryZone: fresh.stationaryZone,
+              };
+            }
+            return { ...cp };
+          });
+
+          // Append any newly added performers that didn't exist in the companion drill yet
+          const newcomers = refreshed.performers.filter((p) => !existingIds.has(p.id));
+          let addedCount = 0;
+          const mergedSets: DrillSet[] = JSON.parse(JSON.stringify(companion.sets));
+
+          if (newcomers.length > 0) {
+            addedCount = newcomers.length;
+            const cVenue = companion.venue;
+            newcomers.forEach((np, i) => {
+              const nx =
+                targetMode === 'parade'
+                  ? Math.max(6, cVenue.width * 0.25 - Math.floor(i / 4) * 3)
+                  : Math.min(cVenue.width - 6, Math.max(6, cVenue.width / 2 + (i - (newcomers.length - 1) / 2) * 3.5));
+              const ny =
+                targetMode === 'parade'
+                  ? Math.min(cVenue.height - 4, Math.max(4, cVenue.height * 0.25 + (i % 4) * 4))
+                  : Math.max(4, cVenue.height * 0.12);
+              const fa = targetMode === 'parade' ? 0 : Math.PI / 2;
+              const staged: Performer = {
+                ...np,
+                x: Number(nx.toFixed(2)),
+                y: Number(ny.toFixed(2)),
+                facingAngle: fa,
+                isUnplaced: undefined,
+                currentAction: undefined,
+                currentMoveStyle: undefined,
+              };
+              mergedPerformers.push(staged);
+              mergedSets.forEach((st) => {
+                if (!st.performers.some((sp) => sp.id === staged.id)) {
+                  st.performers.push({
+                    id: staged.id,
+                    x: staged.x,
+                    y: staged.y,
+                    facingAngle: staged.facingAngle,
+                  });
+                }
+              });
+            });
+          }
+
+          // Hydrate active set positions cleanly
+          const activeSet =
+            mergedSets.find((st) => st.id === companion.activeSetId) ?? mergedSets[0];
+          const activeMap = new Map((activeSet?.performers ?? []).map((sp) => [sp.id, sp]));
+          const hydratedPerformers = mergedPerformers.map((p) => {
+            const sp = activeMap.get(p.id);
+            return sp ? { ...p, x: sp.x, y: sp.y, facingAngle: sp.facingAngle } : p;
+          });
+
+          if (companion.audioConfig) {
+            void restoreDrillAudioConfig(companion.audioConfig, mergedSets);
+          }
+
+          set((state) => ({
+            drillMode: targetMode,
+            activeDrillId: companion.id,
+            showName: companion.name,
+            activeDrillPurpose: companion.purpose,
+            activeDrillVenueName: companion.venueName ?? '',
+            activeDrillDate: companion.eventDate ?? '',
+            paradeConfig: companion.paradeConfig ?? state.paradeConfig,
+            venue: JSON.parse(JSON.stringify(companion.venue)),
+            fieldTheme: companion.fieldTheme,
+            uniformColors: { ...refreshed.uniformColors },
+            instruments: refreshed.instruments.map((i) => ({ ...i })),
+            performers: hydratedPerformers,
+            props: JSON.parse(JSON.stringify(companion.props ?? [])),
+            sets: mergedSets,
+            activeSetId: activeSet?.id ?? mergedSets[0]?.id ?? 'set_opening',
+            customSquads: JSON.parse(JSON.stringify(companion.customSquads ?? [])),
+            customChoreos: JSON.parse(JSON.stringify(companion.customChoreos ?? [])),
+            selectedPerformerIds: [],
+            selectedPropId: null,
+            pendingFormation: null,
+            historyPast: [],
+            historyFuture: [],
+            transitionTick: state.transitionTick + 1,
+          }));
+          get().saveCurrentDrillToLibrary(false);
+          martsaGuard.notify({
+            tag: targetMode === 'parade' ? 'RESUMED PARADE + SYNCED' : 'RESUMED SHOWDOWN + SYNCED',
+            title: `Restored "${companion.name}" (${mergedSets.length} ${targetMode === 'parade' ? 'segments' : 'sets'})`,
+            description:
+              addedCount > 0
+                ? `Your previous ${s.drillMode === 'parade' ? 'Parade' : 'Showdown'} progress was saved. Synced all player details + added ${addedCount} new member(s)!`
+                : `Your previous ${s.drillMode === 'parade' ? 'Parade' : 'Showdown'} progress was saved. All player names, avatars, uniforms & sets are intact!`,
+            tone: 'success',
+          });
+          return;
+        }
+
+        const newId = uid('drill');
+
+        // 3. First-time transfer: clone every performer with 100% of their exact details (id, code, name, instrumentId, avatarUrl, gender, etc.)
+        const clonedPerformers: Performer[] = refreshed.performers.map((p) => ({
+          ...p,
+          isUnplaced: undefined,
+          currentAction: undefined,
+          currentMoveStyle: undefined,
+        }));
+
+        if (targetMode === 'parade') {
+          const streetMeta =
+            PARADE_STREET_DIMENSIONS[s.paradeConfig.streetWidth] ??
+            PARADE_STREET_DIMENSIONS.standard;
+          const nextRouteStyle = s.paradeConfig.routeStyle ?? 'street';
+          const isOvalRoute = nextRouteStyle === 'oval' || nextRouteStyle === 'city-oval';
+          const nextVenue: VenueConfig = {
+            ...DEFAULT_VENUES.parade,
+            width: isOvalRoute ? OVAL_TRACK_DIMENSIONS.width : streetMeta.width,
+            height: isOvalRoute ? OVAL_TRACK_DIMENSIONS.height : streetMeta.height,
+          };
+          const paradeMoves = computeParadeFormation(
+            'parade-block',
+            clonedPerformers,
+            instMap,
+            nextVenue,
+            s.paradeConfig
+          );
+          const moveMap = new Map(paradeMoves.map((m) => [m.id, m]));
+          const arranged = clonedPerformers.map((p) => {
+            const m = moveMap.get(p.id);
+            return m
+              ? { ...p, x: m.x, y: m.y, facingAngle: m.facingAngle }
+              : { ...p, facingAngle: 0 };
+          });
+          const opening: DrillSet = {
+            ...createOpeningSet(arranged, []),
+            name: 'Seg 1 · Parade Block',
+            bpm: s.paradeConfig.cadenceBpm || 120,
+            notes: `Transferred ${arranged.length} exact players from "${s.showName}".`,
+          };
+          const nextTitle = `${cleanBaseName} (Parade)`;
+          set((state) => ({
+            drillMode: 'parade',
+            activeDrillId: newId,
+            showName: nextTitle,
+            activeDrillPurpose: 'parade',
+            activeDrillVenueName: isOvalRoute ? 'Grand Parade Oval' : streetMeta.label,
+            venue: nextVenue,
+            fieldTheme: nextRouteStyle === 'oval' ? 'turf-green' : 'street-asphalt',
+            performers: arranged,
+            props: [],
+            sets: [opening],
+            activeSetId: opening.id,
+            selectedPerformerIds: [],
+            selectedPropId: null,
+            pendingFormation: null,
+            historyPast: [],
+            historyFuture: [],
+            transitionTick: state.transitionTick + 1,
+          }));
+          get().saveCurrentDrillToLibrary(false);
+          martsaGuard.notify({
+            tag: 'ROSTER TRANSFERRED → PARADE',
+            title: `${arranged.length} players moved to Street Parade`,
+            description: `All names, codes, avatars, genders, uniforms & logo copied into "${nextTitle}". Your Showdown drill stays safely saved!`,
+            tone: 'success',
+          });
+        } else {
+          const nextVenue: VenueConfig = DEFAULT_VENUES.football;
+          const total = clonedPerformers.length;
+          const cols = Math.max(1, Math.min(18, Math.ceil(Math.sqrt(total * 1.6))));
+          const rows = Math.max(1, Math.ceil(total / cols));
+          const stepX = Math.min(4.2, (nextVenue.width - 28) / Math.max(1, cols));
+          const stepY = Math.min(4.0, (nextVenue.height - 16) / Math.max(1, rows));
+          const startX = nextVenue.width / 2 - ((cols - 1) * stepX) / 2;
+          const startY = nextVenue.height / 2 - ((rows - 1) * stepY) / 2;
+          const arranged = clonedPerformers.map((p, idx) => {
+            const r = Math.floor(idx / cols);
+            const c = idx % cols;
+            return {
+              ...p,
+              x: Number((startX + c * stepX).toFixed(2)),
+              y: Number((startY + r * stepY).toFixed(2)),
+              facingAngle: Math.PI / 2,
+            };
+          });
+          const opening: DrillSet = {
+            ...createOpeningSet(arranged, []),
+            name: 'Set 1 · Opening',
+            bpm: s.paradeConfig.cadenceBpm || 120,
+            notes: `Transferred ${arranged.length} exact players from "${s.showName}".`,
+          };
+          const nextTitle = `${cleanBaseName} (Showdown)`;
+          set((state) => ({
+            drillMode: 'showdown',
+            activeDrillId: newId,
+            showName: nextTitle,
+            activeDrillPurpose: 'competition',
+            activeDrillVenueName: 'Competition Field',
+            venue: nextVenue,
+            fieldTheme: 'turf-green',
+            performers: arranged,
+            props: [],
+            sets: [opening],
+            activeSetId: opening.id,
+            selectedPerformerIds: [],
+            selectedPropId: null,
+            pendingFormation: null,
+            historyPast: [],
+            historyFuture: [],
+            transitionTick: state.transitionTick + 1,
+          }));
+          get().saveCurrentDrillToLibrary(false);
+          martsaGuard.notify({
+            tag: 'ROSTER TRANSFERRED → SHOWDOWN',
+            title: `${arranged.length} players moved to Showdown Field`,
+            description: `All names, codes, avatars, genders, uniforms & logo copied into "${nextTitle}". Your Street Parade drill stays safely saved!`,
+            tone: 'success',
+          });
+        }
+      },
+      loadParadeExample: (presetId) => {
+        const s = get();
+        if (s.performers.length > 0 || s.sets.length > 1) {
+          s.saveCurrentDrillToLibrary(false);
+        }
+        clearSharedShowAudio();
+        const built = buildParadeExampleDrill(presetId);
+        const newId = uid('drill');
+        set((state) => ({
+          drillMode: 'parade',
+          activeDrillId: newId,
+          showName: built.showName,
+          activeDrillPurpose: 'parade',
+          activeDrillVenueName: PARADE_STREET_DIMENSIONS[built.paradeConfig.streetWidth].label,
+          paradeConfig: built.paradeConfig,
+          venue: built.venue,
+          fieldTheme: 'street-asphalt',
+          performers: built.performers,
+          props: [],
+          sets: built.sets,
+          activeSetId: built.sets[0].id,
+          selectedPerformerIds: [],
+          selectedPropId: null,
+          pendingFormation: null,
+          historyPast: [],
+          historyFuture: [],
+          transitionTick: state.transitionTick + 1,
+        }));
+        get().saveCurrentDrillToLibrary(false);
+        martsaGuard.notify({
+          tag: 'PARADE EXAMPLE LOADED',
+          title: built.showName,
+          description: `${built.performers.length} marchers · ${built.sets.length} low-fatigue street segments ready!`,
+          tone: 'success',
+        });
+      },
+      updateParadeConfig: (patch, autoRearrange = true) => {
+        const s = get();
+        const nextPreset = patch.orderPreset ?? s.paradeConfig.orderPreset;
+        const nextOrder =
+          patch.sectionOrder ??
+          (patch.orderPreset && patch.orderPreset !== s.paradeConfig.orderPreset
+            ? [...DEFAULT_PARADE_SECTION_ORDER[nextPreset]]
+            : s.paradeConfig.sectionOrder);
+        const nextStreet = patch.streetWidth ?? s.paradeConfig.streetWidth;
+        const streetMeta = PARADE_STREET_DIMENSIONS[nextStreet] ?? PARADE_STREET_DIMENSIONS.standard;
+        const nextFiles =
+          patch.filesWide ??
+          (patch.streetWidth && patch.streetWidth !== s.paradeConfig.streetWidth
+            ? streetMeta.defaultFiles
+            : s.paradeConfig.filesWide);
+
+        const nextRouteStyle = patch.routeStyle ?? s.paradeConfig.routeStyle ?? 'street';
+        const isOvalRoute = nextRouteStyle === 'oval' || nextRouteStyle === 'city-oval';
+        const nextConfig: ParadeConfig = {
+          ...s.paradeConfig,
+          ...patch,
+          routeStyle: nextRouteStyle,
+          orderPreset: nextPreset,
+          sectionOrder: nextOrder,
+          streetWidth: nextStreet,
+          filesWide: nextFiles,
+        };
+
+        const nextVenue: VenueConfig =
+          s.drillMode === 'parade'
+            ? {
+                ...s.venue,
+                type: 'parade',
+                width: isOvalRoute ? OVAL_TRACK_DIMENSIONS.width : streetMeta.width,
+                height: isOvalRoute ? OVAL_TRACK_DIMENSIONS.height : streetMeta.height,
+              }
+            : s.venue;
+
+        const nextFieldTheme: FieldThemeId =
+          s.drillMode === 'parade'
+            ? nextRouteStyle === 'oval'
+              ? 'turf-green'
+              : nextRouteStyle === 'city-oval'
+              ? 'high-contrast'
+              : 'street-asphalt'
+            : s.fieldTheme;
+
+        // Also update active Set BPM if cadence changed in Parade mode
+        const nextSets =
+          patch.cadenceBpm && s.sets.length > 0
+            ? s.sets.map((st) => ({
+                ...st,
+                bpm: patch.cadenceBpm!,
+                durationSeconds: Number(((st.counts / patch.cadenceBpm!) * 60).toFixed(1)),
+              }))
+            : s.sets;
+
+        set({
+          paradeConfig: nextConfig,
+          venue: nextVenue,
+          fieldTheme: nextFieldTheme,
+          props: s.drillMode === 'parade' ? [] : s.props,
+          sets: nextSets,
+        });
+
+        if (autoRearrange && s.drillMode === 'parade' && s.performers.length > 0) {
+          get().applyParadeFormation('parade-block', 'Standard Parade Block');
+        }
+      },
+      applyParadeFormation: (formationId, label) => {
+        const s = get();
+        if (s.performers.length === 0) return;
+        s.pushHistorySnapshot();
+        const instMap = new Map(s.instruments.map((i) => [i.id, i]));
+        const moves = computeParadeFormation(
+          formationId,
+          s.performers,
+          instMap,
+          s.venue,
+          s.paradeConfig
+        );
+        const moveMap = new Map(moves.map((m) => [m.id, m]));
+        const nextPerformers = s.performers.map((p) => {
+          const m = moveMap.get(p.id);
+          if (!m) return p;
+          return {
+            ...p,
+            x: m.x,
+            y: m.y,
+            facingAngle: m.facingAngle,
+            currentAction: m.currentAction,
+          };
+        });
+        const nextSets = s.sets.map((st) =>
+          st.id === s.activeSetId
+            ? {
+                ...st,
+                performers: nextPerformers.map((p) => ({
+                  id: p.id,
+                  x: p.x,
+                  y: p.y,
+                  facingAngle: p.facingAngle,
+                  action: p.currentAction,
+                  moveStyle: p.currentMoveStyle,
+                  waypoints: p.currentWaypoints,
+                  timing: p.currentTiming,
+                })),
+              }
+            : st
+        );
+        set((state) => ({
+          performers: nextPerformers,
+          sets: nextSets,
+          lastChoreoLabel: label ?? formationId,
+          transitionTick: state.transitionTick + 1,
+        }));
+      },
       setBandLogoUrl: (bandLogoUrl) => set({ bandLogoUrl }),
       setFlagImageUrl: (flagImageUrl) => set({ flagImageUrl }),
       setBackdropImageUrl: (backdropImageUrl) => set({ backdropImageUrl }),
@@ -650,6 +1160,8 @@ export const useBandStore = create<BandState>()(
         const snapshot: SavedBandDrill = {
           id: drillId,
           name: drillName,
+          drillMode: s.drillMode,
+          paradeConfig: JSON.parse(JSON.stringify(s.paradeConfig)),
           purpose: s.activeDrillPurpose,
           venueName: s.activeDrillVenueName || undefined,
           eventDate: s.activeDrillDate || undefined,
@@ -815,6 +1327,10 @@ export const useBandStore = create<BandState>()(
           props: JSON.parse(JSON.stringify(target.props)),
           sets: JSON.parse(JSON.stringify(target.sets)),
           activeSetId: target.activeSetId || target.sets[0]?.id || '',
+          drillMode: target.drillMode ?? (target.venue?.type === 'parade' ? 'parade' : 'showdown'),
+          paradeConfig: target.paradeConfig
+            ? JSON.parse(JSON.stringify(target.paradeConfig))
+            : { ...DEFAULT_PARADE_CONFIG },
           customSquads: JSON.parse(JSON.stringify(target.customSquads ?? [])),
           customChoreos: JSON.parse(JSON.stringify(target.customChoreos ?? [])),
           selectedPerformerIds: [],
@@ -1309,25 +1825,57 @@ export const useBandStore = create<BandState>()(
       loadTemplate: (templateId) => {
         const template = STARTER_TEMPLATES.find((t) => t.id === templateId);
         if (!template) return;
-        const venue = DEFAULT_VENUES[template.venue];
-        const fieldTheme: FieldThemeId =
-          template.venue === 'gym'
-            ? 'hardwood-gym'
-            : template.venue === 'parade'
-              ? 'street-asphalt'
-              : 'turf-green';
+        const s = get();
+        const isParade = s.drillMode === 'parade';
 
-        const performers = buildPerformersFromCounts(
+        // In Street Parade Mode: NEVER overwrite the Parade Street/Oval venue or inject Showdown stadium props!
+        const venue = isParade
+          ? s.venue.type === 'parade'
+            ? s.venue
+            : DEFAULT_VENUES.parade
+          : DEFAULT_VENUES[template.venue];
+        const fieldTheme: FieldThemeId = isParade
+          ? s.paradeConfig.routeStyle === 'oval'
+            ? 'turf-green'
+            : s.paradeConfig.routeStyle === 'city-oval'
+            ? 'high-contrast'
+            : 'street-asphalt'
+          : template.venue === 'gym'
+          ? 'hardwood-gym'
+          : template.venue === 'parade'
+          ? 'street-asphalt'
+          : 'turf-green';
+
+        let performers = buildPerformersFromCounts(
           template.counts,
-          get().instruments,
+          s.instruments,
           venue
         );
-        const props: PropObject[] = (template.props ?? []).map((pr) => ({
-          ...pr,
-          wallHeight: pr.type === 'backdrop' ? 7.5 : pr.type === 'podium' ? 3.2 : 6,
-          id: uid('prop'),
-          linkedCrewIds: [],
-        }));
+
+        if (isParade && performers.length > 0) {
+          const instMap = new Map(s.instruments.map((i) => [i.id, i]));
+          const paradeMoves = computeParadeFormation(
+            'parade-block',
+            performers,
+            instMap,
+            venue,
+            s.paradeConfig
+          );
+          const moveMap = new Map(paradeMoves.map((m) => [m.id, m]));
+          performers = performers.map((p) => {
+            const m = moveMap.get(p.id);
+            return m ? { ...p, x: m.x, y: m.y, facingAngle: m.facingAngle } : p;
+          });
+        }
+
+        const props: PropObject[] = isParade
+          ? []
+          : (template.props ?? []).map((pr) => ({
+              ...pr,
+              wallHeight: pr.type === 'backdrop' ? 7.5 : pr.type === 'podium' ? 3.2 : 6,
+              id: uid('prop'),
+              linkedCrewIds: [],
+            }));
 
         const opening = createOpeningSet(performers, props);
         set({
@@ -3769,6 +4317,8 @@ export const useBandStore = create<BandState>()(
       },
       partialize: (state) => ({
         bandName: state.bandName,
+        drillMode: state.drillMode,
+        paradeConfig: state.paradeConfig,
         bandLogoUrl: state.bandLogoUrl,
         flagImageUrl: state.flagImageUrl,
         backdropImageUrl: state.backdropImageUrl,
