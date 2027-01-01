@@ -797,11 +797,14 @@ export function animateMarcherRig(
 
   const act = (action ?? '').toLowerCase();
   const isKneel = act.includes('kneel');
-  const isHornsUp = act.includes('horns up');
+  const isHornsUp = act.includes('horns up') || act.includes('flash');
   const isHornsDown = act.includes('horns down') || act.includes('carry') || act.includes('rest');
   const isFlagToss = act.includes('flag toss') || act.includes('toss');
   const isBatonTwirl = act.includes('baton') || act.includes('twirl');
   const is360Spin = act.includes('360') || act.includes('spin');
+  const isBodySway = act.includes('sway') || act.includes('groove') || act.includes('dance');
+  const isHornFlash = act.includes('180') || act.includes('flash');
+  const isRankDip = act.includes('dip') || act.includes('crouch');
   const isJazzRun = act.includes('jazz');
   const isHold = act.includes('hold');
   const isFlagSpin = isFlagToss || isBatonTwirl || is360Spin;
@@ -814,11 +817,20 @@ export function animateMarcherRig(
   rig.instrumentGroup.rotation.set(0, 0, 0);
   rig.headGroup.rotation.x = 0;
 
-  // 1. BPM-Synced Marching Stride + Real Action Body Motion!
+  // 1. BPM-Synced Marching Stride + Real Action & Street-Dance Body Motion!
   const beatRad = elapsedSec * (Math.max(40, bpm) / 60) * Math.PI;
   if (is360Spin && !rig.isStationary) {
     // Full 360° pirouette every 4 beats (2 full radians cycles smoothly!)
     rig.bodyPivot.rotation.y = (elapsedSec * (Math.max(60, bpm) / 60) * Math.PI) % (Math.PI * 2);
+  } else if (isHornFlash && !rig.isStationary) {
+    // Mariners' Polytechnic-style crisp 180° horn-flash pivot every 4 beats!
+    const phase = (elapsedSec * (Math.max(60, bpm) / 60) * 0.5) % 2;
+    const flashYaw = phase < 1 ? Math.min(1, phase * 3.2) * Math.PI : Math.max(0, 1 - (phase - 1) * 3.2) * Math.PI;
+    rig.bodyPivot.rotation.y = flashYaw;
+  } else if (isBodySway && !rig.isStationary) {
+    // Synchronized Filipino Street-Dance side-to-side torso sway & horn groove!
+    rig.bodyPivot.rotation.z = Math.sin(beatRad * 0.5) * 0.18;
+    rig.bodyPivot.rotation.y = Math.sin(beatRad * 0.5) * 0.22;
   }
 
   if (isKneel) {
@@ -828,6 +840,14 @@ export function animateMarcherRig(
     rig.leftKnee.rotation.x = 1.42;
     rig.rightHip.rotation.x = 0.36;
     rig.rightKnee.rotation.x = 1.52;
+  } else if (isRankDip && !rig.isStationary) {
+    // Rhythmic Street-Dance knee dip / low bounce on every beat!
+    const dip = Math.max(0, Math.sin(beatRad * 0.5));
+    rig.bodyPivot.position.y = -dip * 0.24;
+    rig.leftHip.rotation.x = -dip * 0.72;
+    rig.rightHip.rotation.x = -dip * 0.72;
+    rig.leftKnee.rotation.x = dip * 1.15;
+    rig.rightKnee.rotation.x = dip * 1.15;
   } else if (isJazzRun && isMarching) {
     // Athletic Jazz Run: elongated low stride, forward lean, minimal vertical bounce
     const stride = Math.sin(beatRad * 1.15) * 0.68;

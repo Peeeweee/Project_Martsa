@@ -542,6 +542,15 @@ export class BandScene3D {
 
   private rigs = new Map<string, MarcherRigHandle>();
   private absentHoleMeshes = new Map<string, THREE.Group>();
+  private paradeBannerMesh: THREE.Mesh | null = null;
+  private paradeBannerColor = '';
+  private lastUniformColors: UniformColors = {
+    jacket: '#1e3a8a',
+    trousers: '#0f172a',
+    bib: '#f8fafc',
+    plume: '#facc15',
+    flag: '#E5482B',
+  };
   private rigSignature = '';
   private propSignature = '';
   private fieldSignature = '';
@@ -1377,6 +1386,7 @@ export class BandScene3D {
     uniformColors: UniformColors,
     flagImageUrl?: string
   ) {
+    this.lastUniformColors = uniformColors;
     const flagKey = flagImageUrl ? `${flagImageUrl.length}:${flagImageUrl.slice(-24)}` : '';
     const sig = `${uniformColors.jacket}:${uniformColors.trousers}:${uniformColors.plume}:${uniformColors.bib}:${uniformColors.flag}:${flagKey}|${performers
       .map((p) => `${p.id}:${p.instrumentId}:${p.isStationary ? 1 : 0}:${p.gender ?? ''}`)
@@ -1465,6 +1475,59 @@ export class BandScene3D {
       if (!activeAbsentIds.has(id)) {
         mesh.visible = false;
       }
+    }
+
+    // Wide Horizontal 3D Cloth Band Banner stretched cleanly between Banner Bearers (Michigan Rose Parade style!)
+    const bannerBearers = performers.filter(
+      (p) => !p.isAbsent && p.instrumentId.toLowerCase().includes('banner')
+    );
+    if (bannerBearers.length >= 2) {
+      const a = bannerBearers[0];
+      const b = bannerBearers[bannerBearers.length - 1];
+      const span = Math.hypot(b.x - a.x, b.y - a.y);
+      if (span >= 1.5 && span <= 24) {
+        const bgHex = this.lastUniformColors.jacket || '#1e3a8a';
+        const trimHex = this.lastUniformColors.plume || '#facc15';
+        const key = `${bgHex}:${trimHex}`;
+        if (!this.paradeBannerMesh || this.paradeBannerColor !== key) {
+          if (this.paradeBannerMesh) {
+            this.absentHolesGroup.remove(this.paradeBannerMesh);
+          }
+          const bc = document.createElement('canvas');
+          bc.width = 512;
+          bc.height = 128;
+          const bctx = bc.getContext('2d')!;
+          bctx.fillStyle = bgHex;
+          bctx.fillRect(0, 0, 512, 128);
+          bctx.strokeStyle = trimHex;
+          bctx.lineWidth = 10;
+          bctx.strokeRect(5, 5, 502, 118);
+          bctx.fillStyle = '#ffffff';
+          bctx.font = '900 42px "JetBrains Mono", ui-monospace, monospace';
+          bctx.textAlign = 'center';
+          bctx.textBaseline = 'middle';
+          bctx.fillText('MARTSA! CORPS', 256, 66);
+          const bTex = new THREE.CanvasTexture(bc);
+          bTex.colorSpace = THREE.SRGBColorSpace;
+          this.paradeBannerMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(1, 1.35),
+            new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
+          );
+          this.paradeBannerColor = key;
+          this.absentHolesGroup.add(this.paradeBannerMesh);
+        }
+        const midX = (a.x + b.x) / 2;
+        const midZ = (a.y + b.y) / 2;
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        this.paradeBannerMesh.visible = true;
+        this.paradeBannerMesh.position.set(midX, 1.48, midZ);
+        this.paradeBannerMesh.scale.set(Math.max(2.4, span + 0.4), 1, 1);
+        this.paradeBannerMesh.rotation.set(0, -angle, 0);
+      } else if (this.paradeBannerMesh) {
+        this.paradeBannerMesh.visible = false;
+      }
+    } else if (this.paradeBannerMesh) {
+      this.paradeBannerMesh.visible = false;
     }
   }
 

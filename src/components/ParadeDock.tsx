@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
-import { PARADE_FORMATIONS } from '../utils/paradeFormations';
+import { PARADE_FORMATIONS, sortPerformersForParade } from '../utils/paradeFormations';
 import { martsaGuard } from '../utils/martsaGuard';
 import { SavedChoreoLibraryCard } from './SavedChoreoLibraryCard';
 import type { ParadeStreetWidth, SectionCategory } from '../types/band';
@@ -27,6 +27,7 @@ import type { ParadeStreetWidth, SectionCategory } from '../types/band';
 export const ParadeDock: React.FC = () => {
   const {
     performers,
+    instruments,
     selectedPerformerIds,
     paradeConfig,
     updateParadeConfig,
@@ -626,22 +627,31 @@ export const ParadeDock: React.FC = () => {
             {/* Saved Signature Moves Library */}
             <SavedChoreoLibraryCard />
 
-            {/* 3D Action Cues (Horns Up, Flag Toss, Baton Twirl, Mark Time, 360° Spin) */}
+            {/* Street Dance & 3D Visual Cues (Mariners' Polytechnic / JSU / DLC inspired!) */}
             <div
               className="p-2.5 rounded-xl border space-y-1.5"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               <span className="font-mono-meta text-[9px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-                3D VISUAL CUES (WHOLE CORPS)
+                STREET DANCE &amp; 3D VISUAL CUES
               </span>
               <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
-                {['Horns Up', 'Flag Toss', 'Baton Twirl', 'Mark Time', '360° Spin', 'Hold'].map((cue) => (
+                {[
+                  'Body Sway',
+                  '180° Flash',
+                  'Rank Dip',
+                  'Kneel',
+                  'Horns Up',
+                  'Flag Toss',
+                  'Baton Twirl',
+                  '360° Spin',
+                ].map((cue) => (
                   <button
                     key={cue}
                     type="button"
                     onClick={() => {
                       setPerformersAction(performers.map((p) => p.id), cue);
-                      martsaGuard.notify({ tag: 'VISUAL CUE', title: `Applied "${cue}"`, tone: 'success' });
+                      martsaGuard.notify({ tag: 'STREET DANCE CUE', title: `Applied "${cue}"`, tone: 'success' });
                     }}
                     className="py-1.5 rounded-lg border cursor-pointer hover:border-amber-500"
                     style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
@@ -650,6 +660,27 @@ export const ParadeDock: React.FC = () => {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const instMap = new Map(instruments.map((i) => [i.id, i]));
+                  const ordered = sortPerformersForParade(performers, instMap, paradeConfig);
+                  const fWide = Math.max(1, Math.min(24, Math.round(paradeConfig.filesWide || 6)));
+                  const frontRankIds = ordered.slice(0, fWide).map((p) => p.id);
+                  const backIds = ordered.slice(fWide).map((p) => p.id);
+                  if (frontRankIds.length > 0) setPerformersAction(frontRankIds, 'Kneel');
+                  if (backIds.length > 0) setPerformersAction(backIds, 'Horns Up');
+                  martsaGuard.notify({
+                    tag: 'STREET DANCE HIT',
+                    title: 'Front Rank Kneel + Back Ranks Horns Up',
+                    description: `Rank 1 (${frontRankIds.length} marchers) kneeling while back ranks project high!`,
+                    tone: 'success',
+                  });
+                }}
+                className="w-full py-1.5 rounded-lg border text-[10px] font-extrabold cursor-pointer bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 hover:bg-amber-500/25"
+              >
+                ★ Front Rank Kneel + Back Horns Up
+              </button>
               <button
                 type="button"
                 onClick={() => setPerformersAction(performers.map((p) => p.id), undefined)}
