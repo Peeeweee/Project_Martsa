@@ -212,67 +212,94 @@ export const MartsaGuardHost: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Security Layer Confirmation / Input Guard Sheet */}
+      {/* 2. Architectural Field-Command Confirmation / Input Sheet (Anti-AI-Slop Swiss Hardware Style) */}
       {dialog && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="martsa-guard-title"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-[2px]"
           onClick={() =>
             dialog.kind === 'confirm' ? resolveGuardConfirm(false) : resolveGuardPrompt(null)
           }
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-xl border shadow-2xl overflow-hidden flex items-stretch"
+            className="w-full max-w-[440px] rounded-md border overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-panel)',
               borderColor: 'var(--border-strong)',
               color: 'var(--text-primary)',
-              animation: 'martsaGuardPop 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+              boxShadow: '6px 6px 0px rgba(9, 9, 11, 0.28)',
+              animation: 'martsaGuardPop 140ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           >
-            {/* Signature 3px Left Architectural Signal Bar */}
-            <div className="w-1 shrink-0" style={{ backgroundColor: dialogAccent.stripe }} />
+            {/* Top Structural Status Strip */}
+            <div
+              className="px-4 py-2.5 border-b flex items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                borderTop: `3px solid ${dialogAccent.stripe}`,
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-2 h-2 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: dialogAccent.stripe }}
+                />
+                <span
+                  className="font-mono-meta text-[10px] font-extrabold uppercase tracking-[0.14em] truncate"
+                  style={{ color: dialogAccent.badgeText }}
+                >
+                  MARTSA // {dialog.tag}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  dialog.kind === 'confirm' ? resolveGuardConfirm(false) : resolveGuardPrompt(null)
+                }
+                aria-label="Close dialog"
+                className="px-1.5 py-0.5 rounded-[4px] border font-mono-meta text-[9px] font-bold uppercase tracking-wider opacity-70 hover:opacity-100 cursor-pointer shrink-0 flex items-center gap-1"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span>ESC</span>
+                <X className="w-3 h-3" />
+              </button>
+            </div>
 
-            <div className="flex-1 p-5 space-y-4 min-w-0">
-              {/* Monospace Action Receipt Header */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <ToneIcon tone={dialogTone} isPrompt={dialog.kind === 'prompt'} />
-                    <span
-                      className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest"
-                      style={{ color: dialogAccent.badgeText }}
-                    >
-                      SECURITY GUARD · {dialog.tag}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-extrabold tracking-tight leading-snug">
+            {/* Clean Editorial Body */}
+            <div className="px-5 py-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 shrink-0">
+                  <ToneIcon tone={dialogTone} isPrompt={dialog.kind === 'prompt'} />
+                </div>
+                <div className="space-y-1.5 min-w-0">
+                  <h3
+                    id="martsa-guard-title"
+                    className="font-display text-[15px] font-black tracking-tight leading-snug"
+                  >
                     {dialog.title}
                   </h3>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {dialog.description}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    dialog.kind === 'confirm' ? resolveGuardConfirm(false) : resolveGuardPrompt(null)
-                  }
-                  className="p-1 rounded-md opacity-55 hover:opacity-100 cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
               </div>
 
-              {/* Plain-English Description */}
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                {dialog.description}
-              </p>
-
-              {/* Confirm Impact Strip */}
+              {/* Structured Impact Receipt */}
               {dialog.kind === 'confirm' && dialog.impact && (
                 <div
-                  className="px-3 py-2 rounded-lg border font-mono-meta text-[10px] leading-relaxed"
+                  className="px-3 py-2 rounded-[4px] border-l-2 border font-mono-meta text-[10px] leading-relaxed"
                   style={{
                     backgroundColor: 'var(--bg-card)',
                     borderColor: 'var(--border-color)',
+                    borderLeftColor: dialogAccent.stripe,
                     color: 'var(--text-secondary)',
                   }}
                 >
@@ -296,26 +323,37 @@ export const MartsaGuardHost: React.FC = () => {
                     value={promptValue}
                     onChange={(e) => setPromptValue(e.target.value)}
                     placeholder={dialog.placeholder}
-                    className="w-full px-3 py-2 rounded-lg border text-xs outline-none bg-transparent"
+                    className="w-full px-3 py-2 rounded-[4px] border text-xs font-medium outline-none bg-transparent focus:border-[var(--accent-color)]"
                     style={{ borderColor: 'var(--border-strong)' }}
                   />
                 </form>
               )}
+            </div>
 
-              {/* Crisp Action Footer */}
-              <div
-                className="pt-2 border-t flex items-center justify-end gap-2"
-                style={{ borderColor: 'var(--border-color)' }}
+            {/* Grounded Action Footer Rail */}
+            <div
+              className="px-4 py-2.5 border-t flex items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <span
+                className="font-mono-meta text-[9px] uppercase tracking-wider hidden sm:inline"
+                style={{ color: 'var(--text-secondary)' }}
               >
+                SAFE ACTION · AUTO-SAVED
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
                 <button
                   type="button"
                   onClick={() =>
                     dialog.kind === 'confirm' ? resolveGuardConfirm(false) : resolveGuardPrompt(null)
                   }
-                  className="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer hover:opacity-80"
+                  className="px-3 py-1.5 rounded-[4px] border text-xs font-bold cursor-pointer hover:opacity-80 transition-opacity"
                   style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-color)',
+                    backgroundColor: 'var(--bg-panel)',
+                    borderColor: 'var(--border-strong)',
                     color: 'var(--text-primary)',
                   }}
                 >
@@ -326,9 +364,10 @@ export const MartsaGuardHost: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => resolveGuardConfirm(true)}
-                    className="btn-tactile px-3.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-[4px] border text-xs font-extrabold cursor-pointer transition-transform active:translate-y-[1px]"
                     style={{
                       backgroundColor: dialogAccent.btnBg,
+                      borderColor: dialogAccent.stripe,
                       color: dialogAccent.btnText,
                     }}
                   >
@@ -339,9 +378,10 @@ export const MartsaGuardHost: React.FC = () => {
                     type="submit"
                     form="martsa-guard-prompt-form"
                     disabled={!dialog.allowEmpty && !promptValue.trim()}
-                    className="btn-tactile px-3.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                    className="px-3.5 py-1.5 rounded-[4px] border text-xs font-extrabold cursor-pointer transition-transform active:translate-y-[1px] disabled:opacity-40"
                     style={{
                       backgroundColor: dialogAccent.btnBg,
+                      borderColor: dialogAccent.stripe,
                       color: dialogAccent.btnText,
                     }}
                   >
