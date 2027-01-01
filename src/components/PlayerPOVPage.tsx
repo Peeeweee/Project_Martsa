@@ -50,6 +50,8 @@ import {
 } from '../utils/stadiumRenderer';
 import { interpolatePerformersBetweenSets } from '../utils/transitions';
 import { formatMarchingCoordinate } from '../utils/coordinates';
+import { getPerformerParadeRankFile } from '../utils/paradeFormations';
+import { paradeCadence } from '../utils/paradeCadence';
 import { drawFirstPerson3DPOV, drawStage3DInteractive } from '../utils/firstPerson3D';
 import type { LightingMood } from '../three/BandScene3D';
 import {
@@ -78,6 +80,9 @@ function directionLabel(dx: number, dy: number): string {
 export const PlayerPOVPage: React.FC = () => {
   const {
     showName,
+    drillMode,
+    paradeConfig,
+    togglePerformersAbsent,
     bandLogoUrl,
     flagImageUrl,
     backdropImageUrl,
@@ -178,6 +183,17 @@ export const PlayerPOVPage: React.FC = () => {
 
   // Live "Play My Move" animation state
   const [isPlayingMove, setIsPlayingMove] = useState(false);
+  const [cadenceOn, setCadenceOn] = useState(false);
+  const [countOffOn, setCountOffOn] = useState(false);
+  const [countOffBeat, setCountOffBeat] = useState<number | null>(null);
+  const countOffTimerRef = useRef<number | null>(null);
+  const [checkedInMap, setCheckedInMap] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('martsa-student-checked-in') || '{}');
+    } catch {
+      return {};
+    }
+  });
   const [musicSyncOn, setMusicSyncOn] = useState(true);
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [audioName, setAudioName] = useState<string | null>(() => getSharedShowAudio().fileName);
@@ -196,8 +212,18 @@ export const PlayerPOVPage: React.FC = () => {
     return () => {
       unsub();
       pauseSharedAudio();
+      paradeCadence.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (drillMode === 'parade' && cadenceOn) {
+      paradeCadence.start(paradeConfig.cadenceBpm || 120);
+    } else {
+      paradeCadence.stop();
+    }
+    return () => paradeCadence.stop();
+  }, [drillMode, cadenceOn, paradeConfig.cadenceBpm]);
   const moveProgressRef = useRef<number | null>(null);
   const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
@@ -291,7 +317,7 @@ export const PlayerPOVPage: React.FC = () => {
     return nextSet.performers.find((p) => p.id === myPerformer.id) ?? null;
   }, [myPerformer, nextSet]);
 
-  // Nearest Neighbors Radar (Left, Right, Front, Back)
+  // Nearest Neighbors Radar (Left, Right, Front/Ahead, Back/Behind — rotated 90° for Street Parade marching direction!)
   const neighbors = useMemo(() => {
     if (!myPerformer) return { left: null, right: null, front: null, back: null };
     let left: Performer | null = null;
@@ -308,26 +334,48 @@ export const PlayerPOVPage: React.FC = () => {
       const dx = p.x - myPerformer.x;
       const dy = p.y - myPerformer.y;
       const dist = Math.hypot(dx, dy);
-      if (Math.abs(dx) >= Math.abs(dy)) {
-        if (dx < 0 && dist < dL) {
-          dL = dist;
-          left = p;
-        } else if (dx > 0 && dist < dR) {
-          dR = dist;
-          right = p;
+      if (drillMode === 'parade') {
+        // In Street Parade, marchers face +X (down the avenue):
+        // Ahead = +X, Behind = -X, Left Curb = -Y, Right Curb = +Y
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          if (dx > 0 && dist < dF) {
+            dF = dist;
+            front = p;
+          } else if (dx < 0 && dist < dB) {
+            dB = dist;
+            back = p;
+          }
+        } else {
+          if (dy < 0 && dist < dL) {
+            dL = dist;
+            left = p;
+          } else if (dy > 0 && dist < dR) {
+            dR = dist;
+            right = p;
+          }
         }
       } else {
-        if (dy > 0 && dist < dF) {
-          dF = dist;
-          front = p;
-        } else if (dy < 0 && dist < dB) {
-          dB = dist;
-          back = p;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          if (dx < 0 && dist < dL) {
+            dL = dist;
+            left = p;
+          } else if (dx > 0 && dist < dR) {
+            dR = dist;
+            right = p;
+          }
+        } else {
+          if (dy > 0 && dist < dF) {
+            dF = dist;
+            front = p;
+          } else if (dy < 0 && dist < dB) {
+            dB = dist;
+            back = p;
+          }
         }
       }
     }
     return { left, right, front, back };
-  }, [myPerformer, setPerformers]);
+  }, [myPerformer, setPerformers, drillMode]);
 
   const linkedProp = useMemo(
     () => (myPerformer ? props.find((pr) => pr.linkedCrewIds.includes(myPerformer.id)) ?? null : null),
@@ -415,16 +463,26 @@ export const PlayerPOVPage: React.FC = () => {
       badgeLabel?: string
     ) => {
       const baseTheme = FIELD_THEMES[fieldTheme];
-      const theme = sunlightMode
-        ? {
-            ...baseTheme,
-            outsideBg: '#e2e8f0',
-            surface: '#16a34a',
-            surfaceAlt: '#15803d',
-            lineMajor: '#ffffff',
-            labelText: '#ffffff',
-          }
-        : baseTheme;
+      const theme =
+        venue.type === 'parade'
+          ? {
+              ...baseTheme,
+              outsideBg: '#0f172a',
+              surface: '#1e222b',
+              surfaceAlt: '#1e222b',
+              lineMajor: '#facc15',
+              labelText: '#e2e8f0',
+            }
+          : sunlightMode
+          ? {
+              ...baseTheme,
+              outsideBg: '#e2e8f0',
+              surface: '#16a34a',
+              surfaceAlt: '#15803d',
+              lineMajor: '#ffffff',
+              labelText: '#ffffff',
+            }
+          : baseTheme;
 
       ctx.save();
       ctx.beginPath();
@@ -532,6 +590,7 @@ export const PlayerPOVPage: React.FC = () => {
     },
     [
       fieldTheme,
+      venue.type,
       sunlightMode,
       myPerformer,
       myNextSpot,
@@ -1154,16 +1213,9 @@ export const PlayerPOVPage: React.FC = () => {
     }
   };
 
-  // Play/Stop MY move from currentSet -> nextSet with Slow-Mo (0.5x / 0.75x / 1x), Loop & 1:1 Music Sync!
-  const handleTogglePlayMove = () => {
+  // Play/Stop MY move from currentSet -> nextSet with optional 4-Count Rehearsal Count-Off (`1-2-3-4!`), Slow-Mo & 1:1 Music Sync!
+  const startMovePlayback = () => {
     if (!currentSet || !nextSet) return;
-    if (isPlayingMove) {
-      if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
-      moveProgressRef.current = null;
-      pauseSharedAudio();
-      setIsPlayingMove(false);
-      return;
-    }
     setIsPlayingMove(true);
     let start = performance.now();
     const useMusic = musicSyncRef.current && hasActiveShowAudio();
@@ -1201,6 +1253,46 @@ export const PlayerPOVPage: React.FC = () => {
       }
     };
     playRafRef.current = requestAnimationFrame(step);
+  };
+
+  const handleTogglePlayMove = () => {
+    if (!currentSet || !nextSet) return;
+    if (countOffTimerRef.current !== null) {
+      window.clearInterval(countOffTimerRef.current);
+      countOffTimerRef.current = null;
+      setCountOffBeat(null);
+      return;
+    }
+    if (isPlayingMove) {
+      if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
+      moveProgressRef.current = null;
+      pauseSharedAudio();
+      setIsPlayingMove(false);
+      return;
+    }
+    if (!countOffOn) {
+      startMovePlayback();
+      return;
+    }
+    const bpm = Math.max(60, Math.min(200, nextSet.bpm || paradeConfig.cadenceBpm || 120));
+    const beatMs = Math.round(60000 / bpm);
+    let b = 1;
+    setCountOffBeat(1);
+    paradeCadence.playCountOffBeat(1, drillMode === 'parade');
+    countOffTimerRef.current = window.setInterval(() => {
+      b += 1;
+      if (b <= 4) {
+        setCountOffBeat(b);
+        paradeCadence.playCountOffBeat(b as 1 | 2 | 3 | 4, drillMode === 'parade');
+      } else {
+        if (countOffTimerRef.current !== null) {
+          window.clearInterval(countOffTimerRef.current);
+          countOffTimerRef.current = null;
+        }
+        setCountOffBeat(null);
+        startMovePlayback();
+      }
+    }, beatMs);
   };
 
   // Compute step count to next Set (standard 8-to-5 marching band stride: 1.6 steps per yard)
@@ -1241,7 +1333,9 @@ export const PlayerPOVPage: React.FC = () => {
           style={{ borderColor: 'var(--border-color)' }}
         >
           <div className="font-mono-meta text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-            04 · TAP YOUR AVATAR ON THE FIELD OR SELECT YOUR NAME
+            {drillMode === 'parade'
+              ? '04 · TAP YOUR AVATAR ON THE STREET OR SELECT YOUR NAME'
+              : '04 · TAP YOUR AVATAR ON THE FIELD OR SELECT YOUR NAME'}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -1484,6 +1578,18 @@ export const PlayerPOVPage: React.FC = () => {
               <span>{myPerformer.code} Sheet</span>
             </button>
           )}
+          {countOffBeat !== null && (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/30">
+              <div className="px-8 py-4 rounded-2xl border-2 border-amber-400 bg-zinc-950/90 text-center shadow-2xl">
+                <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
+                  COUNT-OFF · READY
+                </div>
+                <div className="font-display text-6xl font-black text-white tabular-nums leading-none mt-1">
+                  {countOffBeat}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Docked Bottom Transport Bar (Never overlaps BLIMP CAM or MARCHER CAM!) */}
@@ -1612,6 +1718,34 @@ export const PlayerPOVPage: React.FC = () => {
                   <span>Add Music</span>
                 </button>
               )}
+
+              {drillMode === 'parade' && (
+                <button
+                  type="button"
+                  onClick={() => setCadenceOn((v) => !v)}
+                  title="Play/Stop built-in Street Drumline Cadence (Snare + Bombo + Cymbal) at exact Parade BPM"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+                  style={{
+                    backgroundColor: cadenceOn ? '#E5482B' : 'transparent',
+                    color: cadenceOn ? '#ffffff' : 'var(--text-primary)',
+                  }}
+                >
+                  {cadenceOn ? '■ Cadence ON' : '♪ Cadence'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setCountOffOn((v) => !v)}
+                title="4-Count Rehearsal Count-Off (1 - 2 - 3 - 4!): plays 4 drumstick/whistle beats before your move starts"
+                className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+                style={{
+                  backgroundColor: countOffOn ? '#f59e0b' : 'transparent',
+                  color: countOffOn ? '#09090b' : 'var(--text-secondary)',
+                }}
+              >
+                {countOffOn ? '1-2-3-4 ON' : '1-2-3-4'}
+              </button>
             </div>
           </div>
 
@@ -1654,8 +1788,17 @@ export const PlayerPOVPage: React.FC = () => {
                 >
                   Mid (Ct {Math.round(totalCts / 2)})
                 </button>
-                <span className="hidden xl:inline text-[10px] truncate max-w-[200px]" style={{ color: 'var(--text-secondary)' }}>
-                  {formatFieldCoord(midPt.x, midPt.y, venue)}
+                <span className="hidden xl:inline text-[10px] truncate max-w-[230px]" style={{ color: 'var(--text-secondary)' }}>
+                  {drillMode === 'parade'
+                    ? (() => {
+                        const dyC = midPt.y - venue.height / 2;
+                        const latSt = Math.round(Math.abs(dyC) * 1.6);
+                        const lane = latSt === 0 ? 'Centerline' : dyC < 0 ? `${latSt}st L` : `${latSt}st R`;
+                        const dxSt = Math.round((midPt.x - venue.width / 2) * 1.6);
+                        const depth = dxSt === 0 ? 'Mid-Block' : dxSt > 0 ? `+${dxSt}st Fwd` : `${Math.abs(dxSt)}st Back`;
+                        return `${lane} · ${depth}`;
+                      })()
+                    : formatFieldCoord(midPt.x, midPt.y, venue)}
                 </span>
               </div>
             );
@@ -1671,7 +1814,15 @@ export const PlayerPOVPage: React.FC = () => {
         const coord = formatMarchingCoordinate(myPerformer.x, myPerformer.y, venue);
         const facingDeg = ((((myPerformer.facingAngle * 180) / Math.PI) % 360) + 360) % 360;
         const facingLabel =
-          facingDeg >= 45 && facingDeg < 135
+          drillMode === 'parade'
+            ? facingDeg >= 45 && facingDeg < 135
+              ? 'Eyes Right (Right Curb)'
+              : facingDeg >= 135 && facingDeg < 225
+              ? 'Facing Rear (Countermarch)'
+              : facingDeg >= 225 && facingDeg < 315
+              ? 'Eyes Left (Left Curb)'
+              : 'Facing Forward (Down Avenue)'
+            : facingDeg >= 45 && facingDeg < 135
             ? 'Facing Front (Audience)'
             : facingDeg >= 135 && facingDeg < 225
             ? 'Facing Left Sideline'
@@ -1682,9 +1833,9 @@ export const PlayerPOVPage: React.FC = () => {
         const moveArrow = !moveInfo || moveInfo.steps === 0
           ? '●'
           : moveInfo.direction === 'Forward'
-          ? '↓'
+          ? (drillMode === 'parade' ? '↑' : '↓')
           : moveInfo.direction === 'Backward'
-          ? '↑'
+          ? (drillMode === 'parade' ? '↓' : '↑')
           : moveInfo.direction === 'Left'
           ? '←'
           : moveInfo.direction === 'Right'
@@ -1830,45 +1981,163 @@ export const PlayerPOVPage: React.FC = () => {
                       <MapPin className="w-3.5 h-3.5 text-emerald-500" />
                       <span>Where You Stand</span>
                     </span>
-                    <button
-                      onClick={() => toggleSetLearned(currentSet.id)}
-                      className="px-2.5 py-1 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                      style={{
-                        backgroundColor: isCurLearned ? '#10b981' : 'var(--bg-panel)',
-                        borderColor: isCurLearned ? '#065f46' : 'var(--border-strong)',
-                        color: isCurLearned ? '#ffffff' : 'var(--text-primary)',
-                      }}
-                    >
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>{isCurLearned ? 'Got It! ✓' : 'Mark Practiced'}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const key = `${showName}::${myPerformer.code}`;
+                          const next = { ...checkedInMap, [key]: !checkedInMap[key] };
+                          setCheckedInMap(next);
+                          try {
+                            localStorage.setItem('martsa-student-checked-in', JSON.stringify(next));
+                          } catch {
+                            // ignore
+                          }
+                          if (next[key] && myPerformer.isAbsent) {
+                            togglePerformersAbsent([myPerformer.id]);
+                          }
+                        }}
+                        title="Tap to check in as present for today's rehearsal (updates Director Attendance Readiness!)"
+                        className="px-2 py-1 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                        style={{
+                          backgroundColor: checkedInMap[`${showName}::${myPerformer.code}`]
+                            ? 'rgba(14, 165, 233, 0.16)'
+                            : 'var(--bg-panel)',
+                          borderColor: checkedInMap[`${showName}::${myPerformer.code}`]
+                            ? '#0284c7'
+                            : 'var(--border-strong)',
+                          color: checkedInMap[`${showName}::${myPerformer.code}`]
+                            ? '#0284c7'
+                            : 'var(--text-primary)',
+                        }}
+                      >
+                        <span>
+                          {checkedInMap[`${showName}::${myPerformer.code}`]
+                            ? "Here Today ✓"
+                            : "I'm Here"}
+                        </span>
+                      </button>
+                      <button
+                        onClick={() => toggleSetLearned(currentSet.id)}
+                        className="px-2.5 py-1 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                        style={{
+                          backgroundColor: isCurLearned ? '#10b981' : 'var(--bg-panel)',
+                          borderColor: isCurLearned ? '#065f46' : 'var(--border-strong)',
+                          color: isCurLearned ? '#ffffff' : 'var(--text-primary)',
+                        }}
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>{isCurLearned ? 'Got It! ✓' : 'Mark Practiced'}</span>
+                      </button>
+                    </div>
                   </div>
 
+                  {/* Parade Rank & File Guide Badge (shown in Street Parade Mode!) */}
+                  {drillMode === 'parade' && (() => {
+                    const pf = getPerformerParadeRankFile(
+                      myPerformer.id,
+                      performers,
+                      instMap,
+                      paradeConfig
+                    );
+                    return (
+                      <div
+                        className="px-3 py-2 rounded-xl border border-l-[3px] flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-color)',
+                          borderLeftColor: '#f59e0b',
+                        }}
+                      >
+                        <div>
+                          <div className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                            PARADE BLOCK SPOT
+                          </div>
+                          <div className="text-xs font-extrabold">
+                            Rank {pf.rank} of {pf.totalRanks} · File {pf.file} of {pf.filesWide}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono-meta text-[8.5px] uppercase" style={{ color: 'var(--text-secondary)' }}>
+                            Guide Ahead
+                          </div>
+                          <div className="font-mono-meta text-xs font-extrabold text-sky-600 dark:text-sky-400">
+                            {pf.guideCode ?? 'FRONT RANK'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Two easy-to-read visual coordinate tiles */}
-                  <div className="grid grid-cols-1 gap-1.5">
-                    <div
-                      className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
-                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
-                    >
-                      <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                        ↔ Left / Right
-                      </span>
-                      <span className="text-xs font-extrabold text-right">
-                        {coord.sideToSide}
-                      </span>
+                  {drillMode === 'parade' ? (() => {
+                    const dyFromCenter = myPerformer.y - venue.height / 2;
+                    const lateralSteps = Math.round(Math.abs(dyFromCenter) * 1.6);
+                    const laneLabel =
+                      lateralSteps === 0
+                        ? 'On Yellow Centerline'
+                        : dyFromCenter < 0
+                        ? `${lateralSteps} steps Left of Centerline`
+                        : `${lateralSteps} steps Right of Centerline`;
+                    const dxSteps = Math.round((myPerformer.x - venue.width / 2) * 1.6);
+                    const roadPosLabel =
+                      dxSteps === 0
+                        ? 'Center of Street Block'
+                        : dxSteps > 0
+                        ? `${dxSteps} steps Forward of Mid-Block`
+                        : `${Math.abs(dxSteps)} steps Behind Mid-Block`;
+                    return (
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <div
+                          className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                            ↔ Street Lane
+                          </span>
+                          <span className="text-xs font-extrabold text-right">
+                            {laneLabel}
+                          </span>
+                        </div>
+                        <div
+                          className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                          style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                        >
+                          <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                            ↕ Block Depth
+                          </span>
+                          <span className="text-xs font-extrabold text-right">
+                            {roadPosLabel}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })() : (
+                    <div className="grid grid-cols-1 gap-1.5">
+                      <div
+                        className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                          ↔ Left / Right
+                        </span>
+                        <span className="text-xs font-extrabold text-right">
+                          {coord.sideToSide}
+                        </span>
+                      </div>
+                      <div
+                        className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                          ↕ Front / Back
+                        </span>
+                        <span className="text-xs font-extrabold text-right">
+                          {coord.frontToBack}
+                        </span>
+                      </div>
                     </div>
-                    <div
-                      className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
-                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
-                    >
-                      <span className="text-[10px] font-bold uppercase tracking-wide shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                        ↕ Front / Back
-                      </span>
-                      <span className="text-xs font-extrabold text-right">
-                        {coord.frontToBack}
-                      </span>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Segmented Set Mastery Bar */}
                   <div className="flex items-center gap-1.5 pt-0.5">
@@ -2046,14 +2315,16 @@ export const PlayerPOVPage: React.FC = () => {
                   style={{ backgroundColor: 'var(--border-strong)' }}
                 />
 
-                {/* Behind You (Top Center) */}
+                {/* Top Center: Ahead (Parade) or Behind (Showdown) */}
                 <div className="relative z-10 w-[58%] mx-auto">
-                  {renderNeighborTile('↑ Behind', neighbors.back)}
+                  {drillMode === 'parade'
+                    ? renderNeighborTile('↑ Ahead · Guide', neighbors.front)
+                    : renderNeighborTile('↑ Behind', neighbors.back)}
                 </div>
 
                 {/* Left | YOU | Right */}
                 <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] gap-2 items-center">
-                  <div>{renderNeighborTile('← Left', neighbors.left)}</div>
+                  <div>{renderNeighborTile(drillMode === 'parade' ? '← Left Curb' : '← Left', neighbors.left)}</div>
                   <div
                     className="min-w-[66px] py-2 px-2.5 rounded-xl border-2 text-center shadow-xs"
                     style={{
@@ -2071,12 +2342,14 @@ export const PlayerPOVPage: React.FC = () => {
                       {myPerformer.code}
                     </div>
                   </div>
-                  <div>{renderNeighborTile('Right →', neighbors.right)}</div>
+                  <div>{renderNeighborTile(drillMode === 'parade' ? 'Right Curb →' : 'Right →', neighbors.right)}</div>
                 </div>
 
-                {/* In Front of You (Bottom Center) */}
+                {/* Bottom Center: Behind (Parade) or Front (Showdown) */}
                 <div className="relative z-10 w-[58%] mx-auto">
-                  {renderNeighborTile('↓ Front', neighbors.front)}
+                  {drillMode === 'parade'
+                    ? renderNeighborTile('↓ Behind', neighbors.back)
+                    : renderNeighborTile('↓ Front', neighbors.front)}
                 </div>
               </div>
 

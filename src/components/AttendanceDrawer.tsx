@@ -14,7 +14,7 @@ interface Props {
  * ABSENT HOLE marker on the 3D field so nearby marchers keep the gap open!
  */
 export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
-  const { performers, instruments, togglePerformersAbsent } = useBandStore();
+  const { performers, instruments, sets, showName, togglePerformersAbsent } = useBandStore();
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'absent'>('all');
 
@@ -22,6 +22,51 @@ export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
     () => new Map(instruments.map((i) => [i.id, i])),
     [instruments]
   );
+
+  // Live Rehearsal Readiness % Dashboard (reads Student "Mark Practiced" & "I'm Here Today" check-ins!)
+  const readiness = useMemo(() => {
+    let learnedMap: Record<string, boolean> = {};
+    let checkInMap: Record<string, boolean> = {};
+    try {
+      learnedMap = JSON.parse(localStorage.getItem('martsa-student-learned') || '{}');
+      checkInMap = JSON.parse(localStorage.getItem('martsa-student-checked-in') || '{}');
+    } catch {
+      // ignore
+    }
+    const totalSlots = Math.max(1, performers.length * Math.max(1, sets.length));
+    let totalLearned = 0;
+    let checkedInCount = 0;
+    const bySec: Record<string, { label: string; color: string; learned: number; total: number }> = {};
+
+    for (const p of performers) {
+      if (checkInMap[`${showName}::${p.code}`] && !p.isAbsent) checkedInCount++;
+      const inst = instMap.get(p.instrumentId);
+      const secKey = inst?.category ?? 'brass';
+      if (!bySec[secKey]) {
+        bySec[secKey] = {
+          label: secKey === 'colorguard' ? 'Color Guard' : secKey.charAt(0).toUpperCase() + secKey.slice(1),
+          color: inst?.defaultColor ?? '#0ea5e9',
+          learned: 0,
+          total: 0,
+        };
+      }
+      for (const s of sets) {
+        bySec[secKey].total++;
+        if (learnedMap[`${showName}::${p.code}::${s.id}`]) {
+          totalLearned++;
+          bySec[secKey].learned++;
+        }
+      }
+    }
+
+    const overallPct = Math.round((totalLearned / totalSlots) * 100);
+    const sections = Object.values(bySec)
+      .filter((s) => s.total > 0)
+      .map((s) => ({ ...s, pct: Math.round((s.learned / s.total) * 100) }))
+      .sort((a, b) => b.pct - a.pct);
+
+    return { overallPct, checkedInCount, sections };
+  }, [performers, sets, showName, instMap]);
 
   const absentIds = useMemo(
     () => performers.filter((p) => p.isAbsent).map((p) => p.id),
@@ -89,11 +134,50 @@ export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
           </button>
         </div>
 
-        {/* Explainer + Search + Filter */}
+        {/* Explainer + Live Rehearsal Readiness % Dashboard + Search + Filter */}
         <div
           className="px-4 py-3 border-b space-y-2.5 shrink-0"
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-card)' }}
         >
+          {/* Live Rehearsal Readiness % Strip */}
+          <div
+            className="p-2.5 rounded-xl border space-y-2"
+            style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                REHEARSAL READINESS
+              </span>
+              <span className="font-mono-meta text-[10px] font-extrabold">
+                {readiness.overallPct}% Sets Mastered · {readiness.checkedInCount} QR Checked-In
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-card)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.max(4, readiness.overallPct)}%`,
+                  backgroundColor: readiness.overallPct >= 75 ? '#10b981' : readiness.overallPct >= 40 ? '#f59e0b' : '#0ea5e9',
+                }}
+              />
+            </div>
+            {readiness.sections.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {readiness.sections.slice(0, 5).map((sec) => (
+                  <span
+                    key={sec.label}
+                    className="px-1.5 py-0.5 rounded border font-mono-meta text-[8.5px] font-bold flex items-center gap-1"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: sec.color }} />
+                    <span>{sec.label}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">{sec.pct}%</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           <p className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
             Tap any absent student below to turn their spot into a dashed{' '}
             <strong className="text-amber-600 dark:text-amber-400">ABSENT HOLE</strong> on the 3D field so
