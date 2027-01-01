@@ -400,10 +400,12 @@ export class BandScene3D {
   private markersGroup = new THREE.Group();
   private stadiumGroup = new THREE.Group();
   private performersGroup = new THREE.Group();
+  private absentHolesGroup = new THREE.Group();
   private propsGroup = new THREE.Group();
   private beaconGroup = new THREE.Group();
 
   private rigs = new Map<string, MarcherRigHandle>();
+  private absentHoleMeshes = new Map<string, THREE.Group>();
   private rigSignature = '';
   private propSignature = '';
   private fieldSignature = '';
@@ -467,6 +469,7 @@ export class BandScene3D {
       this.markersGroup,
       this.stadiumGroup,
       this.performersGroup,
+      this.absentHolesGroup,
       this.propsGroup,
       this.beaconGroup
     );
@@ -971,6 +974,77 @@ export class BandScene3D {
     }
   }
 
+  private syncAbsentHoles(performers: Performer[], _elapsedSec: number) {
+    const activeAbsentIds = new Set<string>();
+
+    for (const p of performers) {
+      if (!p.isAbsent) continue;
+      activeAbsentIds.add(p.id);
+      let g = this.absentHoleMeshes.get(p.id);
+      if (!g) {
+        g = new THREE.Group();
+        // Grounded, non-shining matte field marker (dark recessed disc + dashed amber ring + crisp X)
+        const baseDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(0.68, 24),
+          new THREE.MeshBasicMaterial({
+            color: '#0f172a',
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.52,
+          })
+        );
+        baseDisc.rotation.x = -Math.PI / 2;
+        baseDisc.position.y = 0.035;
+        g.add(baseDisc);
+
+        // 10 crisp segmented dashes around the perimeter
+        const dashMat = new THREE.MeshBasicMaterial({
+          color: '#d97706',
+          side: THREE.DoubleSide,
+        });
+        const segCount = 10;
+        const stepAngle = (Math.PI * 2) / segCount;
+        for (let i = 0; i < segCount; i++) {
+          const seg = new THREE.Mesh(
+            new THREE.RingGeometry(0.56, 0.72, 6, 1, i * stepAngle, stepAngle * 0.55),
+            dashMat
+          );
+          seg.rotation.x = -Math.PI / 2;
+          seg.position.y = 0.045;
+          g.add(seg);
+        }
+
+        // Crisp flat 'X' spot marker in the center of the empty hole
+        const barGeo = new THREE.PlaneGeometry(0.58, 0.11);
+        const barMat = new THREE.MeshBasicMaterial({
+          color: '#f59e0b',
+          side: THREE.DoubleSide,
+        });
+        const bar1 = new THREE.Mesh(barGeo, barMat);
+        bar1.rotation.x = -Math.PI / 2;
+        bar1.rotation.z = Math.PI / 4;
+        bar1.position.y = 0.05;
+        const bar2 = new THREE.Mesh(barGeo, barMat);
+        bar2.rotation.x = -Math.PI / 2;
+        bar2.rotation.z = -Math.PI / 4;
+        bar2.position.y = 0.05;
+        g.add(bar1, bar2);
+
+        this.absentHoleMeshes.set(p.id, g);
+        this.absentHolesGroup.add(g);
+      }
+      g.visible = true;
+      g.position.set(p.x, 0, p.y);
+      g.scale.setScalar(1);
+    }
+
+    for (const [id, mesh] of this.absentHoleMeshes.entries()) {
+      if (!activeAbsentIds.has(id)) {
+        mesh.visible = false;
+      }
+    }
+  }
+
   /**
    * Renders a First-Person Eye-Level Marcher POV (standing in `me`'s shoes)
    * and returns de-overlapped 2D screen coordinates for nearby bandmate & Next-Spot labels!
@@ -1026,6 +1100,7 @@ export class BandScene3D {
     this.syncFieldAndStadium(venue, fieldTheme, resolvedMood !== 'night', bandLogoUrl);
     this.syncPerformers(allPerformers, instMap, uniformColors, flagImageUrl);
     this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
+    this.syncAbsentHoles(allPerformers, elapsedSec);
 
     // Position camera inside `me`'s eyes (1.68m eye height)
     const yaw = me.facingAngle + (lookYawOffsetDeg * Math.PI) / 180;
@@ -1173,6 +1248,7 @@ export class BandScene3D {
     this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
     this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
     this.syncProps(props, null, bandLogoUrl, backdropImageUrl);
+    this.syncAbsentHoles(performers, elapsedSec);
     this.beaconGroup.visible = false;
 
     const cx = venue.width / 2;
@@ -1383,6 +1459,7 @@ export class BandScene3D {
     this.syncFieldAndStadium(venue, fieldTheme, lightingMood !== 'night', bandLogoUrl);
     this.syncPerformers(performers, instMap, uniformColors, flagImageUrl);
     this.syncProps(props, selectedPropId, bandLogoUrl, backdropImageUrl);
+    this.syncAbsentHoles(performers, elapsedSec);
     this.beaconGroup.visible = false;
 
     const safeZoom = Math.max(0.45, Math.min(4.5, zoom));
