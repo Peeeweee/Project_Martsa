@@ -217,6 +217,56 @@ export interface CustomSquad {
   performerIds: string[];
 }
 
+export type DrillMode = 'showdown' | 'parade';
+
+export type ParadeStreetWidth = 'narrow' | 'standard' | 'boulevard';
+
+export type ParadeRouteStyle = 'street' | 'city-oval' | 'oval';
+
+export type ParadeMarchCommand =
+  | 'halt'
+  | 'forward-march'
+  | 'half-step'
+  | 'mark-time'
+  | 'column-left'
+  | 'column-right'
+  | 'countermarch';
+
+export type ParadeOrderPreset = 'ph-dlc' | 'marching-band';
+
+export type ParadeFormationId =
+  | 'parade-block'
+  | 'street-spread'
+  | 'split-avenue'
+  | 'chevron-spearhead'
+  | 'review-salute-right'
+  | 'review-salute-left'
+  | 'forward-ripple'
+  | 'corner-turn-left'
+  | 'corner-turn-right'
+  | 'countermarch-return'
+  | 'u-turn-loop';
+
+export interface ParadeConfig {
+  routeStyle?: ParadeRouteStyle;
+  streetWidth: ParadeStreetWidth;
+  filesWide: number; // 1..24 columns across the street/track
+  rankSpacing: 'tight' | 'normal' | 'relaxed';
+  cadenceBpm: number; // 116 (Relaxed), 120 (Standard), 128 (Brisk DLC)
+  orderPreset: ParadeOrderPreset;
+  sectionOrder: SectionCategory[];
+  /** Distance offset (in yards) around the Oval Track loop so directors can advance the corps around curves! */
+  ovalOffsetYds?: number;
+  /** Optional 3D Roadside Judges' Reviewing Stand landmark for timing Eyes Right / Eyes Left salutes */
+  judgesStand?: 'none' | 'right' | 'left';
+  /** Optional Street Crosswalk / Intersection landmark for practicing Half Step & Mark Time holds */
+  showCrosswalk?: boolean;
+  /** Optional 3D Street Pinch-Point / Narrow Bridge barrier markers for practicing 8→4 file compression */
+  showPinchPoint?: boolean;
+  /** Optional 3D Lead Escort Vehicle ahead of the corps (Fiesta Float, School Banner Jeep, or Sound Truck) */
+  leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+}
+
 export type DrillPurpose =
   | 'competition'
   | 'parade'
@@ -238,6 +288,8 @@ export interface DrillAudioConfig {
 export interface SavedBandDrill {
   id: string;
   name: string;
+  drillMode?: DrillMode;
+  paradeConfig?: ParadeConfig;
   purpose?: DrillPurpose;
   venueName?: string;
   eventDate?: string;
