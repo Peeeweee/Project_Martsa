@@ -17,6 +17,7 @@ import { useBandStore } from '../store/useBandStore';
 import { martsaGuard } from '../utils/martsaGuard';
 import { SECTION_COLORS, SECTION_LABELS, STARTER_TEMPLATES } from '../data/instruments';
 import { TEN_MIN_SHOW_PRESETS } from '../data/exampleShows';
+import { PARADE_EXAMPLE_PRESETS } from '../data/paradeExamples';
 import {
   detectMarkerPreset,
   MARKER_PRESETS,
@@ -96,6 +97,10 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     showName,
     bandName,
     setBandName,
+    drillMode,
+    paradeConfig,
+    transferRosterToMode,
+    loadParadeExample,
     bandLogoUrl,
     setBandLogoUrl,
     uniformColors,
@@ -154,6 +159,10 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
   );
 
   const handleOpenEditDetails = () => {
+    if (onStartNewDrill) {
+      onStartNewDrill();
+      return;
+    }
     setDetailName(showName);
     setDetailPurpose(activeDrillPurpose ?? 'halftime');
     setDetailVenue(activeDrillVenueName ?? '');
@@ -226,9 +235,15 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     reader.readAsDataURL(file);
   };
 
+  // Strictly filter saved drill files by active mode so Showdown (Persis) NEVER leaks into Street Parade!
   const localSavedDrills = useMemo(
-    () => savedDrills.filter((d) => !d.archived),
-    [savedDrills]
+    () =>
+      savedDrills.filter(
+        (d) =>
+          !d.archived &&
+          (d.drillMode ?? (d.venue?.type === 'parade' ? 'parade' : 'showdown')) === drillMode
+      ),
+    [savedDrills, drillMode]
   );
 
   const handleImportFromComputer = (file: File) => {
@@ -505,7 +520,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                 className="flex items-center gap-2 font-mono-meta text-[10px] uppercase tracking-widest"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <span>01 · ENSEMBLE BUILDER</span>
+                <span>{drillMode === 'parade' ? '01 · STREET PARADE CORPS' : '01 · ENSEMBLE BUILDER'}</span>
                 <span>·</span>
                 <span>{summary.musicians} MUSICIANS</span>
                 <span>·</span>
@@ -582,7 +597,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                         className="font-mono-meta text-[9px] uppercase tracking-wider"
                         style={{ color: 'var(--text-secondary)' }}
                       >
-                        50-yd Turf · Podium
+                        {drillMode === 'parade' ? 'Band Crest · Parade PDF' : '50-yd Turf · Podium'}
                       </span>
                       {bandLogoUrl && (
                         <button
@@ -760,11 +775,27 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                       </span>
                     )}
                     <span className="px-2.5 py-0.5 rounded-full border" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
-                      Markers:{' '}
-                      <strong style={{ color: 'var(--text-primary)' }}>
-                        {MARKER_PRESETS.find((m) => m.id === detectMarkerPreset(venue.markers))?.label ??
-                          'PH Dual-Color'}
-                      </strong>
+                      {drillMode === 'parade' ? (
+                        <>
+                          Route:{' '}
+                          <strong style={{ color: 'var(--text-primary)' }}>
+                            {paradeConfig.routeStyle === 'city-oval'
+                              ? 'City Oval'
+                              : paradeConfig.routeStyle === 'oval'
+                              ? 'Sports Oval'
+                              : 'City Street'}{' '}
+                            · {paradeConfig.filesWide} Files · {paradeConfig.cadenceBpm} BPM
+                          </strong>
+                        </>
+                      ) : (
+                        <>
+                          Markers:{' '}
+                          <strong style={{ color: 'var(--text-primary)' }}>
+                            {MARKER_PRESETS.find((m) => m.id === detectMarkerPreset(venue.markers))?.label ??
+                              'PH Dual-Color'}
+                          </strong>
+                        </>
+                      )}
                     </span>
                     {sets[0]?.notes && (
                       <span className="truncate max-w-xs italic opacity-85">
@@ -846,6 +877,49 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                 <span>New Drill</span>
               </button>
 
+              {performers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetMode = drillMode === 'parade' ? 'showdown' : 'parade';
+                    const targetLabel = targetMode === 'parade' ? 'Street Parade' : 'Showdown Field';
+                    const ok = await martsaGuard.confirm({
+                      tag: 'ROSTER TRANSFER',
+                      title: `Transfer all ${performers.length} players to ${targetLabel}?`,
+                      description: `Copies every exact player (names, codes, avatars, genders, instruments, 3D uniforms & band logo) into a fresh ${targetLabel} drill. Your current "${showName}" drill stays safely saved in your library.`,
+                      confirmLabel: `Transfer to ${targetLabel}`,
+                      cancelLabel: 'Cancel',
+                      tone: 'warning',
+                    });
+                    if (ok) {
+                      transferRosterToMode(targetMode);
+                    }
+                  }}
+                  title={
+                    drillMode === 'parade'
+                      ? `Copy all ${performers.length} exact players (names, codes, avatars, uniforms) into Showdown Field mode`
+                      : `Copy all ${performers.length} exact players (names, codes, avatars, uniforms) into Street Parade mode`
+                  }
+                  className="btn-tactile px-4 py-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 cursor-pointer border"
+                  style={{
+                    backgroundColor:
+                      drillMode === 'parade'
+                        ? 'rgba(14, 165, 233, 0.12)'
+                        : 'rgba(245, 158, 11, 0.14)',
+                    color: drillMode === 'parade' ? '#0284c7' : '#b45309',
+                    borderColor:
+                      drillMode === 'parade'
+                        ? 'rgba(14, 165, 233, 0.45)'
+                        : 'rgba(245, 158, 11, 0.5)',
+                  }}
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>
+                    {drillMode === 'parade' ? 'Transfer → Showdown' : 'Transfer → Parade'}
+                  </span>
+                </button>
+              )}
+
               <button
                 onClick={() => setActiveStep('stage')}
                 className="btn-tactile px-5 py-3 rounded-full text-sm font-bold flex items-center gap-2 cursor-pointer border-2"
@@ -855,7 +929,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
                   borderColor: 'var(--border-strong)',
                 }}
               >
-                <span>Launch Stage</span>
+                <span>{drillMode === 'parade' ? 'Launch Parade Route' : 'Launch Stage'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -899,39 +973,71 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
               ))}
             </div>
           </div>
-          {/* 10-Minute Full Showdown Example Drills (34 Executable Sets — Ready for Music, QR, Export & Video!) */}
-          <div
-            className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-            style={{ borderColor: 'var(--border-color)' }}
-          >
-            <span
-              className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider shrink-0"
-              style={{ color: 'var(--accent-color)' }}
+          {/* Mode-Isolated Examples: Street Parade Drills in Parade Mode vs. 10-Min Showdown Demos (Persis) ONLY in Showdown! */}
+          {drillMode === 'parade' ? (
+            <div
+              className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              style={{ borderColor: 'var(--border-color)' }}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              10-Min Demo Shows:
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {TEN_MIN_SHOW_PRESETS.map((demo) => (
-                <button
-                  key={demo.id}
-                  onClick={() => loadTenMinuteExampleShow(demo.id)}
-                  title={`${demo.title} — ${demo.subtitle} (${demo.durationBadge})`}
-                  className="btn-tactile px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer flex items-center gap-1.5 hover:border-[#E5482B]"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-color)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <span>{demo.title.replace(' 10-Min', '')}</span>
-                  <span className="font-mono-meta text-[9.5px] px-1.5 py-0.5 rounded-full bg-[#E5482B]/15 text-[#E5482B] whitespace-nowrap shrink-0">
-                    {demo.durationBadge}
-                  </span>
-                </button>
-              ))}
+              <span className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider shrink-0 text-amber-600 dark:text-amber-400">
+                <Sparkles className="w-3.5 h-3.5" />
+                Parade Example Drills:
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {PARADE_EXAMPLE_PRESETS.map((demo) => (
+                  <button
+                    key={demo.id}
+                    onClick={() => loadParadeExample(demo.id)}
+                    title={`${demo.title} — ${demo.subtitle}`}
+                    className="btn-tactile px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer flex items-center gap-1.5 hover:border-amber-500"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <span>{demo.title}</span>
+                    <span className="font-mono-meta text-[9.5px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
+                      {demo.badge}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div
+              className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <span
+                className="flex items-center gap-1.5 font-mono-meta text-[11px] uppercase tracking-wider shrink-0"
+                style={{ color: 'var(--accent-color)' }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                10-Min Demo Shows:
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {TEN_MIN_SHOW_PRESETS.map((demo) => (
+                  <button
+                    key={demo.id}
+                    onClick={() => loadTenMinuteExampleShow(demo.id)}
+                    title={`${demo.title} — ${demo.subtitle} (${demo.durationBadge})`}
+                    className="btn-tactile px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer flex items-center gap-1.5 hover:border-[#E5482B]"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <span>{demo.title.replace(' 10-Min', '')}</span>
+                    <span className="font-mono-meta text-[9.5px] px-1.5 py-0.5 rounded-full bg-[#E5482B]/15 text-[#E5482B] whitespace-nowrap shrink-0">
+                      {demo.durationBadge}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {/* Your Saved Drill Files on This Computer (Clean Anti-AI-Slop File Strip + Import .martsa) */}
           <div
             className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"

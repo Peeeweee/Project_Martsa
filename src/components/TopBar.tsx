@@ -25,11 +25,18 @@ import {
 } from '../data/themes';
 import type { FieldThemeId, StudioStep, UIThemeId, VenueType } from '../types/band';
 
-const STEPS: Array<{ id: StudioStep; num: string; label: string }> = [
+const SHOWDOWN_STEPS: Array<{ id: StudioStep; num: string; label: string }> = [
   { id: 'roster', num: '01', label: 'Roster' },
   { id: 'stage', num: '02', label: 'Stage' },
   { id: 'timeline', num: '03', label: 'Timeline' },
   { id: 'pov', num: '04', label: 'Player POV' },
+];
+
+const PARADE_STEPS: Array<{ id: StudioStep; num: string; label: string }> = [
+  { id: 'roster', num: '01', label: 'Parade Corps' },
+  { id: 'stage', num: '02', label: 'Parade Route' },
+  { id: 'timeline', num: '03', label: 'Street Sim' },
+  { id: 'pov', num: '04', label: 'Marcher Spot' },
 ];
 
 export const TopBar: React.FC<{
@@ -39,6 +46,7 @@ export const TopBar: React.FC<{
   const {
     activeStep,
     setActiveStep,
+    drillMode,
     showName,
     bandName,
     activeDrillId,
@@ -151,17 +159,40 @@ export const TopBar: React.FC<{
             <button
               onClick={() => setActiveStep('roster')}
               title={`${bandName} — Marching Band Identity`}
-              className="group hidden md:inline-flex items-center gap-2 pl-2.5 pr-2 py-1 border-l-2 border-[#E5482B] cursor-pointer transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06] shrink-0"
+              className="group hidden md:inline-flex items-center gap-2 pl-2.5 pr-2 py-1 border-l-2 border-[#E5482B] cursor-pointer transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06] min-w-0 max-w-[150px] lg:max-w-[195px] xl:max-w-[240px]"
               style={{ color: 'var(--text-primary)' }}
             >
               <JiggyBandShieldIcon size={16} className="shrink-0" />
-              <span className="font-display text-[13px] font-extrabold tracking-wide uppercase whitespace-nowrap">
+              <span className="font-display text-[13px] font-extrabold tracking-wide uppercase truncate">
                 {bandName}
               </span>
             </button>
           )}
 
           <span className="text-xs opacity-25 font-light select-none">/</span>
+
+          {/* Clear Mode Signal Pill (clicking opens Step 00 · Band Drill Details to change mode cleanly!) */}
+          <button
+            type="button"
+            onClick={() => (onStartNewDrill ? onStartNewDrill() : setActiveStep('roster'))}
+            title={
+              drillMode === 'parade'
+                ? 'Street Parade Mode — click to open Step 00 Drill Details'
+                : 'Showdown Mode — click to open Step 00 Drill Details'
+            }
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors shrink-0"
+            style={{
+              backgroundColor: drillMode === 'parade' ? 'rgba(245, 158, 11, 0.16)' : 'var(--bg-card)',
+              borderColor: drillMode === 'parade' ? '#d97706' : 'var(--border-color)',
+              color: drillMode === 'parade' ? '#d97706' : 'var(--text-secondary)',
+            }}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: drillMode === 'parade' ? '#f59e0b' : '#E5482B' }}
+            />
+            <span>{drillMode === 'parade' ? 'Parade' : 'Showdown'}</span>
+          </button>
 
           <button
             onClick={() => setShowDrillsModal(true)}
@@ -196,16 +227,17 @@ export const TopBar: React.FC<{
           </button>
         </div>
 
-        {/* Center: Minimalist Segmented Studio Track (01 Roster · 02 Stage · 03 Timeline · 04 POV) */}
+        {/* Center: Fixed Minimalist Segmented Studio Track (zero scrollbar, crisp single-row alignment!) */}
         <nav
-          className="flex items-center gap-0.5 p-0.5 rounded-xl border overflow-x-auto"
+          className="flex items-center gap-0.5 p-0.5 rounded-xl border shrink-0"
           style={{
             backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-color)',
+            borderColor: drillMode === 'parade' ? 'rgba(217,119,6,0.45)' : 'var(--border-color)',
           }}
         >
-          {STEPS.map((step) => {
+          {(drillMode === 'parade' ? PARADE_STEPS : SHOWDOWN_STEPS).map((step) => {
             const active = activeStep === step.id;
+            const modeAccent = drillMode === 'parade' ? '#d97706' : 'var(--accent-color)';
             return (
               <button
                 key={step.id}
@@ -216,7 +248,7 @@ export const TopBar: React.FC<{
                   }
                   setActiveStep(step.id);
                 }}
-                className="px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                 style={{
                   backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
                   color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -225,7 +257,7 @@ export const TopBar: React.FC<{
               >
                 <span
                   className="font-mono-meta text-[10px]"
-                  style={{ color: active ? 'var(--accent-color)' : 'inherit', opacity: active ? 1 : 0.65 }}
+                  style={{ color: active ? modeAccent : 'inherit', opacity: active ? 1 : 0.65 }}
                 >
                   {step.num}
                 </span>

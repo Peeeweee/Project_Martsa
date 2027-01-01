@@ -20,7 +20,8 @@ import {
 } from '../utils/securityGuard';
 import type { SharedShowPayload } from '../utils/shareDrill';
 import type { LightingMood } from '../three/BandScene3D';
-import type { DrillPurpose, VenueType } from '../types/band';
+import type { DrillPurpose, ParadeOrderPreset, ParadeStreetWidth, VenueType } from '../types/band';
+import { PARADE_STREET_DIMENSIONS } from '../utils/paradeFormations';
 
 interface DrillSetupPageProps {
   onBack: () => void;
@@ -59,6 +60,10 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
     showName,
     bandName,
     setBandName,
+    drillMode,
+    setDrillMode,
+    paradeConfig,
+    updateParadeConfig,
     activeDrillId,
     activeDrillPurpose,
     activeDrillVenueName,
@@ -80,9 +85,15 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  // Strictly filter saved drills by active mode so Showdown (Persis) NEVER leaks into Street Parade!
   const activeSavedDrills = useMemo(
-    () => savedDrills.filter((d) => !d.archived),
-    [savedDrills]
+    () =>
+      savedDrills.filter(
+        (d) =>
+          !d.archived &&
+          (d.drillMode ?? (d.venue?.type === 'parade' ? 'parade' : 'showdown')) === drillMode
+      ),
+    [savedDrills, drillMode]
   );
 
   const handleImportDrillFile = (file: File) => {
@@ -127,8 +138,21 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
 
   const isDark = UI_THEMES[uiTheme]?.isDark ?? false;
   const isBlankDefaultTitle =
-    !showName || showName === 'Untitled Band Drill' || showName === 'New Band Drill';
+    !showName ||
+    showName === 'Untitled Band Drill' ||
+    showName === 'New Band Drill' ||
+    showName === 'Untitled Street Parade';
   const [title, setTitle] = useState(isBlankDefaultTitle ? '' : showName);
+  const [prevShowName, setPrevShowName] = useState(showName);
+  if (showName !== prevShowName) {
+    setPrevShowName(showName);
+    const blank =
+      !showName ||
+      showName === 'Untitled Band Drill' ||
+      showName === 'New Band Drill' ||
+      showName === 'Untitled Street Parade';
+    setTitle(blank ? '' : showName);
+  }
   const [corpName, setCorpName] = useState(bandName || '');
   const [purpose, setPurpose] = useState<DrillPurpose>(activeDrillPurpose || 'competition');
   const [location, setLocation] = useState(activeDrillVenueName || '');
@@ -406,6 +430,66 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
             </div>
           )}
 
+          {/* STEP 00 CORE CHOICE: Showdown / Field Show vs. Dedicated Street Parade Mode */}
+          <div className="space-y-1.5">
+            <span className="font-mono-meta text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+              1 · Choose Choreography Mode
+            </span>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDrillMode('showdown', false);
+                  if (purpose === 'parade') setPurpose('competition');
+                }}
+                className="p-3 rounded-xl border border-l-[3px] text-left cursor-pointer transition-all"
+                style={{
+                  backgroundColor: drillMode === 'showdown' ? 'var(--bg-panel)' : 'var(--bg-card)',
+                  borderColor: drillMode === 'showdown' ? 'var(--border-strong)' : 'var(--border-color)',
+                  borderLeftColor: drillMode === 'showdown' ? '#E5482B' : 'var(--border-color)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold">Showdown / Field</span>
+                  {drillMode === 'showdown' && (
+                    <span className="font-mono-meta text-[8.5px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#E5482B] text-white">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Arena formations, shapes, snakes &amp; multi-set competition choreography.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDrillMode('parade', true);
+                  setPurpose('parade');
+                }}
+                className="p-3 rounded-xl border border-l-[3px] text-left cursor-pointer transition-all"
+                style={{
+                  backgroundColor: drillMode === 'parade' ? 'var(--bg-panel)' : 'var(--bg-card)',
+                  borderColor: drillMode === 'parade' ? 'var(--border-strong)' : 'var(--border-color)',
+                  borderLeftColor: drillMode === 'parade' ? '#f59e0b' : 'var(--border-color)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold">Street Parade</span>
+                  {drillMode === 'parade' && (
+                    <span className="font-mono-meta text-[8.5px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-black">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Forward-marching road block, low-fatigue street moves &amp; 90° corner turns.
+                </p>
+              </button>
+            </div>
+          </div>
+
           {/* Marching Band Name + Drill Title */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block space-y-1.5">
@@ -441,6 +525,184 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
             </label>
           </div>
 
+          {/* Dedicated Street Parade Setup vs. Showdown Setup */}
+          {drillMode === 'parade' ? (
+            <div
+              className="p-3.5 rounded-xl border space-y-3.5"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  STREET PARADE ROUTE SETUP
+                </span>
+                <span className="font-mono-meta text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                  Low-Fatigue Forward March
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold">Parade Ground / Route Style</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'street', title: 'City Street', desc: 'Straight asphalt avenue' },
+                      { id: 'city-oval', title: 'City Oval', desc: 'Urban street circuit loop' },
+                      { id: 'oval', title: 'Sports Oval', desc: 'Green stadium oval track' },
+                    ] as const
+                  ).map((rt) => {
+                    const active = (paradeConfig.routeStyle ?? 'street') === rt.id;
+                    return (
+                      <button
+                        key={rt.id}
+                        type="button"
+                        onClick={() => updateParadeConfig({ routeStyle: rt.id })}
+                        className="p-2 rounded-lg border text-left cursor-pointer transition-all"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                          borderColor: active ? '#f59e0b' : 'var(--border-color)',
+                        }}
+                      >
+                        <div className="text-[11px] font-extrabold">{rt.title}</div>
+                        <div className="text-[9.5px] leading-tight mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          {rt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold">Street Width</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['narrow', 'standard', 'boulevard'] as ParadeStreetWidth[]).map((sw) => {
+                    const meta = PARADE_STREET_DIMENSIONS[sw];
+                    const active = paradeConfig.streetWidth === sw;
+                    return (
+                      <button
+                        key={sw}
+                        type="button"
+                        onClick={() => updateParadeConfig({ streetWidth: sw })}
+                        className="p-2 rounded-lg border text-left cursor-pointer transition-all"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                          borderColor: active ? '#f59e0b' : 'var(--border-color)',
+                        }}
+                      >
+                        <div className="text-[11px] font-extrabold">{meta.label}</div>
+                        <div className="text-[9.5px] leading-tight mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          {meta.subtitle}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-bold">Players per Line (Files)</span>
+                  <div
+                    className="flex items-center justify-between rounded-lg border p-1"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateParadeConfig({ filesWide: Math.max(1, (paradeConfig.filesWide || 6) - 1) })
+                      }
+                      className="w-7 h-7 rounded-md border font-extrabold text-xs cursor-pointer hover:border-amber-500"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={paradeConfig.filesWide}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(24, Math.floor(Number(e.target.value) || 1)));
+                        updateParadeConfig({ filesWide: val });
+                      }}
+                      className="w-14 text-center font-mono-meta text-xs font-extrabold bg-transparent outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateParadeConfig({ filesWide: Math.min(24, (paradeConfig.filesWide || 6) + 1) })
+                      }
+                      className="w-7 h-7 rounded-md border font-extrabold text-xs cursor-pointer hover:border-amber-500"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-bold">Marching Pace (BPM)</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[116, 120, 128].map((bpm) => (
+                      <button
+                        key={bpm}
+                        type="button"
+                        onClick={() => updateParadeConfig({ cadenceBpm: bpm }, false)}
+                        className="py-1.5 rounded-lg border text-xs font-extrabold cursor-pointer"
+                        style={{
+                          backgroundColor: paradeConfig.cadenceBpm === bpm ? '#10b981' : 'var(--bg-panel)',
+                          color: paradeConfig.cadenceBpm === bpm ? '#ffffff' : 'var(--text-primary)',
+                          borderColor: paradeConfig.cadenceBpm === bpm ? '#10b981' : 'var(--border-color)',
+                        }}
+                      >
+                        {bpm}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold">Parade Block Order (Front → Back)</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      {
+                        id: 'ph-dlc',
+                        title: 'PH Drum & Lyre (DLC)',
+                        desc: 'Banner → Majorettes → DM → Lyres → Drums → Guard',
+                      },
+                      {
+                        id: 'marching-band',
+                        title: 'Full Marching Band',
+                        desc: 'Banner → DM → Guard → Brass → Winds → Drums',
+                      },
+                    ] as Array<{ id: ParadeOrderPreset; title: string; desc: string }>
+                  ).map((preset) => {
+                    const active = paradeConfig.orderPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => updateParadeConfig({ orderPreset: preset.id })}
+                        className="p-2 rounded-lg border text-left cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                          borderColor: active ? '#f59e0b' : 'var(--border-color)',
+                        }}
+                      >
+                        <div className="text-[11px] font-extrabold">{preset.title}</div>
+                        <div className="text-[9.5px] leading-tight mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          {preset.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+          <>
           {/* Purpose Grid */}
           <div className="space-y-1.5">
             <span className="text-xs font-bold">What is this drill for?</span>
@@ -542,6 +804,8 @@ export const DrillSetupPage: React.FC<DrillSetupPageProps> = ({
               })}
             </div>
           </div>
+          </>
+          )}
 
           <button
             onClick={handleContinue}
