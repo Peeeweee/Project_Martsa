@@ -6,6 +6,7 @@ import { useBandStore } from '../store/useBandStore';
 import { FIELD_THEMES } from '../data/themes';
 import { formatMarchingCoordinate } from '../utils/coordinates';
 import { computePerformerStride } from '../utils/formations';
+import { getPerformerParadeRankFile } from '../utils/paradeFormations';
 import type { NodeShape } from '../types/band';
 
 interface Props {
@@ -77,6 +78,8 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
     showName,
     bandName,
     bandLogoUrl,
+    drillMode,
+    paradeConfig,
     sets,
     performers,
     props,
@@ -180,74 +183,81 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
       >
         {/* Top Action Bar (hidden when printing) */}
         <div
-          className="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden"
+          className="px-4 sm:px-5 py-3 border-b flex items-start justify-between gap-2 shrink-0 print:hidden"
           style={{ borderColor: 'var(--border-color)' }}
         >
-          <div className="flex items-center gap-2.5">
-            <FileText className="w-5 h-5 text-emerald-500" />
-            <div>
-              <h2 className="text-sm font-extrabold">Director Binder &amp; Cut-Out Student QR Cards</h2>
-              <p className="font-mono-meta text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                {bandName ? `${bandName} · ` : ''}
-                {showName} · {sets.length} Sets · {performers.length} Marchers
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 flex-1 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <FileText className="w-5 h-5 text-emerald-500 shrink-0" />
+              <div className="min-w-0">
+                <h2 className="text-sm font-extrabold truncate">
+                  {drillMode === 'parade'
+                    ? 'Parade Director Packet & Student QR Cards'
+                    : 'Director Binder & Cut-Out Student QR Cards'}
+                </h2>
+                <p className="font-mono-meta text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                  {bandName ? `${bandName} · ` : ''}
+                  {showName} · {sets.length} {drillMode === 'parade' ? 'Segments' : 'Sets'} · {performers.length} Marchers
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Print Mode Switcher */}
+              <div
+                className="inline-flex rounded-lg border p-0.5 text-[10px] font-bold"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                {(
+                  [
+                    { id: 'both', label: 'Full Binder', icon: LayoutGrid },
+                    { id: 'charts', label: drillMode === 'parade' ? 'Route Charts' : 'Set Charts', icon: FileText },
+                    { id: 'cards', label: 'Student QR Cards', icon: Scissors },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = packetMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPacketMode(tab.id)}
+                      className="px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-color)' : 'transparent',
+                        color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                onClick={() => window.print()}
+                className="btn-tactile px-3.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: '#10b981',
+                  borderColor: '#065f46',
+                  color: '#ffffff',
+                }}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print / Save PDF</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Print Mode Switcher */}
-            <div
-              className="inline-flex rounded-lg border p-0.5 text-[10px] font-bold"
-              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
-            >
-              {(
-                [
-                  { id: 'both', label: 'Full Binder', icon: LayoutGrid },
-                  { id: 'charts', label: 'Set Charts', icon: FileText },
-                  { id: 'cards', label: 'Student QR Cards', icon: Scissors },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = packetMode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPacketMode(tab.id)}
-                    className="px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-color)' : 'transparent',
-                      color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Icon className="w-3 h-3" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              onClick={() => window.print()}
-              className="btn-tactile px-3.5 py-1.5 rounded-lg border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-              style={{
-                backgroundColor: '#10b981',
-                borderColor: '#065f46',
-                color: '#ffffff',
-              }}
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print / Save PDF</span>
-            </button>
-
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80"
-              style={{ borderColor: 'var(--border-color)' }}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Scrollable Printable Pages */}
@@ -331,165 +341,221 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <svg
-                      viewBox={`-5 -4 ${venue.width + 10} ${venue.height + 8}`}
+                      viewBox={`-9 -5 ${venue.width + 18} ${venue.height + 10}`}
                       className="w-full h-64 block"
                       preserveAspectRatio="xMidYMid meet"
                     >
-                      {/* Outer Apron (SVG rect so browsers NEVER strip it when printing!) */}
-                      <rect
-                        x={-5}
-                        y={-4}
-                        width={venue.width + 10}
-                        height={venue.height + 8}
-                        fill={theme.outsideBg}
-                      />
-
-                      {/* Alternating Mowed Field Turf Stripes */}
-                      {Array.from({ length: stripeCount }, (_, i) => (
-                        <rect
-                          key={`stripe-${i}`}
-                          x={i * stripeW}
-                          y={0}
-                          width={stripeW + 0.08}
-                          height={venue.height}
-                          fill={i % 2 === 0 ? theme.surface : theme.surfaceAlt}
-                        />
-                      ))}
-
-                      {/* Football Endzone Tint */}
-                      {venue.type === 'football' && (
+                      {drillMode === 'parade' ? (
                         <>
-                          <rect x={0} y={0} width={10} height={venue.height} fill="rgba(0,0,0,0.18)" />
-                          <rect
-                            x={venue.width - 10}
-                            y={0}
-                            width={10}
-                            height={venue.height}
-                            fill="rgba(0,0,0,0.18)"
+                          {/* Street Parade Dark Asphalt Surface + Concrete Curbs + Yellow Dashed Centerline */}
+                          <rect x={-9} y={-5} width={venue.width + 18} height={venue.height + 10} fill="#0f172a" />
+                          <rect x={0} y={0} width={venue.width} height={venue.height} fill="#1e222b" />
+                          <rect x={0} y={0} width={venue.width} height={venue.height * 0.09} fill="#334155" />
+                          <rect x={0} y={venue.height * 0.91} width={venue.width} height={venue.height * 0.09} fill="#334155" />
+                          <line x1={0} y1={venue.height * 0.09} x2={venue.width} y2={venue.height * 0.09} stroke="#e2e8f0" strokeWidth={0.45} />
+                          <line x1={0} y1={venue.height * 0.91} x2={venue.width} y2={venue.height * 0.91} stroke="#e2e8f0" strokeWidth={0.45} />
+                          <line
+                            x1={0}
+                            y1={venue.height / 2}
+                            x2={venue.width}
+                            y2={venue.height / 2}
+                            stroke="#facc15"
+                            strokeWidth={0.6}
+                            strokeDasharray="3.2,2.4"
                           />
+                          {bandLogoUrl && (
+                            <image
+                              href={bandLogoUrl}
+                              x={venue.width / 2 - 5}
+                              y={venue.height / 2 - 5}
+                              width={10}
+                              height={10}
+                              opacity={0.28}
+                              preserveAspectRatio="xMidYMid meet"
+                            />
+                          )}
+                          <text
+                            x={venue.width / 2}
+                            y={-1.4}
+                            textAnchor="middle"
+                            fontSize={2.1}
+                            fontWeight={800}
+                            fill="#94a3b8"
+                            fontFamily="ui-monospace, SFMono-Regular, monospace"
+                          >
+                            LEFT CURB · SPECTATORS
+                          </text>
+                          <text
+                            x={venue.width / 2}
+                            y={venue.height + 2.8}
+                            textAnchor="middle"
+                            fontSize={2.1}
+                            fontWeight={800}
+                            fill="#f59e0b"
+                            fontFamily="ui-monospace, SFMono-Regular, monospace"
+                          >
+                            RIGHT CURB · MARCH DIRECTION →
+                          </text>
+                        </>
+                      ) : (
+                        <>
+                          {/* Outer Apron (SVG rect so browsers NEVER strip it when printing!) */}
+                          <rect
+                            x={-5}
+                            y={-4}
+                            width={venue.width + 10}
+                            height={venue.height + 8}
+                            fill={theme.outsideBg}
+                          />
+
+                          {/* Alternating Mowed Field Turf Stripes */}
+                          {Array.from({ length: stripeCount }, (_, i) => (
+                            <rect
+                              key={`stripe-${i}`}
+                              x={i * stripeW}
+                              y={0}
+                              width={stripeW + 0.08}
+                              height={venue.height}
+                              fill={i % 2 === 0 ? theme.surface : theme.surfaceAlt}
+                            />
+                          ))}
+
+                          {/* Football Endzone Tint */}
+                          {venue.type === 'football' && (
+                            <>
+                              <rect x={0} y={0} width={10} height={venue.height} fill="rgba(0,0,0,0.18)" />
+                              <rect
+                                x={venue.width - 10}
+                                y={0}
+                                width={10}
+                                height={venue.height}
+                                fill="rgba(0,0,0,0.18)"
+                              />
+                            </>
+                          )}
+
+                          {/* Band Logo Watermark on 50-yd Center */}
+                          {bandLogoUrl && (
+                            <image
+                              href={bandLogoUrl}
+                              x={venue.width / 2 - 7}
+                              y={venue.height / 2 - 7}
+                              width={14}
+                              height={14}
+                              opacity={0.35}
+                              preserveAspectRatio="xMidYMid meet"
+                            />
+                          )}
+
+                          {/* Vertical Yard Lines (every 5 yds) */}
+                          {Array.from(
+                            { length: Math.floor(venue.width / 5) + 1 },
+                            (_, i) => i * 5
+                          ).map((xVal) => (
+                            <line
+                              key={`vx-${xVal}`}
+                              x1={xVal}
+                              y1={0}
+                              x2={xVal}
+                              y2={venue.height}
+                              stroke={
+                                xVal % 10 === 0
+                                  ? 'rgba(255,255,255,0.68)'
+                                  : 'rgba(250,204,21,0.38)'
+                              }
+                              strokeWidth={xVal % 10 === 0 ? 0.32 : 0.18}
+                              strokeDasharray={xVal % 10 === 0 ? undefined : '1,1'}
+                            />
+                          ))}
+
+                          {/* Horizontal Grid & Hashes */}
+                          <line
+                            x1={0}
+                            y1={venue.height * 0.35}
+                            x2={venue.width}
+                            y2={venue.height * 0.35}
+                            stroke="rgba(255,255,255,0.52)"
+                            strokeWidth={0.28}
+                            strokeDasharray="1.4,1.4"
+                          />
+                          <line
+                            x1={0}
+                            y1={venue.height * 0.65}
+                            x2={venue.width}
+                            y2={venue.height * 0.65}
+                            stroke="rgba(255,255,255,0.52)"
+                            strokeWidth={0.28}
+                            strokeDasharray="1.4,1.4"
+                          />
+
+                          {/* Center 50 Cross */}
+                          <line
+                            x1={venue.width / 2 - 1.5}
+                            y1={venue.height / 2}
+                            x2={venue.width / 2 + 1.5}
+                            y2={venue.height / 2}
+                            stroke="#ffffff"
+                            strokeWidth={0.35}
+                          />
+                          <line
+                            x1={venue.width / 2}
+                            y1={venue.height / 2 - 1.5}
+                            x2={venue.width / 2}
+                            y2={venue.height / 2 + 1.5}
+                            stroke="#ffffff"
+                            strokeWidth={0.35}
+                          />
+
+                          {/* Crisp Outer Sideline Border */}
+                          <rect
+                            x={0}
+                            y={0}
+                            width={venue.width}
+                            height={venue.height}
+                            fill="none"
+                            stroke="rgba(255,255,255,0.9)"
+                            strokeWidth={0.42}
+                          />
+
+                          {/* Front & Back Yard Numbers (10 20 30 40 50 40 30 20 10) */}
+                          {markers?.showNumbers !== false &&
+                            Array.from({ length: markerCount }, (_, idx) => {
+                              const i = idx + 1;
+                              const wx = startX + (playableW * i) / intervals;
+                              const val = Math.max(5, frontMax - Math.abs(i - centerIdx) * 10);
+                              const isCenter = i === centerIdx;
+                              return (
+                                <g key={`yn-${i}`}>
+                                  <text
+                                    x={wx}
+                                    y={venue.height - 2.2}
+                                    textAnchor="middle"
+                                    fontSize={2.6}
+                                    fontWeight={900}
+                                    fill={isCenter ? '#fb923c' : '#ffffff'}
+                                    fontFamily="ui-monospace, SFMono-Regular, monospace"
+                                  >
+                                    {val}
+                                  </text>
+                                  <text
+                                    x={wx}
+                                    y={3.4}
+                                    textAnchor="middle"
+                                    fontSize={2.4}
+                                    fontWeight={900}
+                                    fill={isCenter ? '#fb923c' : 'rgba(255,255,255,0.85)'}
+                                    fontFamily="ui-monospace, SFMono-Regular, monospace"
+                                  >
+                                    {val}
+                                  </text>
+                                </g>
+                              );
+                            })}
                         </>
                       )}
 
-                      {/* Band Logo Watermark on 50-yd Center */}
-                      {bandLogoUrl && (
-                        <image
-                          href={bandLogoUrl}
-                          x={venue.width / 2 - 7}
-                          y={venue.height / 2 - 7}
-                          width={14}
-                          height={14}
-                          opacity={0.35}
-                          preserveAspectRatio="xMidYMid meet"
-                        />
-                      )}
-
-                      {/* Vertical Yard Lines (every 5 yds) */}
-                      {Array.from(
-                        { length: Math.floor(venue.width / 5) + 1 },
-                        (_, i) => i * 5
-                      ).map((xVal) => (
-                        <line
-                          key={`vx-${xVal}`}
-                          x1={xVal}
-                          y1={0}
-                          x2={xVal}
-                          y2={venue.height}
-                          stroke={
-                            xVal % 10 === 0
-                              ? 'rgba(255,255,255,0.68)'
-                              : 'rgba(250,204,21,0.38)'
-                          }
-                          strokeWidth={xVal % 10 === 0 ? 0.32 : 0.18}
-                          strokeDasharray={xVal % 10 === 0 ? undefined : '1,1'}
-                        />
-                      ))}
-
-                      {/* Horizontal Grid & Hashes */}
-                      <line
-                        x1={0}
-                        y1={venue.height * 0.35}
-                        x2={venue.width}
-                        y2={venue.height * 0.35}
-                        stroke="rgba(255,255,255,0.52)"
-                        strokeWidth={0.28}
-                        strokeDasharray="1.4,1.4"
-                      />
-                      <line
-                        x1={0}
-                        y1={venue.height * 0.65}
-                        x2={venue.width}
-                        y2={venue.height * 0.65}
-                        stroke="rgba(255,255,255,0.52)"
-                        strokeWidth={0.28}
-                        strokeDasharray="1.4,1.4"
-                      />
-
-                      {/* Center 50 Cross */}
-                      <line
-                        x1={venue.width / 2 - 1.5}
-                        y1={venue.height / 2}
-                        x2={venue.width / 2 + 1.5}
-                        y2={venue.height / 2}
-                        stroke="#ffffff"
-                        strokeWidth={0.35}
-                      />
-                      <line
-                        x1={venue.width / 2}
-                        y1={venue.height / 2 - 1.5}
-                        x2={venue.width / 2}
-                        y2={venue.height / 2 + 1.5}
-                        stroke="#ffffff"
-                        strokeWidth={0.35}
-                      />
-
-                      {/* Crisp Outer Sideline Border */}
-                      <rect
-                        x={0}
-                        y={0}
-                        width={venue.width}
-                        height={venue.height}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.9)"
-                        strokeWidth={0.42}
-                      />
-
-                      {/* Front & Back Yard Numbers (10 20 30 40 50 40 30 20 10) */}
-                      {markers?.showNumbers !== false &&
-                        Array.from({ length: markerCount }, (_, idx) => {
-                          const i = idx + 1;
-                          const wx = startX + (playableW * i) / intervals;
-                          const val = Math.max(5, frontMax - Math.abs(i - centerIdx) * 10);
-                          const isCenter = i === centerIdx;
-                          return (
-                            <g key={`yn-${i}`}>
-                              <text
-                                x={wx}
-                                y={venue.height - 2.2}
-                                textAnchor="middle"
-                                fontSize={2.6}
-                                fontWeight={900}
-                                fill={isCenter ? '#fb923c' : '#ffffff'}
-                                fontFamily="ui-monospace, SFMono-Regular, monospace"
-                              >
-                                {val}
-                              </text>
-                              <text
-                                x={wx}
-                                y={3.4}
-                                textAnchor="middle"
-                                fontSize={2.4}
-                                fontWeight={900}
-                                fill={isCenter ? '#fb923c' : 'rgba(255,255,255,0.85)'}
-                                fontFamily="ui-monospace, SFMono-Regular, monospace"
-                              >
-                                {val}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                      {/* Mid-Yard Markers (15, 25, 35, 45) */}
-                      {markers?.showMidMarkers &&
+                      {/* Mid-Yard Markers (15, 25, 35, 45) — Showdown only */}
+                      {drillMode !== 'parade' && markers?.showMidMarkers &&
                         Array.from({ length: markerCount - 1 }, (_, idx) => {
                           const i = idx + 1;
                           const wx1 = startX + (playableW * i) / intervals;
@@ -693,7 +759,11 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                           <th className="py-1.5 pr-2">Code</th>
                           <th className="py-1.5 pr-2">Student</th>
                           <th className="py-1.5 pr-2">Instrument</th>
-                          <th className="py-1.5 pr-2">Field Coordinate (8-to-5 Steps)</th>
+                          <th className="py-1.5 pr-2">
+                            {drillMode === 'parade'
+                              ? 'Parade Spot (Rank · File · Guide)'
+                              : 'Field Coordinate (8-to-5 Steps)'}
+                          </th>
                           <th className="py-1.5 pr-2">Stride</th>
                           <th className="py-1.5">Action / Notes</th>
                         </tr>
@@ -704,6 +774,10 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                           if (!meta) return null;
                           const inst = instMap.get(meta.instrumentId);
                           const coord = formatMarchingCoordinate(sp.x, sp.y, venue);
+                          const paradeSpot =
+                            drillMode === 'parade'
+                              ? getPerformerParadeRankFile(meta.id, performers, instMap, paradeConfig)
+                              : null;
                           const stride = prevMap
                             ? computePerformerStride(
                                 {
@@ -745,7 +819,11 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                               >
                                 {inst?.name ?? meta.instrumentId}
                               </td>
-                              <td className="py-1.5 pr-2 font-semibold">{coord.shortSummary}</td>
+                              <td className="py-1.5 pr-2 font-semibold">
+                                {paradeSpot
+                                  ? `Rank ${paradeSpot.rank}/${paradeSpot.totalRanks} · File ${paradeSpot.file}/${paradeSpot.filesWide} · Guide: ${paradeSpot.guideCode ?? 'FRONT'}`
+                                  : coord.shortSummary}
+                              </td>
                               <td className="py-1.5 pr-2 font-mono-meta text-[11px]">
                                 {sIdx === 0 ? 'Opening' : stride?.label ?? 'Hold'}
                               </td>
@@ -856,7 +934,9 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                             >
                               <th className="py-1 pr-1.5">Set</th>
                               <th className="py-1 pr-1.5">Cts</th>
-                              <th className="py-1 pr-1.5">Your Spot (8-to-5)</th>
+                              <th className="py-1 pr-1.5">
+                                {drillMode === 'parade' ? 'Parade Rank & Guide' : 'Your Spot (8-to-5)'}
+                              </th>
                               <th className="py-1">Cue</th>
                             </tr>
                           </thead>
@@ -865,6 +945,10 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                               const snap = s.performers.find((sp) => sp.id === student.id);
                               if (!snap) return null;
                               const coord = formatMarchingCoordinate(snap.x, snap.y, venue);
+                              const pf =
+                                drillMode === 'parade'
+                                  ? getPerformerParadeRankFile(student.id, performers, instMap, paradeConfig)
+                                  : null;
                               return (
                                 <tr
                                   key={s.id}
@@ -878,7 +962,9 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                                     {idx === 0 ? 'Hold' : s.counts}
                                   </td>
                                   <td className="py-1 pr-1.5 font-semibold leading-tight">
-                                    {coord.shortSummary}
+                                    {pf
+                                      ? `R${pf.rank} · F${pf.file} (Guide: ${pf.guideCode ?? 'LEAD'})`
+                                      : coord.shortSummary}
                                   </td>
                                   <td className="py-1 font-mono-meta text-[9px] truncate max-w-[70px]">
                                     {snap.action || '—'}

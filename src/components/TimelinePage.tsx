@@ -56,6 +56,8 @@ import {
   type ViewportTransform,
 } from '../utils/stadiumRenderer';
 import { interpolatePerformersAcrossShow } from '../utils/transitions';
+import { applyParadeSaluteZone, computeLiveParadeTraversal } from '../utils/paradeFormations';
+import { paradeCadence } from '../utils/paradeCadence';
 
 const DirectorPacketModal = lazy(() =>
   import('./DirectorPacketModal').then((m) => ({ default: m.DirectorPacketModal }))
@@ -99,6 +101,8 @@ interface TimelineSegment {
 export const TimelinePage: React.FC = () => {
   const {
     showName,
+    drillMode,
+    paradeConfig,
     bandLogoUrl,
     flagImageUrl,
     backdropImageUrl,
@@ -143,8 +147,21 @@ export const TimelinePage: React.FC = () => {
 
   // Metronome, Custom Metronome BPM, Voice Caller, Tap-Tempo, Split-Screen & Production Sheet
   const [metronomeOn, setMetronomeOn] = useState(false);
-  const [metronomeBpm, setMetronomeBpm] = useState<number>(120);
+  const activeDrillBpm =
+    drillMode === 'parade'
+      ? (paradeConfig.cadenceBpm || sets[0]?.bpm || 120)
+      : (sets[0]?.bpm || 120);
+  const [customMetronomeBpm, setCustomMetronomeBpm] = useState<number | null>(null);
+  const metronomeBpm = customMetronomeBpm ?? activeDrillBpm;
+  const setMetronomeBpm = (bpm: number) => setCustomMetronomeBpm(bpm);
   const [voiceCallerOn, setVoiceCallerOn] = useState(false);
+  const [paradeCadenceOn, setParadeCadenceOn] = useState(false);
+  const [whistleOn, setWhistleOn] = useState(true);
+  const [countOffOn, setCountOffOn] = useState(false);
+  const [countOffBeat, setCountOffBeat] = useState<number | null>(null);
+  const countOffTimerRef = useRef<number | null>(null);
+  const [videoAspect, setVideoAspect] = useState<'16:9' | '9:16'>('16:9');
+  const reelsCropRafRef = useRef<number>(0);
   const [splitScreen, setSplitScreen] = useState(false);
   const [realView3D, setRealView3D] = useState(true);
   const [directorCamOn, setDirectorCamOn] = useState(false);
@@ -190,6 +207,16 @@ export const TimelinePage: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+
+  // Sync built-in Drumline Street Cadence in 03 Street Sim when toggled ON!
+  useEffect(() => {
+    if (drillMode === 'parade' && paradeCadenceOn) {
+      paradeCadence.start(metronomeBpm || 120);
+    } else {
+      paradeCadence.stop();
+    }
+    return () => paradeCadence.stop();
+  }, [drillMode, paradeCadenceOn, metronomeBpm]);
 
   // Avatar cache
   const avatarCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -436,7 +463,28 @@ export const TimelinePage: React.FC = () => {
       const activeBpm = activeSeg ? sets[activeSeg.setIndex]?.bpm || 120 : 120;
       const isBandMoving =
         isPlaying &&
-        Boolean(activeSeg && activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0);
+        (drillMode === 'parade' ||
+          Boolean(activeSeg && activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0));
+
+      // In Street Parade Oval mode (City Oval / Sports Oval), smoothly march the corps around the oval loop during 03 Street Sim!
+      const isParadeOval =
+        drillMode === 'parade' &&
+        (paradeConfig.routeStyle === 'oval' || paradeConfig.routeStyle === 'city-oval');
+      const rawSimPerformers =
+        isParadeOval && tSec > 0.05
+          ? computeLiveParadeTraversal(
+              framePerformers,
+              instMap,
+              venue,
+              paradeConfig,
+              'forward-march',
+              tSec * (Math.max(60, paradeConfig.cadenceBpm || activeBpm) / 60) * 0.625
+            )
+          : framePerformers;
+      const simPerformers =
+        drillMode === 'parade'
+          ? applyParadeSaluteZone(rawSimPerformers, instMap, venue, paradeConfig).performers
+          : rawSimPerformers;
       const effectiveCameraAngle: CameraAngleId =
         directorCamOn && activeSeg && sets[activeSeg.setIndex]?.cameraAngle
           ? sets[activeSeg.setIndex].cameraAngle!
@@ -454,7 +502,7 @@ export const TimelinePage: React.FC = () => {
             hw,
             size.height,
             effectiveCameraAngle,
-            framePerformers,
+            simPerformers,
             instMap,
             venue,
             fieldTheme,
@@ -469,7 +517,15 @@ export const TimelinePage: React.FC = () => {
             frameProps,
             bandLogoUrl,
             flagImageUrl,
-            backdropImageUrl
+            backdropImageUrl,
+            drillMode === 'parade'
+              ? {
+                  judgesStand: paradeConfig.judgesStand ?? 'none',
+                  showCrosswalk: Boolean(paradeConfig.showCrosswalk),
+                  showPinchPoint: Boolean(paradeConfig.showPinchPoint),
+                  leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                }
+              : undefined
           );
           ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
           ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
@@ -511,7 +567,7 @@ export const TimelinePage: React.FC = () => {
           size.width,
           size.height,
           effectiveCameraAngle,
-          framePerformers,
+          simPerformers,
           instMap,
           venue,
           fieldTheme,
@@ -526,7 +582,15 @@ export const TimelinePage: React.FC = () => {
           frameProps,
           bandLogoUrl,
           flagImageUrl,
-          backdropImageUrl
+          backdropImageUrl,
+          drillMode === 'parade'
+            ? {
+                judgesStand: paradeConfig.judgesStand ?? 'none',
+                showCrosswalk: Boolean(paradeConfig.showCrosswalk),
+                showPinchPoint: Boolean(paradeConfig.showPinchPoint),
+                leadVehicle: paradeConfig.leadVehicle ?? 'none',
+              }
+            : undefined
         );
       } else {
         renderSceneInRect(0, 0, size.width, size.height, {
@@ -588,6 +652,8 @@ export const TimelinePage: React.FC = () => {
       performers.length,
       uniformColors,
       sets,
+      drillMode,
+      paradeConfig,
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
@@ -669,9 +735,10 @@ export const TimelinePage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, speed, loop, totalDuration, metronomeOn, metronomeBpm, voiceCallerOn, isRecording]);
 
-  // Video Recording (.webm) via MediaRecorder API — WITH Uploaded Music & Metronome Audio Mix!
+  // Video Recording (.webm) via MediaRecorder API — Supports 16:9 Widescreen AND 9:16 TikTok/Reels Vertical Crop!
   const handleToggleRecord = () => {
     if (isRecording) {
+      if (reelsCropRafRef.current) cancelAnimationFrame(reelsCropRafRef.current);
       recorderRef.current?.stop();
       setIsRecording(false);
       setIsPlaying(false);
@@ -680,7 +747,29 @@ export const TimelinePage: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') return;
 
-    const videoStream = canvas.captureStream(30);
+    let captureCanvas: HTMLCanvasElement = canvas;
+    if (videoAspect === '9:16') {
+      // Create a crisp 720x1280 vertical Reels/TikTok crop stream from the live 3D canvas!
+      const reelsCanvas = document.createElement('canvas');
+      reelsCanvas.width = 720;
+      reelsCanvas.height = 1280;
+      const rctx = reelsCanvas.getContext('2d');
+      const pumpFrame = () => {
+        if (rctx && canvas.width > 0 && canvas.height > 0) {
+          const srcH = canvas.height;
+          const srcW = Math.min(canvas.width, Math.round(srcH * (9 / 16)));
+          const sx = Math.max(0, Math.round((canvas.width - srcW) / 2));
+          rctx.fillStyle = '#09090b';
+          rctx.fillRect(0, 0, 720, 1280);
+          rctx.drawImage(canvas, sx, 0, srcW, srcH, 0, 0, 720, 1280);
+        }
+        reelsCropRafRef.current = requestAnimationFrame(pumpFrame);
+      };
+      reelsCropRafRef.current = requestAnimationFrame(pumpFrame);
+      captureCanvas = reelsCanvas;
+    }
+
+    const videoStream = captureCanvas.captureStream(30);
     const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
 
     // Mix uploaded MP3/WAV song & built-in BPM Metronome directly into the exported .webm!
@@ -727,12 +816,14 @@ export const TimelinePage: React.FC = () => {
       if (e.data.size > 0) recordedChunksRef.current.push(e.data);
     };
     recorder.onstop = () => {
+      if (reelsCropRafRef.current) cancelAnimationFrame(reelsCropRafRef.current);
       recordDestRef.current = null;
       const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${showName.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'martsa-show'}.webm`;
+      const suffix = videoAspect === '9:16' ? '-reels-9x16' : '';
+      a.download = `${showName.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'martsa-show'}${suffix}.webm`;
       a.click();
       URL.revokeObjectURL(url);
       setIsRecording(false);
@@ -1144,6 +1235,39 @@ export const TimelinePage: React.FC = () => {
                 <Mic className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">{voiceCallerOn ? 'Voice ON' : 'Voice'}</span>
               </button>
+
+              {drillMode === 'parade' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setParadeCadenceOn((v) => !v)}
+                    title="Play/Stop built-in Street Drumline Cadence (Snare + Bombo + Cymbal) synced to Parade BPM"
+                    className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: paradeCadenceOn ? '#E5482B' : 'transparent',
+                      color: paradeCadenceOn ? '#ffffff' : 'var(--text-primary)',
+                    }}
+                  >
+                    {paradeCadenceOn ? '■ Cadence' : '♪ Cadence'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !whistleOn;
+                      setWhistleOn(next);
+                      if (next) paradeCadence.playWhistle('attention');
+                    }}
+                    title="Drum Major Whistle Cues: blow authentic pealess whistle signals (click to test!)"
+                    className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: whistleOn ? 'rgba(245, 158, 11, 0.2)' : 'transparent',
+                      color: whistleOn ? '#d97706' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {whistleOn ? 'Whistle ON' : 'Whistle'}
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Group 3: Unified Export & Docs Menu + Record Video (strictly on 1 line!) */}
@@ -1220,6 +1344,22 @@ export const TimelinePage: React.FC = () => {
               )}
               </div>
 
+              {/* 16:9 Widescreen vs 9:16 TikTok/Reels Vertical Export Toggle */}
+              <button
+                type="button"
+                onClick={() => setVideoAspect((v) => (v === '16:9' ? '9:16' : '16:9'))}
+                disabled={isRecording}
+                title="Switch Record Video format between 16:9 Widescreen and 9:16 Vertical TikTok/Reels!"
+                className="px-2 py-1 rounded-full border text-[10px] font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                style={{
+                  backgroundColor: videoAspect === '9:16' ? '#ec4899' : 'var(--bg-card)',
+                  color: videoAspect === '9:16' ? '#ffffff' : 'var(--text-primary)',
+                  borderColor: videoAspect === '9:16' ? '#be185d' : 'var(--border-color)',
+                }}
+              >
+                {videoAspect === '9:16' ? '9:16 Reels' : '16:9'}
+              </button>
+
               {/* Record .webm Video */}
               <button
                 onClick={handleToggleRecord}
@@ -1239,6 +1379,30 @@ export const TimelinePage: React.FC = () => {
 
         {/* Live 2.5D / 3D Real View Stadium Canvas (Drag anywhere in 3D Real View for full 360° Orbit + Vertical Tilt!) */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
+          {videoAspect === '9:16' && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+              <div
+                className="h-full border-x-2 border-dashed border-pink-500/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] flex items-start justify-center pt-2"
+                style={{ aspectRatio: '9 / 16' }}
+              >
+                <span className="px-2 py-0.5 rounded-full bg-pink-600/90 text-white font-mono-meta text-[9px] font-extrabold uppercase tracking-wider">
+                  9:16 REELS / TIKTOK CROP
+                </span>
+              </div>
+            </div>
+          )}
+          {countOffBeat !== null && (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/35">
+              <div className="px-8 py-4 rounded-2xl border-2 border-amber-400 bg-zinc-950/90 text-center shadow-2xl">
+                <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
+                  COUNT-OFF · {metronomeBpm} BPM
+                </div>
+                <div className="font-display text-6xl font-black text-white tabular-nums leading-none mt-1">
+                  {countOffBeat}
+                </div>
+              </div>
+            </div>
+          )}
           <canvas
             ref={canvasRef}
             onPointerDown={(e) => {
@@ -1314,8 +1478,41 @@ export const TimelinePage: React.FC = () => {
             </button>
             <button
               onClick={() => {
+                if (countOffTimerRef.current !== null) {
+                  window.clearInterval(countOffTimerRef.current);
+                  countOffTimerRef.current = null;
+                  setCountOffBeat(null);
+                  return;
+                }
+                if (isPlaying) {
+                  setIsPlaying(false);
+                  if (drillMode === 'parade' && whistleOn) paradeCadence.playWhistle('halt');
+                  return;
+                }
                 if (currentTime >= totalDuration) setCurrentTime(0);
-                setIsPlaying((p) => !p);
+                if (!countOffOn) {
+                  if (drillMode === 'parade' && whistleOn) paradeCadence.playWhistle('forward-march');
+                  setIsPlaying(true);
+                  return;
+                }
+                const beatMs = Math.round(60000 / Math.max(60, Math.min(200, metronomeBpm || 120)));
+                let b = 1;
+                setCountOffBeat(1);
+                paradeCadence.playCountOffBeat(1, drillMode === 'parade');
+                countOffTimerRef.current = window.setInterval(() => {
+                  b += 1;
+                  if (b <= 4) {
+                    setCountOffBeat(b);
+                    paradeCadence.playCountOffBeat(b as 1 | 2 | 3 | 4, drillMode === 'parade');
+                  } else {
+                    if (countOffTimerRef.current !== null) {
+                      window.clearInterval(countOffTimerRef.current);
+                      countOffTimerRef.current = null;
+                    }
+                    setCountOffBeat(null);
+                    setIsPlaying(true);
+                  }
+                }, beatMs);
               }}
               className="btn-tactile px-4 py-2 rounded-full border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
               style={{
@@ -1325,7 +1522,20 @@ export const TimelinePage: React.FC = () => {
               }}
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-              <span>{isPlaying ? 'Pause' : 'Play Show'}</span>
+              <span>{countOffBeat !== null ? `Count ${countOffBeat}...` : isPlaying ? 'Pause' : 'Play Show'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCountOffOn((v) => !v)}
+              title="4-Count Rehearsal Count-Off (1 - 2 - 3 - 4!): plays 4 drumstick/whistle beats before playback starts"
+              className="px-2.5 py-1.5 rounded-full border text-[10.5px] font-extrabold cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: countOffOn ? '#f59e0b' : 'var(--bg-card)',
+                color: countOffOn ? '#09090b' : 'var(--text-secondary)',
+                borderColor: countOffOn ? '#d97706' : 'var(--border-color)',
+              }}
+            >
+              {countOffOn ? '1-2-3-4 ON' : '1-2-3-4'}
             </button>
             <button
               onClick={() => setLoop((l) => !l)}
