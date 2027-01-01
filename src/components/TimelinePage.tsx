@@ -26,7 +26,9 @@ import {
   Orbit,
   ZoomIn,
   ZoomOut,
+  UserCheck,
 } from 'lucide-react';
+import { AttendanceDrawer } from './AttendanceDrawer';
 import { JiggyCamera3DIcon, JiggyExportIcon, JiggyTempoIcon } from './JiggyIcons';
 import { drawTimeline3DRealView } from '../utils/firstPerson3D';
 import {
@@ -123,6 +125,7 @@ export const TimelinePage: React.FC = () => {
   const [showSectionLanes, setShowSectionLanes] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [showDirectorPacket, setShowDirectorPacket] = useState(false);
+  const [showAttendance, setShowAttendance] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showMusicModal, setShowMusicModal] = useState(false);
 
@@ -880,10 +883,10 @@ export const TimelinePage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center justify-between gap-1.5 flex-nowrap">
             {/* Group 1: Camera & View */}
             <div
-              className="flex items-center gap-1 p-0.5 rounded-full border"
+              className="flex items-center gap-0.5 p-0.5 rounded-full border shrink-0"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               <label
@@ -1079,9 +1082,31 @@ export const TimelinePage: React.FC = () => {
 
             {/* Group 2: Audio & Tempo */}
             <div
-              className="flex items-center gap-1 p-0.5 rounded-full border"
+              className="flex items-center gap-0.5 p-0.5 rounded-full border shrink-0"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
+              <button
+                onClick={() => setShowAttendance(true)}
+                title="Rehearsal Attendance: toggle absent students into glowing ABSENT HOLE markers during playback"
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: performers.some((p) => p.isAbsent)
+                    ? 'rgba(245,158,11,0.18)'
+                    : 'transparent',
+                  color: performers.some((p) => p.isAbsent)
+                    ? '#d97706'
+                    : 'var(--text-secondary)',
+                }}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">
+                  Attendance
+                  {performers.filter((p) => p.isAbsent).length > 0
+                    ? ` (${performers.filter((p) => p.isAbsent).length})`
+                    : ''}
+                </span>
+              </button>
+
               <button
                 onClick={() => setShowMusicModal(true)}
                 className="px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-80"
@@ -1121,21 +1146,22 @@ export const TimelinePage: React.FC = () => {
               </button>
             </div>
 
-            {/* Group 3: Unified Export & Docs Menu + Record Video */}
-            <div className="relative">
-              <button
-                onClick={() => setShowExportMenu((v) => !v)}
-                className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <JiggyExportIcon size={14} />
-                <span>Export &amp; Sheets</span>
-                <ChevronDown className="w-3 h-3 opacity-70" />
-              </button>
+            {/* Group 3: Unified Export & Docs Menu + Record Video (strictly on 1 line!) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="relative">
+                <button
+                  onClick={() => setShowExportMenu((v) => !v)}
+                  className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85 whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <JiggyExportIcon size={13} />
+                  <span>Export</span>
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
 
               {showExportMenu && (
                 <>
@@ -1192,21 +1218,22 @@ export const TimelinePage: React.FC = () => {
                   </div>
                 </>
               )}
-            </div>
+              </div>
 
-            {/* Record .webm Video */}
-            <button
-              onClick={handleToggleRecord}
-              className="btn-tactile px-3 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
-              style={{
-                backgroundColor: isRecording ? '#ef4444' : 'var(--accent-color)',
-                color: '#ffffff',
-                borderColor: 'var(--border-strong)',
-              }}
-            >
-              {isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3.5 h-3.5" />}
-              <span>{isRecording ? 'Stop & Save' : 'Record Video'}</span>
-            </button>
+              {/* Record .webm Video */}
+              <button
+                onClick={handleToggleRecord}
+                className="btn-tactile px-2.5 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor: isRecording ? '#ef4444' : 'var(--accent-color)',
+                  color: '#ffffff',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                {isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3 h-3" />}
+                <span>{isRecording ? 'Stop & Save' : 'Record'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1972,6 +1999,9 @@ export const TimelinePage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Rehearsal Attendance & Absent Hole Drawer */}
+      <AttendanceDrawer open={showAttendance} onClose={() => setShowAttendance(false)} />
     </div>
   );
 };

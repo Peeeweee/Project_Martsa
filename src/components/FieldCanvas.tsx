@@ -20,7 +20,10 @@ import {
   Redo2,
   Ghost,
   Orbit,
+  FlipHorizontal2,
+  UserCheck,
 } from 'lucide-react';
+import { AttendanceDrawer } from './AttendanceDrawer';
 import { useBandStore } from '../store/useBandStore';
 import { martsaGuard } from '../utils/martsaGuard';
 import { analyzeSoundBalance } from '../utils/acousticStaging';
@@ -256,6 +259,8 @@ export const FieldCanvas: React.FC = () => {
   const [showHealthModal, setShowHealthModal] = useState(false);
   const [showStepHeatmap, setShowStepHeatmap] = useState(false);
   const [showSoundCheck, setShowSoundCheck] = useState(false);
+  const [symmetryMirror, setSymmetryMirror] = useState(false);
+  const [showAttendance, setShowAttendance] = useState(false);
   const [soloSectionMode, setSoloSectionMode] = useState(false);
   const [stage3DMode, setStage3DMode] = useState(true);
   const [stageLightingMood, setStageLightingMood] = useState<LightingMood>('golden');
@@ -331,6 +336,7 @@ export const FieldCanvas: React.FC = () => {
     origOrbitYaw?: number;
     origOrbitTilt?: number;
     origPositions: Array<{ id: string; x: number; y: number }>;
+    mirrorPairs?: Array<{ sourceId: string; mirrorId: string }>;
     waypointAutoChecked?: boolean;
     transformCenterX?: number;
     transformCenterY?: number;
@@ -823,6 +829,69 @@ export const FieldCanvas: React.FC = () => {
         }
       }
 
+      // 5a-2. Live Symmetry Mirror Axis Line (50-yard center line when Mirror L↔R is ON!)
+      if (symmetryMirror) {
+        const topPt = projectPoint(venue.width / 2, 0, vp);
+        const botPt = projectPoint(venue.width / 2, venue.height, vp);
+        ctx.save();
+        ctx.strokeStyle = '#06b6d4';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(topPt.sx, topPt.sy);
+        ctx.lineTo(botPt.sx, botPt.sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const midY = (topPt.sy + botPt.sy) / 2;
+        const badge = 'MIRROR L ↔ R';
+        ctx.font = '800 9.5px "JetBrains Mono", ui-monospace, monospace';
+        const bw = ctx.measureText(badge).width + 12;
+        ctx.fillStyle = 'rgba(8, 51, 68, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect(topPt.sx - bw / 2, midY - 9, bw, 18, 5);
+        ctx.fill();
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#67e8f9';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge, topPt.sx, midY + 0.5);
+        ctx.restore();
+      }
+
+      // 5a-2b. Glowing Dashed "ABSENT HOLE" Overlays so neighboring marchers keep the gap open!
+      const absentPlayers = framePerformers.filter((p) => p.isAbsent);
+      if (absentPlayers.length > 0) {
+        ctx.save();
+        for (const ap of absentPlayers) {
+          const pt = projectPoint(ap.x, ap.y, vp);
+          const r = Math.max(11, Math.min(20, 14 * (pt.scale || 1)));
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+          ctx.fill();
+
+          const tag = `HOLE · ${ap.code}`;
+          ctx.font = '800 9px "JetBrains Mono", ui-monospace, monospace';
+          const tw = ctx.measureText(tag).width + 10;
+          ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
+          ctx.beginPath();
+          ctx.roundRect(pt.sx - tw / 2, pt.sy - r - 18, tw, 15, 4);
+          ctx.fill();
+          ctx.fillStyle = '#fef3c7';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, pt.sx, pt.sy - r - 10);
+        }
+        ctx.restore();
+      }
+
       // 5a-3. Optional Live "Sound Check" Acoustic Section Cluster Overlay
       if (showSoundCheck && framePerformers.length > 0) {
         const report = analyzeSoundBalance(framePerformers, instMap, venue);
@@ -1177,6 +1246,7 @@ export const FieldCanvas: React.FC = () => {
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
+      symmetryMirror,
     ]
   );
 
@@ -1503,6 +1573,38 @@ export const FieldCanvas: React.FC = () => {
       const movablePositions = performers
         .filter((p) => selectedSet.has(p.id))
         .map((p) => ({ id: p.id, x: p.x, y: p.y }));
+
+      // If Live Symmetry Mirror (L <-> R) is ON, pair each dragged player with their closest mirror partner across the 50!
+      const mirrorPairs: Array<{ sourceId: string; mirrorId: string }> = [];
+      if (symmetryMirror) {
+        const usedMirrorIds = new Set(movablePositions.map((m) => m.id));
+        const halfW = venue.width / 2;
+        for (const orig of movablePositions) {
+          // Skip players sitting directly on the 50-yard center line
+          if (Math.abs(orig.x - halfW) < 0.75) continue;
+          const srcPerf = performers.find((p) => p.id === orig.id);
+          const targetX = venue.width - orig.x;
+          const targetY = orig.y;
+          let bestId: string | null = null;
+          let bestScore = Infinity;
+          for (const cand of performers) {
+            if (usedMirrorIds.has(cand.id) || cand.isStationary) continue;
+            const d = Math.hypot(cand.x - targetX, cand.y - targetY);
+            if (d > 22) continue;
+            const sameInstBonus = srcPerf && cand.instrumentId === srcPerf.instrumentId ? 0 : 4;
+            const score = d + sameInstBonus;
+            if (score < bestScore) {
+              bestScore = score;
+              bestId = cand.id;
+            }
+          }
+          if (bestId) {
+            usedMirrorIds.add(bestId);
+            mirrorPairs.push({ sourceId: orig.id, mirrorId: bestId });
+          }
+        }
+      }
+
       dragRef.current = {
         mode: 'performers',
         startScreenX: sx,
@@ -1512,6 +1614,7 @@ export const FieldCanvas: React.FC = () => {
         origPanX: camera.panX,
         origPanY: camera.panY,
         origPositions: movablePositions,
+        mirrorPairs,
         waypointAutoChecked: false,
       };
       return;
@@ -1786,13 +1889,24 @@ export const FieldCanvas: React.FC = () => {
           useBandStore.getState().setPerformersMoveStyle(draggedIds, desiredStyle);
         }
       }
-      movePerformers(
-        drag.origPositions.map((orig) => ({
-          id: orig.id,
-          x: snapToLineX(orig.x + dx),
-          y: snapToLineY(orig.y + dy),
-        }))
-      );
+      const baseMoves = drag.origPositions.map((orig) => ({
+        id: orig.id,
+        x: snapToLineX(orig.x + dx),
+        y: snapToLineY(orig.y + dy),
+      }));
+      if (symmetryMirror && drag.mirrorPairs && drag.mirrorPairs.length > 0) {
+        const movedById = new Map(baseMoves.map((m) => [m.id, m]));
+        for (const pair of drag.mirrorPairs) {
+          const src = movedById.get(pair.sourceId);
+          if (!src) continue;
+          baseMoves.push({
+            id: pair.mirrorId,
+            x: snapToLineX(venue.width - src.x),
+            y: src.y,
+          });
+        }
+      }
+      movePerformers(baseMoves);
       return;
     }
 
@@ -2935,6 +3049,19 @@ export const FieldCanvas: React.FC = () => {
             </button>
 
             <button
+              onClick={() => setSymmetryMirror((v) => !v)}
+              title="Live Symmetry Mirror (Left ↔ Right): dragging any player on the left automatically mirrors their matching partner on the right side of the 50-yard line!"
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: symmetryMirror ? '#0891b2' : 'transparent',
+                color: symmetryMirror ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <FlipHorizontal2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Mirror</span>
+            </button>
+
+            <button
               onClick={() => setShowSoundCheck((v) => !v)}
               title="Sound Check: shows acoustic cluster rings around each instrument family + live band sound tips!"
               className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
@@ -2945,6 +3072,25 @@ export const FieldCanvas: React.FC = () => {
             >
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showSoundCheck ? '#ffffff' : '#10b981' }} />
               <span className="hidden sm:inline">Sound</span>
+            </button>
+
+            <button
+              onClick={() => setShowAttendance(true)}
+              title="Rehearsal Attendance: mark absent students in 1 tap so their spot glows as an ABSENT HOLE on the field"
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  performers.some((p) => p.isAbsent) ? 'rgba(245,158,11,0.18)' : 'transparent',
+                color: performers.some((p) => p.isAbsent) ? '#d97706' : 'var(--text-secondary)',
+              }}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                Attendance
+                {performers.filter((p) => p.isAbsent).length > 0
+                  ? ` (${performers.filter((p) => p.isAbsent).length})`
+                  : ''}
+              </span>
             </button>
 
             <button
@@ -3288,6 +3434,9 @@ export const FieldCanvas: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Rehearsal Attendance & Absent Hole Slide-Over Drawer */}
+      <AttendanceDrawer open={showAttendance} onClose={() => setShowAttendance(false)} />
 
       {/* Right-Click Performer Context Menu */}
       {contextMenu && (
