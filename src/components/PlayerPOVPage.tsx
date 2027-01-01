@@ -52,6 +52,7 @@ import { interpolatePerformersBetweenSets } from '../utils/transitions';
 import { formatMarchingCoordinate } from '../utils/coordinates';
 import { getPerformerParadeRankFile } from '../utils/paradeFormations';
 import { paradeCadence } from '../utils/paradeCadence';
+import { syncStudentRehearsalCheckIn } from '../utils/rehearsalSync';
 import { drawFirstPerson3DPOV, drawStage3DInteractive } from '../utils/firstPerson3D';
 import type { LightingMood } from '../three/BandScene3D';
 import {
@@ -80,6 +81,7 @@ function directionLabel(dx: number, dy: number): string {
 export const PlayerPOVPage: React.FC = () => {
   const {
     showName,
+    activeDrillId,
     drillMode,
     paradeConfig,
     togglePerformersAbsent,
@@ -430,6 +432,17 @@ export const PlayerPOVPage: React.FC = () => {
       } catch {
         // ignore quota
       }
+      const masteredSetIds = sets
+        .filter((s) => Boolean(next[`${showName}::${myPerformer.code}::${s.id}`]))
+        .map((s) => s.id);
+      const isPresent = Boolean(checkedInMap[`${showName}::${myPerformer.code}`]) || !myPerformer.isAbsent;
+      void syncStudentRehearsalCheckIn({
+        showName,
+        activeDrillId,
+        performerCode: myPerformer.code,
+        isPresent,
+        masteredSetIds,
+      });
       return next;
     });
   };
@@ -1996,6 +2009,16 @@ export const PlayerPOVPage: React.FC = () => {
                           if (next[key] && myPerformer.isAbsent) {
                             togglePerformersAbsent([myPerformer.id]);
                           }
+                          const masteredSetIds = sets
+                            .filter((s) => Boolean(learnedMap[`${showName}::${myPerformer.code}::${s.id}`]))
+                            .map((s) => s.id);
+                          void syncStudentRehearsalCheckIn({
+                            showName,
+                            activeDrillId,
+                            performerCode: myPerformer.code,
+                            isPresent: Boolean(next[key]),
+                            masteredSetIds,
+                          });
                         }}
                         title="Tap to check in as present for today's rehearsal (updates Director Attendance Readiness!)"
                         className="px-2 py-1 rounded-full text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition-all active:scale-95"
@@ -2275,7 +2298,7 @@ export const PlayerPOVPage: React.FC = () => {
                             : 'Comfortable standard march'}
                         </span>
                         <span className="font-mono-meta text-[10px] opacity-80 shrink-0">
-                          {ratio}-to-5
+                          {ratio > 16 ? 'Slow Glide' : `${ratio}-to-5`}
                         </span>
                       </div>
                     );

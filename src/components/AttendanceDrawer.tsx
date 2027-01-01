@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Search, UserCheck, UserX, RotateCcw } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { martsaGuard } from '../utils/martsaGuard';
+import {
+  subscribeLiveRehearsalReadiness,
+  type LiveRehearsalState,
+} from '../utils/rehearsalSync';
 
 interface Props {
   open: boolean;
@@ -14,32 +18,36 @@ interface Props {
  * ABSENT HOLE marker on the 3D field so nearby marchers keep the gap open!
  */
 export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
-  const { performers, instruments, sets, showName, togglePerformersAbsent } = useBandStore();
+  const { performers, instruments, sets, showName, activeDrillId, togglePerformersAbsent } =
+    useBandStore();
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'absent'>('all');
+  const [liveSync, setLiveSync] = useState<LiveRehearsalState>({
+    presentByCode: {},
+    masteredByKey: {},
+    cloudConnected: false,
+    lastSyncAt: 0,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribeLiveRehearsalReadiness(showName, activeDrillId, setLiveSync);
+  }, [open, showName, activeDrillId]);
 
   const instMap = useMemo(
     () => new Map(instruments.map((i) => [i.id, i])),
     [instruments]
   );
 
-  // Live Rehearsal Readiness % Dashboard (reads Student "Mark Practiced" & "I'm Here Today" check-ins!)
+  // Live Rehearsal Readiness % Dashboard (merges local + BroadcastChannel + Supabase Cloud QR check-ins!)
   const readiness = useMemo(() => {
-    let learnedMap: Record<string, boolean> = {};
-    let checkInMap: Record<string, boolean> = {};
-    try {
-      learnedMap = JSON.parse(localStorage.getItem('martsa-student-learned') || '{}');
-      checkInMap = JSON.parse(localStorage.getItem('martsa-student-checked-in') || '{}');
-    } catch {
-      // ignore
-    }
     const totalSlots = Math.max(1, performers.length * Math.max(1, sets.length));
     let totalLearned = 0;
     let checkedInCount = 0;
     const bySec: Record<string, { label: string; color: string; learned: number; total: number }> = {};
 
     for (const p of performers) {
-      if (checkInMap[`${showName}::${p.code}`] && !p.isAbsent) checkedInCount++;
+      if (liveSync.presentByCode[p.code] && !p.isAbsent) checkedInCount++;
       const inst = instMap.get(p.instrumentId);
       const secKey = inst?.category ?? 'brass';
       if (!bySec[secKey]) {
@@ -52,7 +60,7 @@ export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
       }
       for (const s of sets) {
         bySec[secKey].total++;
-        if (learnedMap[`${showName}::${p.code}::${s.id}`]) {
+        if (liveSync.masteredByKey[`${p.code}::${s.id}`]) {
           totalLearned++;
           bySec[secKey].learned++;
         }
@@ -66,7 +74,7 @@ export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
       .sort((a, b) => b.pct - a.pct);
 
     return { overallPct, checkedInCount, sections };
-  }, [performers, sets, showName, instMap]);
+  }, [performers, sets, instMap, liveSync]);
 
   const absentIds = useMemo(
     () => performers.filter((p) => p.isAbsent).map((p) => p.id),
@@ -145,11 +153,22 @@ export const AttendanceDrawer: React.FC<Props> = ({ open, onClose }) => {
             style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                REHEARSAL READINESS
+              <span className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400 flex items-center gap-1.5">
+                <span>REHEARSAL READINESS</span>
+                <span
+                  className="px-1.5 py-0 rounded text-[8px] font-extrabold"
+                  style={{
+                    backgroundColor: liveSync.cloudConnected
+                      ? 'rgba(16, 185, 129, 0.16)'
+                      : 'rgba(14, 165, 233, 0.14)',
+                    color: liveSync.cloudConnected ? '#059669' : '#0284c7',
+                  }}
+                >
+                  {liveSync.cloudConnected ? '● LIVE CLOUD' : '● LIVE LOCAL'}
+                </span>
               </span>
               <span className="font-mono-meta text-[10px] font-extrabold">
-                {readiness.overallPct}% Sets Mastered · {readiness.checkedInCount} QR Checked-In
+                {readiness.overallPct}% Mastered · {readiness.checkedInCount} QR In
               </span>
             </div>
             <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-card)' }}>
