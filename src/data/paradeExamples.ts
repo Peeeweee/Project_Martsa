@@ -22,6 +22,11 @@ export interface ParadeExamplePreset {
   streetWidth: ParadeConfig['streetWidth'];
   filesWide: number;
   orderPreset: ParadeConfig['orderPreset'];
+  audioUrl?: string;
+  audioTitle?: string;
+  judgesStand?: 'none' | 'right' | 'left';
+  showCrosswalk?: boolean;
+  leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
   counts: Record<string, number>;
   segments: Array<{
     name: string;
@@ -33,6 +38,109 @@ export interface ParadeExamplePreset {
 }
 
 export const PARADE_EXAMPLE_PRESETS: ParadeExamplePreset[] = [
+  {
+    id: 'happy-street-parade',
+    title: 'Happy! Street Parade Showcase (With Music)',
+    subtitle: '48 marchers · Full Band + Guard + Majorettes · 10 choreographed segments timed 1:1 to Happy (arr. Michael Brown, 2:10)',
+    badge: '48p · 2:10 ♪',
+    cadenceBpm: 128,
+    streetWidth: 'boulevard',
+    filesWide: 8,
+    orderPreset: 'marching-band',
+    audioUrl: '/audio/happy-michael-brown-parade.m4a',
+    audioTitle: 'Happy — Pharrell Williams (arr. Michael Brown)',
+    judgesStand: 'right',
+    showCrosswalk: true,
+    leadVehicle: 'banner-jeep',
+    counts: {
+      parade_banner: 2,
+      drum_major: 1,
+      majorette: 4,
+      trumpet: 8,
+      mellophone: 4,
+      trombone: 6,
+      tuba: 4,
+      flute: 4,
+      clarinet: 4,
+      alto_sax: 3,
+      snare: 3,
+      tri_tom: 1,
+      bombo: 2,
+      cymbals: 2,
+    },
+    segments: [
+      {
+        name: 'Seg 1 · Intro Drum Groove & Block',
+        formation: 'parade-block',
+        counts: 16,
+        holdSeconds: 8,
+        notes: 'Crisp 8-file opening block on the intro drum groove — crisp 8-to-5 step-off!',
+      },
+      {
+        name: 'Seg 2 · Verse 1 — Boulevard Spread',
+        formation: 'street-spread',
+        counts: 32,
+        holdSeconds: 1,
+        notes: 'Widen cleanly curb-to-curb as the brass melody enters on Verse 1.',
+      },
+      {
+        name: 'Seg 3 · Pre-Chorus — Chevron Spearhead',
+        formation: 'chevron-spearhead',
+        counts: 24,
+        holdSeconds: 1,
+        notes: 'Arrowhead V-front builds energy straight into the first chorus!',
+      },
+      {
+        name: 'Seg 4 · Chorus 1 — Clap-Along Ripple',
+        formation: 'forward-ripple',
+        counts: 32,
+        holdSeconds: 1,
+        notes: 'Because I’m Happy! Horns Up & Baton Twirl wave rippling front-to-back.',
+      },
+      {
+        name: 'Seg 5 · Verse 2 — Split-Road Majorette Avenue',
+        formation: 'split-avenue',
+        counts: 32,
+        holdSeconds: 1,
+        notes: 'Band parts to both curbs while Majorettes & Banner spotlight down the center!',
+      },
+      {
+        name: 'Seg 6 · Chorus 2 — Judges Stand Salute',
+        formation: 'review-salute-right',
+        counts: 32,
+        holdSeconds: 1,
+        notes: 'Eyes Right toward the Reviewing Stand — full brass projection & salute!',
+      },
+      {
+        name: 'Seg 7 · Bridge — 90° Avenue Corner Turn',
+        formation: 'corner-turn-right',
+        counts: 24,
+        holdSeconds: 1,
+        notes: 'Smooth 90° street wheel turn during the clap bridge — inside file half-steps.',
+      },
+      {
+        name: 'Seg 8 · Drum Break — Tight Parade Block',
+        formation: 'parade-block',
+        counts: 24,
+        holdSeconds: 1,
+        notes: 'Lock back into a razor-sharp 8-file block for the percussion breakdown.',
+      },
+      {
+        name: 'Seg 9 · Final Chorus — Full Fiesta Ripple',
+        formation: 'forward-ripple',
+        counts: 32,
+        holdSeconds: 1,
+        notes: 'Maximum crowd energy! Cascading Horns Up & high baton tosses down the boulevard.',
+      },
+      {
+        name: 'Seg 10 · Finale Hit — Grandstand Hold',
+        formation: 'review-salute-right',
+        counts: 8,
+        holdSeconds: 2,
+        notes: 'Final brass hit & Reviewing Stand salute hold on the button!',
+      },
+    ],
+  },
   {
     id: 'sinulog-fiesta-dlc',
     title: 'Sinulog Grand Fiesta Parade (PH DLC)',
@@ -210,6 +318,8 @@ export function buildParadeExampleDrill(presetId: string): {
   paradeConfig: ParadeConfig;
   performers: Performer[];
   sets: DrillSet[];
+  audioUrl?: string;
+  audioTitle?: string;
 } {
   const preset =
     PARADE_EXAMPLE_PRESETS.find((p) => p.id === presetId) ?? PARADE_EXAMPLE_PRESETS[0];
@@ -229,6 +339,9 @@ export function buildParadeExampleDrill(presetId: string): {
     cadenceBpm: preset.cadenceBpm,
     orderPreset: preset.orderPreset,
     sectionOrder: [...DEFAULT_PARADE_SECTION_ORDER[preset.orderPreset]],
+    judgesStand: preset.judgesStand ?? 'none',
+    showCrosswalk: Boolean(preset.showCrosswalk),
+    leadVehicle: preset.leadVehicle ?? 'none',
   };
 
   const basePerformers: Performer[] = [];
@@ -294,5 +407,7 @@ export function buildParadeExampleDrill(presetId: string): {
     paradeConfig,
     performers,
     sets,
+    audioUrl: preset.audioUrl,
+    audioTitle: preset.audioTitle,
   };
 }

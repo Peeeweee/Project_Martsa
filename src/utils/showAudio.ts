@@ -519,12 +519,15 @@ export function loadSharedAudioUrl(audioUrl: string, title?: string): HTMLAudioE
     }
   }
   const audio = new Audio(audioUrl);
-  audio.crossOrigin = 'anonymous';
+  if (/^https?:\/\//i.test(audioUrl)) {
+    audio.crossOrigin = 'anonymous';
+  }
   audio.preload = 'auto';
   audio.addEventListener('loadedmetadata', () => {
     state.duration = Number.isFinite(audio.duration) ? audio.duration : 0;
     notify();
   });
+  audio.load();
   state.audio = audio;
   state.youtubeVideoId = null;
   state.youtubeUrl = null;

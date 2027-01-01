@@ -26,6 +26,7 @@ import {
   clearSharedShowAudio,
   exportActiveAudioConfig,
   loadPersisRehearsalTrack,
+  loadSharedAudioUrl,
   restoreDrillAudioConfig,
 } from '../utils/showAudio';
 import { martsaGuard } from '../utils/martsaGuard';
@@ -931,10 +932,17 @@ export const useBandStore = create<BandState>()(
         }
         clearSharedShowAudio();
         const built = buildParadeExampleDrill(presetId);
-        const newId = uid('drill');
+        if (built.audioUrl) {
+          loadSharedAudioUrl(built.audioUrl, built.audioTitle ?? built.showName);
+        }
+        // Reuse existing saved copy of this same example drill instead of piling up duplicates!
+        const existingPresetDrill = get().savedDrills.find(
+          (d) => !d.archived && d.drillMode === 'parade' && d.name === built.showName
+        );
+        const drillId = existingPresetDrill?.id ?? uid('drill');
         set((state) => ({
           drillMode: 'parade',
-          activeDrillId: newId,
+          activeDrillId: drillId,
           showName: built.showName,
           activeDrillPurpose: 'parade',
           activeDrillVenueName: PARADE_STREET_DIMENSIONS[built.paradeConfig.streetWidth].label,
