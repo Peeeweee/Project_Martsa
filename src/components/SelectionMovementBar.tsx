@@ -73,8 +73,11 @@ export const SelectionMovementBar: React.FC<Props> = ({
 }) => {
   const {
     performers,
+    sets,
+    activeSetId,
     venue,
     selectedPerformerIds,
+    updatePerformer,
     straightenSelectedLine,
     gatherSelectedAt,
     isPickingGatherSpot,
@@ -195,12 +198,57 @@ export const SelectionMovementBar: React.FC<Props> = ({
         </select>
 
         {hasPreviousSet && selectedMovedCount > 0 && (
-          <button
-            onClick={onPreviewSelectionMove}
-            className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white cursor-pointer hover:opacity-90 shrink-0"
-          >
-            ▶ Preview
-          </button>
+          <>
+            <div
+              className="inline-flex items-center rounded-full border p-0.5 text-[10px] font-extrabold shrink-0"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              title="Bend the selected players' travel path cleanly Left or Right around a prop or drumline"
+            >
+              {(
+                [
+                  { dir: -1, label: 'Arc ↺' },
+                  { dir: 1, label: 'Arc ↻' },
+                ] as const
+              ).map((arc) => (
+                <button
+                  key={arc.label}
+                  type="button"
+                  onClick={() => {
+                    const curIdx = sets.findIndex((s) => s.id === activeSetId);
+                    if (curIdx <= 0) return;
+                    const prevMap = new Map(sets[curIdx - 1].performers.map((p) => [p.id, p]));
+                    pushHistorySnapshot();
+                    selectedList.forEach((p) => {
+                      const prev = prevMap.get(p.id);
+                      if (!prev) return;
+                      const dx = p.x - prev.x;
+                      const dy = p.y - prev.y;
+                      const dist = Math.hypot(dx, dy);
+                      if (dist < 0.8) return;
+                      const nx = (-dy / dist) * arc.dir;
+                      const ny = (dx / dist) * arc.dir;
+                      const bow = Math.min(6.5, Math.max(3.2, dist * 0.28));
+                      const midX = Math.max(2, Math.min(venue.width - 2, Number(((prev.x + p.x) / 2 + nx * bow).toFixed(2))));
+                      const midY = Math.max(2, Math.min(venue.height - 2, Number(((prev.y + p.y) / 2 + ny * bow).toFixed(2))));
+                      updatePerformer(p.id, {
+                        currentMoveStyle: 'arc',
+                        currentWaypoints: [{ x: midX, y: midY, moveStyle: 'arc' }],
+                      });
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded-full hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 cursor-pointer"
+                >
+                  {arc.label}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={onPreviewSelectionMove}
+              className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white cursor-pointer hover:opacity-90 shrink-0"
+            >
+              ▶ Preview
+            </button>
+          </>
         )}
 
         {selectedList.length >= 2 && (

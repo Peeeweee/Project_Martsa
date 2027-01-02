@@ -776,9 +776,40 @@ export const InspectorDrawer: React.FC = () => {
                 borderColor: 'var(--border-color)',
               }}
             >
-              <div className="flex items-center gap-1.5 font-mono-meta text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-                <Link2 className="w-3 h-3" />
-                Linked Crew ({selectedProp.linkedCrewIds.length})
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-mono-meta text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  <Link2 className="w-3 h-3" />
+                  Linked Crew ({selectedProp.linkedCrewIds.length})
+                </div>
+                {selectedProp.linkedCrewIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const crew = selectedProp.linkedCrewIds
+                        .map((cid) => performers.find((p) => p.id === cid))
+                        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                      if (crew.length === 0) return;
+                      const cos = Math.cos(selectedProp.rotation || 0);
+                      const sin = Math.sin(selectedProp.rotation || 0);
+                      const span = Math.max(2, selectedProp.width * 0.8);
+                      const offsetBack = Math.max(1.8, selectedProp.height / 2 + 1.4);
+                      const updates = crew.map((c, idx) => {
+                        const frac = crew.length > 1 ? idx / (crew.length - 1) - 0.5 : 0;
+                        const lx = frac * span;
+                        const ly = -offsetBack;
+                        const wx = selectedProp.x + lx * cos - ly * sin;
+                        const wy = selectedProp.y + lx * sin + ly * cos;
+                        return { id: c.id, x: Number(wx.toFixed(2)), y: Number(wy.toFixed(2)) };
+                      });
+                      useBandStore.getState().pushHistorySnapshot();
+                      useBandStore.getState().movePerformers(updates);
+                    }}
+                    className="px-2 py-0.5 rounded-md border border-emerald-500/45 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[9.5px] font-extrabold cursor-pointer hover:bg-emerald-500 hover:text-white transition-colors"
+                    title="Snap all linked Props Crew cleanly behind this prop so they push/move it together into this Set"
+                  >
+                    Sync Crew → Prop
+                  </button>
+                )}
               </div>
               <div className="max-h-40 overflow-y-auto space-y-1">
                 {crewCandidates.slice(0, 30).map((p) => {
