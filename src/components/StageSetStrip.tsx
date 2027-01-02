@@ -56,6 +56,8 @@ export const StageSetStrip: React.FC<Props> = ({
   onAddNextSet,
 }) => {
   const {
+    drillMode,
+    paradeConfig,
     sets,
     activeSetId,
     performers,
@@ -292,14 +294,20 @@ export const StageSetStrip: React.FC<Props> = ({
       }}
     >
       {/* Row 1: Sets Sequence on Left + Cleanly Separated Music & Preview Controls on Right (Zero Overlap!) */}
-      <div className="px-3 py-2 flex items-center justify-between gap-2.5 overflow-hidden">
-        {/* Left: Clean Scrollable Chain of Sets (Set 1 -> Set 2 -> Set 3 -> + Add Set) with clear boundary */}
+      <div className="px-3 py-1.5 flex items-center justify-between gap-2 overflow-hidden">
+        {/* Left: Clean Scrollable Chain of Sets (with inline Parade telemetry — zero duplicate bar!) */}
         <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 pr-2">
         <span
-          className="font-mono-meta text-[10px] font-bold uppercase tracking-wider shrink-0 mr-1"
+          className="font-mono-meta text-[9.5px] font-bold uppercase tracking-wider shrink-0 mr-1"
           style={{ color: 'var(--text-secondary)' }}
         >
-          SETS ({sets.length})
+          {drillMode === 'parade'
+            ? (() => {
+                const totalCts = sets.reduce((acc, s, i) => acc + (i === 0 ? 16 : s.counts || 16), 0);
+                const estM = Math.round(totalCts * 0.5715);
+                return `ROUTE (${sets.length}) · ~${estM}M · ${paradeConfig.filesWide}F`;
+              })()
+            : `SETS (${sets.length})`}
         </span>
 
         {sets.map((s, idx) => {
@@ -321,20 +329,36 @@ export const StageSetStrip: React.FC<Props> = ({
               )}
 
               <div
-                className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-xl border-2 shrink-0 transition-all"
+                className="flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-md border shrink-0 transition-all"
                 style={{
                   backgroundColor: isActive ? 'var(--accent-color)' : 'var(--bg-card)',
                   color: isActive ? 'var(--accent-text)' : 'var(--text-primary)',
-                  borderColor: isActive ? 'var(--border-strong)' : 'var(--border-color)',
+                  borderColor: isActive ? 'var(--accent-color)' : 'var(--border-color)',
                 }}
               >
                 {isActive && (
                   <span
-                    className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
                     title="Currently Editing (Auto-Saved)"
                   />
                 )}
                 {isOpening && !isActive && <Flag className="w-3 h-3 shrink-0 opacity-75" />}
+                {drillMode === 'parade' && s.paradeAudioMode && (
+                  <span
+                    className="font-mono-meta text-[8px] font-extrabold uppercase px-1 rounded border opacity-85"
+                    style={{
+                      borderColor: isActive ? 'rgba(255,255,255,0.4)' : 'var(--border-color)',
+                    }}
+                  >
+                    {s.paradeAudioMode === 'cadence'
+                      ? 'CAD'
+                      : s.paradeAudioMode === 'rolloff'
+                      ? 'ROLL'
+                      : s.paradeAudioMode === 'showstop'
+                      ? 'STOP'
+                      : 'SONG'}
+                  </span>
+                )}
                 <button
                   onClick={() => selectActiveSet(s.id)}
                   title={`Click to view & edit ${s.name}`}

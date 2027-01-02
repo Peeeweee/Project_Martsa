@@ -270,6 +270,8 @@ export const FieldCanvas: React.FC = () => {
   const [showStepHeatmap, setShowStepHeatmap] = useState(false);
   const [showSoundCheck, setShowSoundCheck] = useState(false);
   const [showLayersMenu, setShowLayersMenu] = useState(false);
+  const [showDisplayMenu, setShowDisplayMenu] = useState(false);
+  const [focusCanvasMode, setFocusCanvasMode] = useState(false);
   const [symmetryMirror, setSymmetryMirror] = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
   const [paradeCommand, setParadeCommand] = useState<ParadeMarchCommand>('halt');
@@ -560,9 +562,19 @@ export const FieldCanvas: React.FC = () => {
         e.preventDefault();
         redo();
       } else if (e.key === 'Escape') {
-        if (showLayersMenu) setShowLayersMenu(false);
+        if (focusCanvasMode) setFocusCanvasMode(false);
+        else if (showDisplayMenu) setShowDisplayMenu(false);
+        else if (showLayersMenu) setShowLayersMenu(false);
         else if (isDrawingSnake) setIsDrawingSnake(false);
         else clearSelection();
+      } else if (
+        e.key.toLowerCase() === 'f' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
+      ) {
+        setFocusCanvasMode((v) => !v);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -574,7 +586,7 @@ export const FieldCanvas: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [undo, redo, showLayersMenu, isDrawingSnake, setIsDrawingSnake, clearSelection]);
+  }, [undo, redo, focusCanvasMode, showDisplayMenu, showLayersMenu, isDrawingSnake, setIsDrawingSnake, clearSelection]);
 
   const vp: ViewportTransform = useMemo(
     () => ({
@@ -2331,15 +2343,16 @@ export const FieldCanvas: React.FC = () => {
           backgroundColor: 'var(--bg-panel)',
         }}
       >
-        {/* Crisp Editorial Top Metadata, Camera POV & Display Bar */}
+        {/* Single-Row Architectural Studio Bar (34px tight — hidden in Focus Canvas Mode!) */}
+        {!focusCanvasMode && (
         <div
-          className="px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 select-none"
+          className="px-3 py-1 border-b flex items-center justify-between gap-2 shrink-0 select-none overflow-x-auto"
           style={{
             backgroundColor: 'var(--bg-panel)',
             borderColor: 'var(--border-color)',
           }}
         >
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center gap-2 font-mono-meta text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
               <span>
                 {drillMode === 'parade'
@@ -2631,25 +2644,25 @@ export const FieldCanvas: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* True 3D Stadium Toggle + Golden/Midday/Night Lighting Mood */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Compact 3D / 2D Segmented Toggle */}
             <div
-              className="flex items-center gap-0.5 p-0.5 rounded-full border text-[11px] font-bold"
+              className="flex items-center p-0.5 rounded-md border text-[10.5px] font-bold"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               <button
                 onClick={() => setStage3DMode(true)}
-                className="px-2.5 py-0.5 rounded-full cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded cursor-pointer transition-colors"
                 style={{
                   backgroundColor: stage3DMode ? 'var(--accent-color)' : 'transparent',
                   color: stage3DMode ? '#ffffff' : 'var(--text-secondary)',
                 }}
               >
-                3D Stage
+                3D
               </button>
               <button
                 onClick={() => setStage3DMode(false)}
-                className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded cursor-pointer transition-colors"
                 style={{
                   backgroundColor: !stage3DMode ? 'var(--text-primary)' : 'transparent',
                   color: !stage3DMode ? 'var(--bg-panel)' : 'var(--text-secondary)',
@@ -2657,61 +2670,22 @@ export const FieldCanvas: React.FC = () => {
               >
                 2D
               </button>
-              {stage3DMode && (
-                <>
-                  <span className="w-px h-3.5 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
-                  {(
-                    [
-                      { id: 'golden', label: 'Golden' },
-                      { id: 'midday', label: 'Midday' },
-                      { id: 'night', label: 'Night' },
-                    ] as Array<{ id: LightingMood; label: string }>
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      onClick={() => setStageLightingMood(m.id)}
-                      className="px-2 py-0.5 rounded-full font-mono-meta text-[10px] cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: stageLightingMood === m.id ? 'var(--bg-panel)' : 'transparent',
-                        color: stageLightingMood === m.id ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </>
-              )}
             </div>
 
-            {/* Fast Names & Codes Manager Button */}
-            <button
-              onClick={() => setShowNamesModal(true)}
-              title="Open clean Roster Sheet to edit Student Names, Spot Codes & Avatars"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer hover:opacity-85"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-color)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ClipboardList className="w-3.5 h-3.5" />
-              <span>Names &amp; Codes</span>
-            </button>
-
-            {/* Camera POV Dropdown (Band keeps facing front while camera moves around stadium!) */}
+            {/* Camera POV Dropdown */}
             <label
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: 'var(--border-color)',
               }}
               title="Change Camera POV (band keeps its facing direction)"
             >
-              <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+              <Camera className="w-3 h-3" style={{ color: 'var(--text-secondary)' }} />
               <select
                 value={cameraAngle}
                 onChange={(e) => setCameraAngle(e.target.value as CameraAngleId)}
-                className="bg-transparent outline-none cursor-pointer text-[11px] font-bold"
+                className="bg-transparent outline-none cursor-pointer text-[10.5px] font-bold"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {CAMERA_ANGLES.map((cam) => (
@@ -2720,48 +2694,123 @@ export const FieldCanvas: React.FC = () => {
                     value={cam.id}
                     style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
                   >
-                    Cam: {cam.label}
+                    {cam.label}
                   </option>
                 ))}
               </select>
             </label>
 
-            {/* Distinct Node Display Modes: Uniforms / Avatars / Codes / Names */}
-            <div
-              className="flex items-center p-0.5 rounded-full border text-[11px] font-medium"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-color)',
-              }}
-            >
-              {(
-                [
-                  ['uniform', 'Uniforms'],
-                  ['avatar', 'Avatars'],
-                  ['code', 'Codes'],
-                  ['name', 'Names'],
-                ] as Array<[NodeDisplayMode, string]>
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  onClick={() => setNodeDisplayMode(mode)}
-                  className="px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor:
-                      nodeDisplayMode === mode ? 'var(--accent-color)' : 'transparent',
-                    color:
-                      nodeDisplayMode === mode ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+            {/* Unified Display Popover (Lighting · Uniforms/Avatars/Codes/Names · Names & Codes Sheet) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowDisplayMenu((v) => !v)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-bold cursor-pointer hover:opacity-85"
+                style={{
+                  backgroundColor: showDisplayMenu ? 'var(--accent-color)' : 'var(--bg-card)',
+                  borderColor: showDisplayMenu ? 'var(--accent-color)' : 'var(--border-color)',
+                  color: showDisplayMenu ? '#ffffff' : 'var(--text-primary)',
+                }}
+                title="Lighting, Node Display (Uniforms / Avatars / Codes / Names) & Names Sheet"
+              >
+                <ClipboardList className="w-3 h-3" />
+                <span>View</span>
+              </button>
+
+              {showDisplayMenu && (
+                <>
+                  <div className="fixed inset-0 z-[55]" onClick={() => setShowDisplayMenu(false)} />
+                  <div
+                    className="fixed top-20 right-4 z-[60] w-60 rounded-md border p-2.5 space-y-2.5 shadow-2xl"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {stage3DMode && (
+                      <div className="space-y-1">
+                        <div className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider opacity-65">
+                          3D LIGHTING
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'golden', label: 'Golden' },
+                              { id: 'midday', label: 'Midday' },
+                              { id: 'night', label: 'Night' },
+                            ] as Array<{ id: LightingMood; label: string }>
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setStageLightingMood(m.id)}
+                              className="py-1 rounded border text-[10px] font-bold cursor-pointer"
+                              style={{
+                                backgroundColor: stageLightingMood === m.id ? 'var(--accent-color)' : 'var(--bg-card)',
+                                borderColor: stageLightingMood === m.id ? 'var(--accent-color)' : 'var(--border-color)',
+                                color: stageLightingMood === m.id ? '#ffffff' : 'var(--text-primary)',
+                              }}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <div className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider opacity-65">
+                        PERFORMER DISPLAY
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            ['uniform', 'Uniforms'],
+                            ['avatar', 'Avatars'],
+                            ['code', 'Codes'],
+                            ['name', 'Names'],
+                          ] as Array<[NodeDisplayMode, string]>
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setNodeDisplayMode(mode)}
+                            className="py-1 rounded border text-[10px] font-bold cursor-pointer"
+                            style={{
+                              backgroundColor: nodeDisplayMode === mode ? 'var(--accent-color)' : 'var(--bg-card)',
+                              borderColor: nodeDisplayMode === mode ? 'var(--accent-color)' : 'var(--border-color)',
+                              color: nodeDisplayMode === mode ? '#ffffff' : 'var(--text-primary)',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDisplayMenu(false);
+                        setShowNamesModal(true);
+                      }}
+                      className="w-full py-1.5 px-2 rounded border text-[10.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-[#E5482B]"
+                      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      <span>Open Names &amp; Codes Sheet</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
+        )}
 
-        {/* Clean, Non-Redundant Parade Route Controls Strip (Route Type · Per Line · Spacing · Oval Advance) */}
-        {drillMode === 'parade' && (
+        {/* Clean, Non-Redundant Parade Route Controls Strip (hidden in Focus Canvas Mode!) */}
+        {drillMode === 'parade' && !focusCanvasMode && (
           <div
             className="px-3 py-1.5 border-b border-l-[3px] flex flex-wrap items-center gap-1.5 shrink-0 select-none"
             style={{
@@ -2974,7 +3023,7 @@ export const FieldCanvas: React.FC = () => {
           </div>
         )}
 
-        {/* Main 2.5D Stadium Canvas Area */}
+        {/* Main 2.5D Stadium Canvas Area (Duplicate Route Itinerary bar merged cleanly into bottom Sets strip!) */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
           <canvas
             ref={canvasRef}
@@ -2997,9 +3046,24 @@ export const FieldCanvas: React.FC = () => {
             }}
           />
 
-          {/* Mode-Isolated Left Studio Dock: ParadeDock for Street/Oval Parade (ZERO Showdown shapes!), ChoreoDock for Showdown */}
-          {drillMode === 'parade' ? <ParadeDock /> : <ChoreoDock />}
-          <InspectorDrawer />
+          {/* Mode-Isolated Left Studio Dock (hidden in Focus Canvas Mode!) */}
+          {!focusCanvasMode && (drillMode === 'parade' ? <ParadeDock /> : <ChoreoDock />)}
+          {!focusCanvasMode && <InspectorDrawer />}
+
+          {focusCanvasMode && (
+            <button
+              type="button"
+              onClick={() => setFocusCanvasMode(false)}
+              className="absolute top-3 right-3 z-40 px-2.5 py-1 rounded-md border font-mono-meta text-[10px] font-extrabold uppercase tracking-wider shadow-lg cursor-pointer hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              ESC · EXIT FOCUS
+            </button>
+          )}
 
           {/* Unplaced New Members Notifier Banner (appears when new band members are added mid-drill!) */}
           {(() => {
@@ -3462,15 +3526,20 @@ export const FieldCanvas: React.FC = () => {
             </div>
           )}
 
-          {/* Centered Floating Minimal Action Pill (Frosted Hardware Glass!) */}
+          {/* Flat Architectural Bottom Tool Strip (uniform h-9, single-line whitespace-nowrap buttons!) */}
           <div
-            className="glass-panel absolute bottom-3.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-2xl select-none"
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 h-9 flex items-center gap-0.5 px-1.5 rounded-md border shadow-md select-none whitespace-nowrap max-w-[96%]"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
           >
             <button
               onClick={undo}
               disabled={historyPast.length === 0}
               title="Undo last formation, action, Hold mark, or Set change (Ctrl+Z)"
-              className="px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-30 hover:opacity-80"
+              className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-30 hover:opacity-80 whitespace-nowrap shrink-0"
               style={{ color: 'var(--text-primary)' }}
             >
               <Undo2 className="w-3.5 h-3.5" />
@@ -3480,23 +3549,23 @@ export const FieldCanvas: React.FC = () => {
               onClick={redo}
               disabled={historyFuture.length === 0}
               title="Redo (Ctrl+Y)"
-              className="p-1.5 rounded-full cursor-pointer disabled:opacity-30 hover:opacity-80"
+              className="h-7 w-7 rounded flex items-center justify-center cursor-pointer disabled:opacity-30 hover:opacity-80 shrink-0"
               style={{ color: 'var(--text-primary)' }}
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
 
-            <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+            <span className="w-px h-4 mx-0.5 shrink-0" style={{ backgroundColor: 'var(--border-color)' }} />
             <button
               onClick={toggleSnapToGrid}
               title="Snap to Lines Only: players can only step strictly on the grid/yard lines"
-              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
+              className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor: snapToGrid ? 'var(--accent-color)' : 'transparent',
                 color: snapToGrid ? 'var(--accent-text)' : 'var(--text-secondary)',
               }}
             >
-              <Magnet className="w-3.5 h-3.5" />
+              <Magnet className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Snap Lines</span>
             </button>
 
@@ -3514,7 +3583,7 @@ export const FieldCanvas: React.FC = () => {
                     type="button"
                     onClick={() => setShowLayersMenu((v) => !v)}
                     title="Visual Overlays: Alignment Guides, Step-Size Heatmap, Sound Check, Ghost Onion-Skin & Facing Arrows"
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor:
                         activeLayersCount > 0 || showLayersMenu ? '#0891b2' : 'transparent',
@@ -3631,13 +3700,13 @@ export const FieldCanvas: React.FC = () => {
               <button
                 onClick={() => setSymmetryMirror((v) => !v)}
                 title="Live Symmetry Mirror (Left ↔ Right): dragging any player on the left automatically mirrors their matching partner on the right side of the 50-yard line!"
-                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor: symmetryMirror ? '#0891b2' : 'transparent',
                   color: symmetryMirror ? '#ffffff' : 'var(--text-secondary)',
                 }}
               >
-                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Mirror</span>
               </button>
             )}
@@ -3645,14 +3714,14 @@ export const FieldCanvas: React.FC = () => {
             <button
               onClick={() => setShowAttendance(true)}
               title="Rehearsal Attendance: mark absent students in 1 tap so their spot glows as an ABSENT HOLE on the field"
-              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               style={{
                 backgroundColor:
                   performers.some((p) => p.isAbsent) ? 'rgba(245,158,11,0.18)' : 'transparent',
                 color: performers.some((p) => p.isAbsent) ? '#d97706' : 'var(--text-secondary)',
               }}
             >
-              <UserCheck className="w-3.5 h-3.5" />
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">
                 Attendance
                 {performers.filter((p) => p.isAbsent).length > 0
@@ -3664,9 +3733,9 @@ export const FieldCanvas: React.FC = () => {
             <button
               onClick={() => setShowResetWarning(true)}
               title="Reset current Set formation or entire show (opens confirmation card)"
-              className="px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 cursor-pointer text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition-colors"
+              className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 transition-colors whitespace-nowrap shrink-0"
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Reset</span>
             </button>
 
@@ -3674,15 +3743,15 @@ export const FieldCanvas: React.FC = () => {
               <button
                 onClick={() => addProp('backdrop')}
                 title="Add a standing 3D Stage Wall prop"
-                className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer hover:opacity-80"
+                className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-80 whitespace-nowrap shrink-0"
                 style={{ color: 'var(--text-primary)' }}
               >
-                <Box className="w-3.5 h-3.5" />
+                <Box className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">+ Prop</span>
               </button>
             )}
 
-            <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+            <span className="w-px h-4 mx-0.5 shrink-0" style={{ backgroundColor: 'var(--border-color)' }} />
 
             <button
               onClick={() => {
@@ -3690,7 +3759,7 @@ export const FieldCanvas: React.FC = () => {
                 setIsOrbitTool(false);
               }}
               title="Pan Camera (or hold Space + Drag)"
-              className="p-1.5 rounded-full cursor-pointer"
+              className="h-7 w-7 rounded flex items-center justify-center cursor-pointer shrink-0"
               style={{
                 backgroundColor: isPanTool ? 'var(--accent-color)' : 'transparent',
                 color: isPanTool ? 'var(--accent-text)' : 'var(--text-primary)',
@@ -3705,7 +3774,7 @@ export const FieldCanvas: React.FC = () => {
                   setIsPanTool(false);
                 }}
                 title="Orbit & Tilt 3D Camera (or hold Alt + Drag): drag Left/Right for side/portrait angle, Up/Down for low ground ↔ bird's-eye!"
-                className="px-2 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="h-7 px-2 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor: isOrbitTool ? 'var(--accent-color)' : 'transparent',
                   color: isOrbitTool ? '#ffffff' : 'var(--text-primary)',
@@ -3734,8 +3803,20 @@ export const FieldCanvas: React.FC = () => {
             </button>
             <button
               onClick={resetCamera}
-              title="Reset Camera"
-              className="p-1.5 rounded-full hover:opacity-70 cursor-pointer"
+              title="Reset Camera View"
+              className="px-1.5 py-1 rounded text-[10px] font-mono-meta font-bold hover:opacity-70 cursor-pointer"
+            >
+              1:1
+            </button>
+            <button
+              type="button"
+              onClick={() => setFocusCanvasMode((v) => !v)}
+              title={focusCanvasMode ? 'Exit Focus Canvas (Esc / F)' : 'Focus Canvas Mode — Maximize 3D Stage (F)'}
+              className="p-1 rounded cursor-pointer transition-colors"
+              style={{
+                backgroundColor: focusCanvasMode ? 'var(--accent-color)' : 'transparent',
+                color: focusCanvasMode ? '#ffffff' : 'var(--text-primary)',
+              }}
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
@@ -3775,16 +3856,18 @@ export const FieldCanvas: React.FC = () => {
           />
         </div>
 
-        {/* Unified Active-Set & Movement Strip right inside 02 Stage! */}
-        <StageSetStrip
-          previewingPairIdx={previewingPairIdx}
-          onPreviewTransition={handlePreviewTransition}
-          onStopPreview={handleStopTransitionPreview}
-          onAddNextSet={() => {
-            const created = addNextSet();
-            setCaptureToast(`Created "${created.name}" — now editing & auto-saving!`);
-          }}
-        />
+        {/* Unified Active-Set & Movement Strip right inside 02 Stage (hidden in Focus Canvas Mode!) */}
+        {!focusCanvasMode && (
+          <StageSetStrip
+            previewingPairIdx={previewingPairIdx}
+            onPreviewTransition={handlePreviewTransition}
+            onStopPreview={handleStopTransitionPreview}
+            onAddNextSet={() => {
+              const created = addNextSet();
+              setCaptureToast(`Created "${created.name}" — now editing & auto-saving!`);
+            }}
+          />
+        )}
       </div>
 
       {/* Dedicated Bulk Names, Codes & Avatars Manager Modal */}
@@ -4019,15 +4102,6 @@ export const FieldCanvas: React.FC = () => {
           onClose={() => setContextMenu(null)}
         />
       )}
-
-      {/* Larga-style Bottom Footer Caption Strip */}
-      <div
-        className="pt-2.5 px-1 flex items-center justify-between font-mono-meta text-[11px] shrink-0 select-none"
-        style={{ color: 'var(--text-secondary)' }}
-      >
-        <span>CLICK OR RIGHT-CLICK ANY PERFORMER FOR ACTIONS &amp; MOVE STYLE · CTRL+Z TO UNDO</span>
-        <span className="hidden md:inline">SCROLL TO ZOOM</span>
-      </div>
     </div>
   );
 };
