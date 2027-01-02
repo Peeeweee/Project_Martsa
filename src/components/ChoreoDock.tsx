@@ -37,6 +37,7 @@ import {
   computeFollowTheLeader,
   computeFormationPreset,
   computeGateTurn,
+  computeInterlockingCrossThrough,
   computeRandomChoreo,
   computeSnakeFormation,
   computeTextFormation,
@@ -124,6 +125,7 @@ export const ChoreoDock: React.FC = () => {
     selectedPerformerIds,
     venue,
     setPerformersTiming,
+    setPerformersAction,
     gatherOptions,
     gatherMoveStyle,
     setGatherOptions,
@@ -718,7 +720,127 @@ export const ChoreoDock: React.FC = () => {
               ))}
             </div>
 
-            {/* 8 Ready-Made Band Sound Layouts (1-Click Acoustic Staging!) */}
+            {/* 1-Click Musical Moment Cards (Formation + Facing + 3D Body Visuals in ONE click!) */}
+            <div
+              className="p-2.5 rounded-2xl border space-y-2"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono-meta text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  ★ Musical Moments (1-Click)
+                </span>
+                <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Shape + Cues
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={targetPerformers.length === 0}
+                  onClick={() => {
+                    const updates = computeFormationPreset(
+                      'arc',
+                      targetPerformers,
+                      venue,
+                      {
+                        clusterByInstrument: true,
+                        instMap,
+                        sortStyle: 'front-to-back',
+                      }
+                    );
+                    previewFormation(updates, '★ Musical Impact Hit (Arc + Visuals)');
+                    const brassWinds = targetPerformers
+                      .filter((p) => {
+                        const c = instMap.get(p.instrumentId)?.category;
+                        return c === 'brass' || c === 'woodwinds';
+                      })
+                      .map((p) => p.id);
+                    const guard = targetPerformers
+                      .filter((p) => instMap.get(p.instrumentId)?.category === 'colorguard')
+                      .map((p) => p.id);
+                    const maj = targetPerformers
+                      .filter((p) => instMap.get(p.instrumentId)?.category === 'majorettes')
+                      .map((p) => p.id);
+                    if (brassWinds.length > 0) setPerformersAction(brassWinds, 'Horns Up');
+                    if (guard.length > 0) setPerformersAction(guard, 'Flag Toss');
+                    if (maj.length > 0) setPerformersAction(maj, 'Baton Twirl');
+                  }}
+                  title="Expand into an acoustic power arc with Horns Up, Flag Toss & Baton Twirl!"
+                  className="btn-tactile px-2 py-1.5 rounded-xl border text-left cursor-pointer disabled:opacity-40 hover:border-amber-500"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="text-[10.5px] font-extrabold leading-tight">★ Impact Hit</div>
+                  <div className="text-[9px] opacity-65 truncate">Arc + Horns/Flags</div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={targetPerformers.length === 0}
+                  onClick={() => {
+                    const updates = computeSoundLayoutPreset('percussion-corner', targetPerformers, instMap, venue);
+                    applyFormation(updates, '🥁 Drum Break Corner Feature');
+                    const perc = targetPerformers
+                      .filter((p) => instMap.get(p.instrumentId)?.category === 'percussion')
+                      .map((p) => p.id);
+                    const rest = targetPerformers
+                      .filter((p) => instMap.get(p.instrumentId)?.category !== 'percussion')
+                      .map((p) => p.id);
+                    if (perc.length > 0) setPerformersAction(perc, 'High Step');
+                    if (rest.length > 0) setPerformersAction(rest, 'Hold');
+                  }}
+                  title="Las Piñas style: Battery breaks out front-right while hornline frames behind!"
+                  className="btn-tactile px-2 py-1.5 rounded-xl border text-left cursor-pointer disabled:opacity-40 hover:border-amber-500"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="text-[10.5px] font-extrabold leading-tight">🥁 Drum Break</div>
+                  <div className="text-[9px] opacity-65 truncate">Battery front box</div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={targetPerformers.length === 0}
+                  onClick={() => {
+                    const byY = [...targetPerformers].sort((a, b) => b.y - a.y);
+                    const third = Math.max(1, Math.ceil(byY.length / 3));
+                    const front = byY.slice(0, third).map((p) => p.id);
+                    const mid = byY.slice(third, third * 2).map((p) => p.id);
+                    const back = byY.slice(third * 2).map((p) => p.id);
+                    if (front.length > 0) setPerformersAction(front, 'Kneel');
+                    if (mid.length > 0) setPerformersAction(mid, 'Body Sway');
+                    if (back.length > 0) setPerformersAction(back, 'Horns Up');
+                    martsaGuard.notify({
+                      tag: 'STREET DANCE DROP',
+                      title: 'Layered Kneel + Body Sway + Horns Up',
+                      description: 'Front rank kneeling, mid ranks swaying, back ranks projecting high!',
+                      tone: 'success',
+                    });
+                  }}
+                  title="Mariners' Polytechnic / JSU style: Front rank kneels, mid ranks sway, back ranks horns up!"
+                  className="btn-tactile px-2 py-1.5 rounded-xl border text-left cursor-pointer disabled:opacity-40 hover:border-amber-500"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="text-[10.5px] font-extrabold leading-tight">🕺 Dance Drop</div>
+                  <div className="text-[9px] opacity-65 truncate">Kneel + Sway wave</div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={targetPerformers.length < 2}
+                  onClick={() => {
+                    const updates = computeInterlockingCrossThrough(targetPerformers, venue);
+                    previewFormation(updates, '⚡ Interlocking Cross-Through (Left ↔ Right)');
+                  }}
+                  title="Texas Aggie style: Left & Right halves march straight through each other on staggered zero-collision lanes!"
+                  className="btn-tactile px-2 py-1.5 rounded-xl border text-left cursor-pointer disabled:opacity-40 hover:border-sky-500"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="text-[10.5px] font-extrabold leading-tight">⚡ Cross-Thru</div>
+                  <div className="text-[9px] opacity-65 truncate">Zero-bump swap</div>
+                </button>
+              </div>
+            </div>
+
+            {/* Ready-Made Band Sound Layouts (1-Click Acoustic Staging!) */}
             <div
               className="p-2.5 rounded-2xl border space-y-2"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
@@ -728,7 +850,7 @@ export const ChoreoDock: React.FC = () => {
                   className="font-mono-meta text-[10px] font-bold uppercase tracking-wider"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  Band Sound Layouts (8)
+                  Band Sound Layouts ({SOUND_LAYOUT_PRESETS.length})
                 </span>
                 <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                   1-Click

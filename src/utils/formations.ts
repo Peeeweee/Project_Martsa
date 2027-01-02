@@ -1762,3 +1762,41 @@ export function computeSnakePassThrough(
 
   return { curvePath, poses };
 }
+
+/**
+ * Texas Aggie-Style Precision Interlocking Cross-Through!
+ * Splits the selected/all performers cleanly along the horizontal center (`venue.width / 2`)
+ * and mirrors Left Half ↔ Right Half straight across each other on staggered half-interval lanes
+ * (`-1.15` vs `+1.15` Y offset) so opposing lines pass straight through with ZERO collisions!
+ */
+export function computeInterlockingCrossThrough(
+  performers: Performer[],
+  venue: VenueConfig
+): Array<{ id: string; x: number; y: number; facingAngle: number }> {
+  const mobile = performers.filter((p) => !p.isStationary);
+  if (mobile.length < 2) return [];
+
+  const midX = venue.width / 2;
+  const laneShift = Math.min(1.25, Math.max(0.85, venue.height * 0.022));
+  const minX = 4;
+  const maxX = Math.max(minX + 4, venue.width - 4);
+  const minY = 4;
+  const maxY = Math.max(minY + 4, venue.height - 4);
+
+  return mobile.map((p) => {
+    const isLeftSide = p.x <= midX;
+    // Mirror X across center 50-yard line so Left Wing marches through Right Wing and vice versa!
+    const targetX = Math.max(minX, Math.min(maxX, 2 * midX - p.x));
+    // Stagger opposing halves by ±half-interval so files interleave cleanly without colliding!
+    const targetY = Math.max(
+      minY,
+      Math.min(maxY, p.y + (isLeftSide ? -laneShift : laneShift))
+    );
+    return {
+      id: p.id,
+      x: Number(targetX.toFixed(2)),
+      y: Number(targetY.toFixed(2)),
+      facingAngle: Math.PI / 2,
+    };
+  });
+}

@@ -14,7 +14,7 @@ interface Props {
   onClose: () => void;
 }
 
-type PacketMode = 'both' | 'charts' | 'cards';
+type PacketMode = 'both' | 'setup' | 'charts' | 'cards';
 
 /** Renders a distinct section-shaped marcher icon + facing pointer for crisp PDF drill charts! */
 function renderMarcherShapeSvg(
@@ -150,6 +150,7 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
 
   if (!open) return null;
 
+  const showSetup = packetMode === 'both' || packetMode === 'setup';
   const showCharts = packetMode === 'both' || packetMode === 'charts';
   const showCards = packetMode === 'both' || packetMode === 'cards';
   const theme = FIELD_THEMES[fieldTheme] ?? FIELD_THEMES['turf-green'];
@@ -211,6 +212,7 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
                 {(
                   [
                     { id: 'both', label: 'Full Binder', icon: LayoutGrid },
+                    { id: 'setup', label: 'Setup Sheet', icon: FileText },
                     { id: 'charts', label: drillMode === 'parade' ? 'Route Charts' : 'Set Charts', icon: FileText },
                     { id: 'cards', label: 'Student QR Cards', icon: Scissors },
                   ] as const
@@ -262,6 +264,85 @@ export const DirectorPacketModal: React.FC<Props> = ({ open, onClose }) => {
 
         {/* Scrollable Printable Pages */}
         <div className="p-5 overflow-y-auto space-y-8 print:p-3 print:space-y-4 print:overflow-visible">
+          {/* === PART 0: 1-PAGE FIELD GRID & CONE SETUP SHEET (FOR GROUND / PROPS CREW!) === */}
+          {showSetup && (
+            <section
+              className="rounded-xl border p-5 space-y-4 print:rounded-none print:border-zinc-300"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                breakAfter: showCharts || showCards ? 'page' : 'auto',
+              }}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3" style={{ borderColor: 'var(--border-color)' }}>
+                <div>
+                  <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-widest text-amber-600 dark:text-amber-400">
+                    GROUND CREW &amp; PROPS · FIELD / CONE SETUP SHEET
+                  </div>
+                  <h3 className="font-display text-lg font-black mt-0.5">
+                    {bandName ? `${bandName} — ` : ''}{showName}
+                  </h3>
+                </div>
+                <div className="font-mono-meta text-[10px] font-bold text-right" style={{ color: 'var(--text-secondary)' }}>
+                  <div>Mode: {drillMode === 'parade' ? 'STREET PARADE' : 'SHOWDOWN / FIELD'}</div>
+                  <div>{performers.length} Total Marchers · {sets.length} {drillMode === 'parade' ? 'Segments' : 'Sets'}</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="p-3 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <div className="font-mono-meta text-[9px] uppercase opacity-65">Playable Area</div>
+                  <div className="font-extrabold text-sm mt-0.5">{venue.width} × {venue.height} {venue.unitLabel}</div>
+                </div>
+                <div className="p-3 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <div className="font-mono-meta text-[9px] uppercase opacity-65">Front Markers / Cones</div>
+                  <div className="font-extrabold text-sm mt-0.5">
+                    {drillMode === 'parade'
+                      ? `${paradeConfig.filesWide} Files Wide · ${paradeConfig.cadenceBpm} BPM`
+                      : `Every ${markers?.gridStep ?? 5} ${venue.unitLabel} (${markers?.markerStyle ?? 'painted'})`}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <div className="font-mono-meta text-[9px] uppercase opacity-65">Front Pit Apron</div>
+                  <div className="font-extrabold text-sm mt-0.5">
+                    {(venue.extraSpace?.front ?? 0) > 0 ? `+${venue.extraSpace?.front} ${venue.unitLabel} forward` : 'None'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  <div className="font-mono-meta text-[9px] uppercase opacity-65">Back Backdrop Zone</div>
+                  <div className="font-extrabold text-sm mt-0.5">
+                    {(venue.extraSpace?.back ?? 0) > 0 ? `+${venue.extraSpace?.back} ${venue.unitLabel} rear` : 'None'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Section Headcount Breakdown for Equipment / Props Crew */}
+              <div className="space-y-1.5">
+                <div className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  SECTION HEADCOUNT &amp; EQUIPMENT CHECKLIST
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  {Array.from(
+                    performers.reduce((acc, p) => {
+                      const name = instMap.get(p.instrumentId)?.name ?? p.instrumentId;
+                      acc.set(name, (acc.get(name) ?? 0) + 1);
+                      return acc;
+                    }, new Map<string, number>())
+                  ).map(([instName, cnt]) => (
+                    <div
+                      key={instName}
+                      className="px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                    >
+                      <span className="truncate font-semibold">{instName}</span>
+                      <span className="font-mono-meta font-extrabold shrink-0">{cnt}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* === PART 1: OVERHEAD SET CHARTS (1 PAGE PER SET) === */}
           {showCharts &&
             sets.map((set, sIdx) => {
