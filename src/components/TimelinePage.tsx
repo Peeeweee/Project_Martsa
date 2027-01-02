@@ -40,6 +40,9 @@ import {
   subscribeSharedShowAudio,
 } from '../utils/showAudio';
 import { AudioTimelineTrack } from './AudioTimelineTrack';
+import { ParadeItineraryStrip } from './ParadeItineraryStrip';
+import { startBroadcastRecording, type ActiveBroadcastRecorder } from '../utils/broadcastRecorder';
+import { martsaGuard } from '../utils/martsaGuard';
 import { MusicStudioModal } from './MusicStudioModal';
 import type { LightingMood } from '../three/BandScene3D';
 import { useBandStore } from '../store/useBandStore';
@@ -163,7 +166,8 @@ export const TimelinePage: React.FC = () => {
   const [countOffBeat, setCountOffBeat] = useState<number | null>(null);
   const countOffTimerRef = useRef<number | null>(null);
   const [videoAspect, setVideoAspect] = useState<'16:9' | '9:16'>('16:9');
-  const reelsCropRafRef = useRef<number>(0);
+  const [recordSpecLabel, setRecordSpecLabel] = useState<string | null>(null);
+  const broadcastRecRef = useRef<ActiveBroadcastRecorder | null>(null);
   const [splitScreen, setSplitScreen] = useState(false);
   const [realView3D, setRealView3D] = useState(true);
   const [directorCamOn, setDirectorCamOn] = useState(false);
@@ -208,8 +212,6 @@ export const TimelinePage: React.FC = () => {
 
   // Video recording (.webm)
   const [isRecording, setIsRecording] = useState(false);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
 
   // Sync built-in Drumline Street Cadence in 03 Street Sim when toggled ON!
   useEffect(() => {
@@ -774,7 +776,8 @@ export const TimelinePage: React.FC = () => {
           tCursor = totalDuration;
           setCurrentTime(totalDuration);
           setIsPlaying(false);
-          recorderRef.current?.stop();
+          broadcastRecRef.current?.stop();
+          broadcastRecRef.current = null;
           return;
         }
         if (loop) {
@@ -796,44 +799,22 @@ export const TimelinePage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, speed, loop, totalDuration, metronomeOn, metronomeBpm, voiceCallerOn, isRecording]);
 
-  // Video Recording (.webm) via MediaRecorder API — Supports 16:9 Widescreen AND 9:16 TikTok/Reels Vertical Crop!
+  // Broadcast-Grade 1080p 60 FPS Video Recording (14 Mbps H.264 .mp4 preferred, VP9 .webm fallback)
   const handleToggleRecord = () => {
     if (isRecording) {
-      if (reelsCropRafRef.current) cancelAnimationFrame(reelsCropRafRef.current);
-      recorderRef.current?.stop();
+      broadcastRecRef.current?.stop();
+      broadcastRecRef.current = null;
       setIsRecording(false);
+      setRecordSpecLabel(null);
       setIsPlaying(false);
       return;
     }
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') return;
 
-    let captureCanvas: HTMLCanvasElement = canvas;
-    if (videoAspect === '9:16') {
-      // Create a crisp 720x1280 vertical Reels/TikTok crop stream from the live 3D canvas!
-      const reelsCanvas = document.createElement('canvas');
-      reelsCanvas.width = 720;
-      reelsCanvas.height = 1280;
-      const rctx = reelsCanvas.getContext('2d');
-      const pumpFrame = () => {
-        if (rctx && canvas.width > 0 && canvas.height > 0) {
-          const srcH = canvas.height;
-          const srcW = Math.min(canvas.width, Math.round(srcH * (9 / 16)));
-          const sx = Math.max(0, Math.round((canvas.width - srcW) / 2));
-          rctx.fillStyle = '#09090b';
-          rctx.fillRect(0, 0, 720, 1280);
-          rctx.drawImage(canvas, sx, 0, srcW, srcH, 0, 0, 720, 1280);
-        }
-        reelsCropRafRef.current = requestAnimationFrame(pumpFrame);
-      };
-      reelsCropRafRef.current = requestAnimationFrame(pumpFrame);
-      captureCanvas = reelsCanvas;
-    }
+    const audioTracks: MediaStreamTrack[] = [];
 
-    const videoStream = captureCanvas.captureStream(30);
-    const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-
-    // Mix uploaded MP3/WAV song & built-in BPM Metronome directly into the exported .webm!
+    // Mix uploaded MP3/WAV song & built-in BPM Metronome directly into the exported 1080p60 video!
     if (audioRef.current || metronomeOn) {
       try {
         if (!audioCtxRef.current) {
@@ -855,45 +836,35 @@ export const TimelinePage: React.FC = () => {
           }
           srcNode.connect(dest);
         }
-        tracks.push(...dest.stream.getAudioTracks());
+        audioTracks.push(...dest.stream.getAudioTracks());
       } catch {
         recordDestRef.current = null;
       }
     }
 
-    const combinedStream = new MediaStream(tracks);
-    const hasAudio = combinedStream.getAudioTracks().length > 0;
-    const mimeType =
-      hasAudio && MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-        ? 'video/webm;codecs=vp9,opus'
-        : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm';
+    const activeRec = startBroadcastRecording({
+      sourceCanvas: canvas,
+      aspect: videoAspect,
+      audioTracks,
+      showName,
+      onStop: ({ fileName, ext, sizeMb }) => {
+        recordDestRef.current = null;
+        setIsRecording(false);
+        setRecordSpecLabel(null);
+        martsaGuard.notify({
+          tag: `EXPORTED ${ext.toUpperCase()} · 1080P60`,
+          title: `Saved ${fileName} (${sizeMb} MB)`,
+          description: '14 Mbps 60 FPS Broadcast Video ready for YouTube, TikTok, Reels & Messenger.',
+          tone: 'success',
+        });
+      },
+    });
 
-    const recorder = new MediaRecorder(combinedStream, { mimeType });
-    recordedChunksRef.current = [];
-
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-    };
-    recorder.onstop = () => {
-      if (reelsCropRafRef.current) cancelAnimationFrame(reelsCropRafRef.current);
-      recordDestRef.current = null;
-      const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const suffix = videoAspect === '9:16' ? '-reels-9x16' : '';
-      a.download = `${showName.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'martsa-show'}${suffix}.webm`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setIsRecording(false);
-    };
-
-    recorderRef.current = recorder;
+    if (!activeRec) return;
+    broadcastRecRef.current = activeRec;
+    setRecordSpecLabel(`${activeRec.resolutionLabel} · ${activeRec.fps}fps · ${activeRec.ext.toUpperCase()}`);
     setCurrentTime(0);
     setIsRecording(true);
-    recorder.start();
     setIsPlaying(true);
   };
 
@@ -1446,9 +1417,10 @@ export const TimelinePage: React.FC = () => {
                 </button>
               )}
 
-              {/* Record .webm Video */}
+              {/* Record 1080p60 Broadcast MP4/WebM Video */}
               <button
                 onClick={handleToggleRecord}
+                title="Record crisp 1080p 60 FPS (14 Mbps) Broadcast Video with audio"
                 className="btn-tactile px-2.5 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: isRecording ? '#ef4444' : 'var(--accent-color)',
@@ -1457,11 +1429,24 @@ export const TimelinePage: React.FC = () => {
                 }}
               >
                 {isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3 h-3" />}
-                <span>{isRecording ? 'Stop & Save' : 'Record'}</span>
+                <span>{isRecording ? `Stop (${recordSpecLabel ?? 'REC'})` : 'Record 1080p'}</span>
               </button>
             </div>
           </div>
         </div>
+
+        {/* Parade Route Itinerary Strip (03 Street Sim — click any segment to jump right to its timestamp!) */}
+        {drillMode === 'parade' && (
+          <ParadeItineraryStrip
+            onSelectSet={(setIdx) => {
+              const seg = segments[setIdx];
+              if (seg) {
+                setIsPlaying(false);
+                setCurrentTime(seg.startSec);
+              }
+            }}
+          />
+        )}
 
         {/* Live 2.5D / 3D Real View Stadium Canvas (Drag anywhere in 3D Real View for full 360° Orbit + Vertical Tilt!) */}
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
