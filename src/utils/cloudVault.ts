@@ -15,6 +15,33 @@ export interface CloudUser {
 
 export type MartsaPlan = 'free' | 'pro' | 'corps';
 
+export const MARTSA_PLAN_META: Record<
+  MartsaPlan,
+  { label: string; maxCloudDrills: number; maxMarchers: number; badgeColor: string; summary: string }
+> = {
+  free: {
+    label: 'FREE BETA',
+    maxCloudDrills: 5,
+    maxMarchers: 64,
+    badgeColor: '#0284c7',
+    summary: '5 Private Cloud Drills · Offline Local Unlimited · 3D POV & QR',
+  },
+  pro: {
+    label: 'PRO DIRECTOR',
+    maxCloudDrills: 100,
+    maxMarchers: 300,
+    badgeColor: '#10b981',
+    summary: 'Unlimited Cloud Vault · 300 Marchers · 9:16 Reels & Full PDF Binder',
+  },
+  corps: {
+    label: 'CORPS / SCHOOL',
+    maxCloudDrills: 500,
+    maxMarchers: 300,
+    badgeColor: '#f59e0b',
+    summary: 'Multi-Trainer Team Sync · Priority Support · Full School License',
+  },
+};
+
 export interface UserProfile {
   id: string;
   email: string | null;
@@ -302,6 +329,32 @@ export async function touchMyProfile(user: CloudUser, bandName?: string): Promis
     });
   } catch {
     // non-blocking telemetry
+  }
+}
+
+/** Deletes one private cloud drill owned by the signed-in user (enforced by Postgres RLS) */
+export async function deletePrivateCloudDrill(
+  user: CloudUser,
+  cloudRowId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const env = getEnv();
+  if (!env) return { ok: false, error: 'Supabase not configured' };
+  try {
+    const res = await fetch(
+      `${env.url}/rest/v1/user_drills?id=eq.${encodeURIComponent(cloudRowId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          apikey: env.key,
+          Authorization: `Bearer ${user.accessToken}`,
+          Prefer: 'return=minimal',
+        },
+      }
+    );
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Could not delete cloud drill.' };
   }
 }
 

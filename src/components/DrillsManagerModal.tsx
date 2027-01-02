@@ -15,9 +15,23 @@ import {
   Pencil,
   Download,
   Upload,
+  Cloud,
+  RefreshCw,
 } from 'lucide-react';
 import { useBandStore } from '../store/useBandStore';
 import { martsaGuard } from '../utils/martsaGuard';
+import {
+  deletePrivateCloudDrill,
+  fetchMyPrivateDrills,
+  fetchMyProfile,
+  getStoredCloudUser,
+  isCloudVaultConfigured,
+  logUsageEvent,
+  MARTSA_PLAN_META,
+  syncPrivateDrillToCloud,
+  type CloudDrillSummary,
+  type UserProfile,
+} from '../utils/cloudVault';
 import { buildSharedShowPayload, type SharedShowPayload } from '../utils/shareDrill';
 import {
   decryptMartsaJson,
@@ -54,6 +68,7 @@ type ConfirmAction =
 export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewDrill }) => {
   const {
     showName,
+    bandName,
     setBandName,
     activeDrillId,
     activeDrillPurpose,
@@ -165,7 +180,64 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
     reader.readAsText(file);
   };
 
-  const [tab, setTab] = useState<'active' | 'archived' | 'demos'>('active');
+  const [tab, setTab] = useState<'active' | 'archived' | 'demos' | 'cloud'>('active');
+  const [cloudDrills, setCloudDrills] = useState<CloudDrillSummary[]>([]);
+  const [cloudProfile, setCloudProfile] = useState<UserProfile | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+
+  const cloudUser = getStoredCloudUser();
+  const cloudConfigured = isCloudVaultConfigured();
+
+  const refreshCloudVault = async () => {
+    const user = getStoredCloudUser();
+    if (!user) return;
+    setCloudLoading(true);
+    setCloudError(null);
+    const [drillsRes, prof] = await Promise.all([
+      fetchMyPrivateDrills(user),
+      fetchMyProfile(user),
+    ]);
+    setCloudLoading(false);
+    if (drillsRes.error) setCloudError(drillsRes.error);
+    setCloudDrills(drillsRes.drills);
+    if (prof) setCloudProfile(prof);
+  };
+
+  const handleSyncActiveToCloud = async () => {
+    const user = getStoredCloudUser();
+    if (!user) return;
+    setCloudSyncing(true);
+    setCloudError(null);
+    saveCurrentDrillToLibrary(false);
+    const payload = buildSharedShowPayload({
+      showName,
+      venue,
+      fieldTheme,
+      uniformColors,
+      instruments,
+      performers,
+      props,
+      sets,
+    });
+    const res = await syncPrivateDrillToCloud({
+      user,
+      localDrillId: activeDrillId || 'martsa_active',
+      bandName: bandName || 'My Marching Band',
+      showName: showName || 'Untitled Band Drill',
+      purpose: activeDrillPurpose || 'competition',
+      payload,
+    });
+    setCloudSyncing(false);
+    if (!res.ok) {
+      setCloudError(res.error || 'Could not sync drill to Cloud Vault.');
+      return;
+    }
+    void logUsageEvent(user, 'sync_drill', { players: performers.length, sets: sets.length });
+    setStatusMsg(`Synced "${showName}" privately to your Cloud Vault!`);
+    void refreshCloudVault();
+  };
   const [view, setView] = useState<'library' | 'create' | 'edit' | 'confirm'>('library');
   const [newDrillName, setNewDrillName] = useState('');
   const [newPurpose, setNewPurpose] = useState<DrillPurpose>('competition');
@@ -836,10 +908,170 @@ export const DrillsManagerModal: React.FC<Props> = ({ open, onClose, onStartNewD
           >
             <span>10-Min Demos ({TEN_MIN_SHOW_PRESETS.length})</span>
           </button>
+          <button
+            onClick={() => {
+              setTab('cloud');
+              void refreshCloudVault();
+            }}
+            className="px-3.5 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            style={{
+              backgroundColor: tab === 'cloud' ? '#0284c7' : 'var(--bg-card)',
+              color: tab === 'cloud' ? '#ffffff' : 'var(--text-secondary)',
+              borderColor: tab === 'cloud' ? '#0369a1' : 'var(--border-color)',
+            }}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            <span>Cloud Vault</span>
+          </button>
         </div>
 
-        {/* 10-Minute Predefined Showdown Examples Tab */}
-        {tab === 'demos' ? (
+        {/* Private Cloud Vault Tab (Supabase RLS: owner_id = auth.uid()) */}
+        {tab === 'cloud' ? (
+          <div className="p-5 overflow-y-auto space-y-3 flex-1">
+            {!cloudConfigured || !cloudUser ? (
+              <div
+                className="p-4 rounded-xl border border-l-[3px] space-y-2"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-color)',
+                  borderLeftColor: '#0284c7',
+                }}
+              >
+                <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                  PRIVATE BAND CLOUD VAULT · ROW-LEVEL SECURITY
+                </div>
+                <h3 className="text-sm font-extrabold">
+                  {cloudConfigured ? 'Sign In to Unlock Private Multi-Device Cloud Sync' : 'Offline Guest Mode Active'}
+                </h3>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Your drills are safely saved locally on this device. Sign in with your Director account to sync drills privately to Supabase Cloud so you can design on your laptop and open them on your phone/tablet at field practice — completely invisible to other bands.
+                </p>
+              </div>
+            ) : (() => {
+              const planKey = cloudProfile?.plan ?? 'free';
+              const planMeta = MARTSA_PLAN_META[planKey];
+              return (
+                <>
+                  {/* Account & Plan Tier Card */}
+                  <div
+                    className="p-3.5 rounded-xl border border-l-[3px] flex flex-wrap items-center justify-between gap-3"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-strong)',
+                      borderLeftColor: planMeta.badgeColor,
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className="px-2 py-0.5 rounded font-mono-meta text-[9px] font-extrabold uppercase text-white"
+                          style={{ backgroundColor: planMeta.badgeColor }}
+                        >
+                          {planMeta.label}
+                        </span>
+                        <span className="text-xs font-extrabold truncate">{cloudUser.email}</span>
+                      </div>
+                      <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                        {planMeta.summary}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void refreshCloudVault()}
+                        disabled={cloudLoading}
+                        title="Refresh Private Cloud Drills"
+                        className="p-2 rounded-lg border cursor-pointer hover:opacity-80 disabled:opacity-40"
+                        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSyncActiveToCloud()}
+                        disabled={cloudSyncing}
+                        className="btn-tactile px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        style={{ backgroundColor: '#0284c7', color: '#ffffff' }}
+                      >
+                        <Cloud className="w-3.5 h-3.5" />
+                        <span>{cloudSyncing ? 'Syncing...' : 'Sync Active Drill'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {cloudError && (
+                    <div className="px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-semibold">
+                      {cloudError}
+                    </div>
+                  )}
+
+                  {cloudDrills.length === 0 && !cloudLoading ? (
+                    <div
+                      className="p-6 rounded-xl border border-dashed text-center text-xs"
+                      style={{ borderColor: 'var(--border-color)', color: 'var(--text-secondary)' }}
+                    >
+                      No drills synced to your private Cloud Vault yet. Click <strong>Sync Active Drill</strong> above to back up &ldquo;{showName}&rdquo;!
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {cloudDrills.map((cd) => (
+                        <div
+                          key={cd.id}
+                          className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+                          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-extrabold truncate">{cd.show_name}</div>
+                            <div className="font-mono-meta text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                              {cd.band_name} · {cd.payload?.performers?.length ?? 0}p · {cd.payload?.sets?.length ?? 0} sets · Updated {new Date(cd.updated_at).toLocaleDateString()}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                saveCurrentDrillToLibrary(false);
+                                loadSharedShowPayload(cd.payload);
+                                setStatusMsg(`Loaded "${cd.show_name}" from Private Cloud Vault!`);
+                                handleClose();
+                              }}
+                              className="btn-tactile px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer"
+                              style={{ backgroundColor: '#10b981', color: '#ffffff' }}
+                            >
+                              Open
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await martsaGuard.confirm({
+                                  tag: 'DELETE CLOUD DRILL',
+                                  title: `Delete "${cd.show_name}" from Cloud Vault?`,
+                                  description: 'Removes this cloud backup permanently. Any local copy on your device remains untouched.',
+                                  confirmLabel: 'Delete from Cloud',
+                                  tone: 'danger',
+                                });
+                                if (!ok) return;
+                                const res = await deletePrivateCloudDrill(cloudUser, cd.id);
+                                if (res.ok) {
+                                  setCloudDrills((prev) => prev.filter((item) => item.id !== cd.id));
+                                  setStatusMsg(`Deleted "${cd.show_name}" from Cloud Vault.`);
+                                }
+                              }}
+                              title="Delete from Cloud Vault"
+                              className="p-1.5 rounded-lg border text-rose-500 border-rose-500/40 hover:bg-rose-500 hover:text-white cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        ) : tab === 'demos' ? (
           <div className="p-5 overflow-y-auto space-y-2.5 flex-1">
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
               Load a complete <strong>10-minute (34-Set)</strong> competition showdown drill to test Music Sync, 03 Timeline playback, QR Share, Dot Books, and Video Recording:
