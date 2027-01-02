@@ -57,6 +57,10 @@ export function drawTimeline3DRealView(
     showCrosswalk?: boolean;
     showPinchPoint?: boolean;
     leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+    bannerText?: string;
+    bannerImageUrl?: string;
+    bannerWidthScale?: number;
+    bannerHeightScale?: number;
   }
 ): boolean {
   const engine = getSharedBand3D();
@@ -126,6 +130,10 @@ export function drawStage3DInteractive(
     showCrosswalk?: boolean;
     showPinchPoint?: boolean;
     leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+    bannerText?: string;
+    bannerImageUrl?: string;
+    bannerWidthScale?: number;
+    bannerHeightScale?: number;
   };
   }
 ): Stage3DProjector | null {

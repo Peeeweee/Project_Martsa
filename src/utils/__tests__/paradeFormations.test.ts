@@ -5,6 +5,7 @@ import type { Performer } from '../../types/band';
 import {
   computeParadeFormation,
   DEFAULT_PARADE_CONFIG,
+  getParadeTurnCoaching,
   getPerformerParadeRankFile,
   OVAL_TRACK_DIMENSIONS,
 } from '../paradeFormations';
@@ -113,5 +114,54 @@ describe('Street Parade Formation Engine', () => {
       expect(radialDist).toBeGreaterThanOrEqual(innerR);
       expect(radialDist).toBeLessThanOrEqual(outerR);
     }
+  });
+
+  it('keeps all 3 Parade Street Snake modes (S-Weave, DNA Braid, Slalom) strictly inside street curbs', () => {
+    const venue = { ...DEFAULT_VENUES.parade, width: 120, height: 34 };
+    const cfg = { ...DEFAULT_PARADE_CONFIG, routeStyle: 'street' as const, filesWide: 8 };
+    const bigCorps = Array.from({ length: 128 }, (_, i) => ({
+      id: `m_${i}`,
+      code: `TP-${i + 1}`,
+      name: '',
+      instrumentId: 'trumpet',
+      x: 50,
+      y: 15,
+      facingAngle: 0,
+      elevation: 0,
+    }));
+    for (const snakeId of ['street-serpentine', 'dna-braid', 'street-slalom'] as const) {
+      const moves = computeParadeFormation(snakeId, bigCorps, instMap, venue, cfg);
+      expect(moves).toHaveLength(128);
+      for (const m of moves) {
+        expect(m.x).toBeGreaterThanOrEqual(2);
+        expect(m.x).toBeLessThanOrEqual(venue.width - 2);
+        expect(m.y).toBeGreaterThanOrEqual(2);
+        expect(m.y).toBeLessThanOrEqual(venue.height - 2);
+      }
+    }
+  });
+
+  it('guarantees zero overlapping collisions across 48 marchers in Street Snake modes (S-Weave, DNA Braid, Slalom)', () => {
+    const venue = { ...DEFAULT_VENUES.parade, width: 120, height: 34 };
+    const cfg = { ...DEFAULT_PARADE_CONFIG, routeStyle: 'street' as const, filesWide: 8 };
+    const corps48 = makeSampleBand(48);
+    for (const snakeId of ['street-serpentine', 'dna-braid', 'street-slalom'] as const) {
+      const moves = computeParadeFormation(snakeId, corps48, instMap, venue, cfg);
+      let minDist = Infinity;
+      for (let i = 0; i < moves.length; i++) {
+        for (let j = i + 1; j < moves.length; j++) {
+          const d = Math.hypot(moves[i].x - moves[j].x, moves[i].y - moves[j].y);
+          if (d < minDist) minDist = d;
+        }
+      }
+      expect(minDist).toBeGreaterThanOrEqual(1.85);
+    }
+  });
+
+  it('coaches inside pivot vs outside wing students accurately during 90° Parade turns', () => {
+    const pivot = getParadeTurnCoaching(1, 8, 'Seg 3 · 90° Col Left Turn');
+    const wing = getParadeTurnCoaching(8, 8, 'Seg 3 · 90° Col Left Turn');
+    expect(pivot?.role).toBe('INSIDE PIVOT FILE');
+    expect(wing?.role).toBe('OUTSIDE WING FILE');
   });
 });

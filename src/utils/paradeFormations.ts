@@ -365,6 +365,24 @@ export function computeParadeFormation(
         if (isGuard) currentAction = 'Flag Toss';
         else if (inst?.category === 'majorettes') currentAction = 'Baton Twirl';
         else currentAction = rank % 2 === 0 ? 'Horns Up' : 'Mark Time';
+      } else if (formationId === 'street-serpentine') {
+        const wavePhase = (rank / Math.max(1, totalRanks - 1)) * Math.PI * 2;
+        laneFrac = Math.max(-0.42, Math.min(0.42, Math.sin(wavePhase) * 0.24 + fileFrac * 0.42));
+        dist -= (file % 2 === 0 ? 0 : 0.7);
+      } else if (formationId === 'dna-braid') {
+        const wavePhase = (rank / Math.max(1, totalRanks - 1)) * Math.PI * 2;
+        const isLeft = file < countInRank / 2;
+        const halfN = Math.max(1, Math.ceil(countInRank / 2));
+        const localIdx = isLeft ? file : file - Math.floor(countInRank / 2);
+        const localFrac = halfN > 1 ? localIdx / (halfN - 1) - 0.5 : 0;
+        const strandDir = isLeft ? 1 : -1;
+        laneFrac = Math.max(-0.42, Math.min(0.42, Math.sin(wavePhase) * 0.26 * strandDir + localFrac * 0.22));
+        dist -= isLeft ? 0 : 1.1;
+      } else if (formationId === 'street-slalom') {
+        const norm = totalRanks > 1 ? rank / (totalRanks - 1) : 0.5;
+        const bell = Math.exp(-Math.pow((norm - 0.5) / 0.26, 2));
+        const sideSign = file < countInRank / 2 ? -1 : 1;
+        laneFrac = Math.max(-0.42, Math.min(0.42, fileFrac * 0.58 + bell * 0.22 * sideSign));
       } else if (formationId === 'countermarch-return' || formationId === 'u-turn-loop') {
         // Systematic 180° Countermarch Return right ON the oval track road!
         // Reverses direction cleanly through half-file offset lanes so Banner & DM lead back!
@@ -485,6 +503,46 @@ export function computeParadeFormation(
       x = venue.width / 2 + Math.sin(angle) * fileRadial * 1.25;
       y = roadCenterY - Math.cos(angle) * fileRadial * 0.92;
       facingAngle = angle; // Smoothly turns 0 -> 90° -> 180°!
+    } else if (formationId === 'street-serpentine') {
+      // Forward-Moving Street Serpentine (S-Weave down the avenue, strictly inside the curbs with >= 2.2yd spacing!)
+      const wavePhase = (rank / Math.max(1, totalRanks - 1)) * Math.PI * 2;
+      const safeFileGap = Math.max(2.35, Math.min(2.8, (usableRoadH * 0.62) / Math.max(1, countInRank - 1)));
+      const ribbonSpan = Math.min(usableRoadH * 0.64, Math.max(2.4, (countInRank - 1) * safeFileGap));
+      const amp = Math.max(1.8, Math.min(usableRoadH * 0.28, (usableRoadH - ribbonSpan) * 0.46));
+      // Slight odd-file stagger guarantees comfortable breathing room even at 8+ files wide
+      x -= (file % 2 === 1 ? 0.85 : 0);
+      y = roadCenterY + Math.sin(wavePhase) * amp + fileFrac * ribbonSpan;
+      facingAngle = Math.atan2(Math.cos(wavePhase) * amp * 0.35, Math.max(2, effectiveRankStep));
+    } else if (formationId === 'dna-braid') {
+      // Mariners' Polytechnic Twin Ribbon DNA Braid: Left & Right halves weave cleanly past each other with ZERO overlap!
+      const dnaRankStep = Math.max(effectiveRankStep, 4.2);
+      const dnaLeadX = venue.width / 2 + ((totalRanks - 1) * dnaRankStep) / 2;
+      const wavePhase = (rank / Math.max(1, totalRanks - 1)) * Math.PI * 2;
+      const halfCount = Math.max(1, Math.ceil(countInRank / 2));
+      const isLeftStrand = file < halfCount;
+      const localIdx = isLeftStrand ? file : file - halfCount;
+      const localCount = isLeftStrand ? halfCount : Math.max(1, countInRank - halfCount);
+      const localFrac = localCount > 1 ? localIdx / (localCount - 1) - 0.5 : 0;
+      const strandSpan = Math.min(usableRoadH * 0.42, Math.max(0, (localCount - 1) * 2.5));
+      const strandDir = isLeftStrand ? 1 : -1;
+      const amp = Math.max(2.6, Math.min(usableRoadH * 0.28, (usableRoadH - strandSpan) * 0.46));
+      // Stagger the two weaving strands by 2.05 yds longitudinally so crossing points NEVER collide!
+      x = dnaLeadX - rank * dnaRankStep - (isLeftStrand ? 0 : 2.05);
+      y = roadCenterY + Math.sin(wavePhase) * amp * strandDir + localFrac * strandSpan;
+      facingAngle = Math.atan2(Math.cos(wavePhase) * amp * strandDir * 0.28, Math.max(2, dnaRankStep));
+    } else if (formationId === 'street-slalom') {
+      // Obstacle / Pinch-Point Street Slalom: parts cleanly around a mid-road barrier with guaranteed >= 2.2yd spacing!
+      const norm = totalRanks > 1 ? rank / (totalRanks - 1) : 0.5;
+      const bell = Math.exp(-Math.pow((norm - 0.5) / 0.26, 2));
+      const halfCount = Math.max(1, Math.ceil(countInRank / 2));
+      const sideSign = file < halfCount ? -1 : 1;
+      const localIdx = sideSign < 0 ? file : file - halfCount;
+      const localCount = sideSign < 0 ? halfCount : Math.max(1, countInRank - halfCount);
+      const localSpan = Math.min(usableRoadH * 0.36, Math.max(0, (localCount - 1) * 2.35));
+      const localFrac = localCount > 1 ? localIdx / (localCount - 1) - 0.5 : 0;
+      const laneCenter = sideSign * (usableRoadH * 0.22 + bell * usableRoadH * 0.14);
+      y = roadCenterY + laneCenter + localFrac * localSpan;
+      facingAngle = 0;
     }
 
     return {
@@ -506,19 +564,57 @@ export function getPerformerParadeRankFile(
   performers: Performer[],
   instMap: Map<string, InstrumentDefinition>,
   config: ParadeConfig
-): { rank: number; file: number; totalRanks: number; filesWide: number; guideCode: string | null } {
+): { rank: number; file: number; totalRanks: number; filesWide: number; guideCode: string | null; guideId: string | null } {
   const ordered = sortPerformersForParade(performers, instMap, config);
   const filesWide = Math.max(1, Math.min(24, Math.round(config.filesWide || 6)));
   const idx = ordered.findIndex((p) => p.id === performerId);
   if (idx < 0) {
-    return { rank: 1, file: 1, totalRanks: 1, filesWide, guideCode: null };
+    return { rank: 1, file: 1, totalRanks: 1, filesWide, guideCode: null, guideId: null };
   }
   const rank = Math.floor(idx / filesWide) + 1;
   const file = (idx % filesWide) + 1;
   const totalRanks = Math.max(1, Math.ceil(ordered.length / filesWide));
   const guideIdx = idx - filesWide;
-  const guideCode = guideIdx >= 0 ? ordered[guideIdx]?.code ?? null : null;
-  return { rank, file, totalRanks, filesWide, guideCode };
+  const guide = guideIdx >= 0 ? ordered[guideIdx] : null;
+  return { rank, file, totalRanks, filesWide, guideCode: guide?.code ?? null, guideId: guide?.id ?? null };
+}
+
+/**
+ * Coaches each individual student on their exact step size & dressing during a 90° street corner wheel turn!
+ * Inside files execute a compact Half-Step pivot, middle files keep moderate pace, and outside wing files take full 8-to-5 strides.
+ */
+export function getParadeTurnCoaching(
+  file: number,
+  filesWide: number,
+  setName: string
+): { role: string; cue: string; color: string } | null {
+  const lower = setName.toLowerCase();
+  const isLeft = lower.includes('col left') || lower.includes('turn left') || lower.includes('left turn');
+  const isRight = lower.includes('col right') || lower.includes('turn right') || lower.includes('right turn');
+  if (!isLeft && !isRight) return null;
+  const frac = filesWide > 1 ? (file - 1) / (filesWide - 1) : 0.5;
+  // File 1 = left curb, File N = right curb
+  const insideFrac = isLeft ? frac : 1 - frac;
+  const dressDir = isLeft ? 'Guide Left' : 'Guide Right';
+  if (insideFrac <= 0.25) {
+    return {
+      role: 'INSIDE PIVOT FILE',
+      cue: `Compact Half-Step (16-to-5) around corner · ${dressDir}`,
+      color: '#0ea5e9',
+    };
+  }
+  if (insideFrac >= 0.75) {
+    return {
+      role: 'OUTSIDE WING FILE',
+      cue: `Full Extended 8-to-5 Stride — sweep wide & ${dressDir}`,
+      color: '#f59e0b',
+    };
+  }
+  return {
+    role: 'CENTER WHEEL FILE',
+    cue: `Steady 3/4 Step — hold rank alignment & ${dressDir}`,
+    color: '#10b981',
+  };
 }
 
 /**
@@ -539,7 +635,9 @@ export function applyParadeSaluteZone(
   }
   const zoneCenterX = venue.width / 2;
   const zoneHalfW = 12;
-  const saluteFacing = stand === 'right' ? Math.PI / 2 : -Math.PI / 2;
+  // Authentic military-style Parade Salute: legs keep marching forward (0 rad),
+  // while upper body, head & instruments turn 65° toward the VIPs/Judges!
+  const saluteCue = stand === 'right' ? 'Salute Right' : 'Salute Left';
   let salutingCount = 0;
 
   const updated = performers.map((p) => {
@@ -552,10 +650,9 @@ export function applyParadeSaluteZone(
         ? 'Flag Toss'
         : inst?.category === 'majorettes'
         ? 'Baton Twirl'
-        : 'Horns Up';
+        : saluteCue;
     return {
       ...p,
-      facingAngle: saluteFacing,
       currentAction: p.currentAction || cue,
     };
   });

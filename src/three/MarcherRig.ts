@@ -805,6 +805,8 @@ export function animateMarcherRig(
   const isBodySway = act.includes('sway') || act.includes('groove') || act.includes('dance');
   const isHornFlash = act.includes('180') || act.includes('flash');
   const isRankDip = act.includes('dip') || act.includes('crouch');
+  const isSaluteRight = act.includes('salute right') || act.includes('eyes right');
+  const isSaluteLeft = act.includes('salute left') || act.includes('eyes left');
   const isJazzRun = act.includes('jazz');
   const isHold = act.includes('hold');
   const isFlagSpin = isFlagToss || isBatonTwirl || is360Spin;
@@ -816,6 +818,17 @@ export function animateMarcherRig(
   rig.instrumentGroup.position.set(0, 0, 0);
   rig.instrumentGroup.rotation.set(0, 0, 0);
   rig.headGroup.rotation.x = 0;
+  rig.headGroup.rotation.y = 0;
+
+  // Authentic Military-Style Parade Salute: legs keep marching straight forward,
+  // while head & instrument bells rotate cleanly ±65° toward the VIPs / Reviewing Stand!
+  if (isSaluteRight || isSaluteLeft) {
+    const saluteYaw = isSaluteRight ? -1.12 : 1.12;
+    rig.headGroup.rotation.y = saluteYaw;
+    rig.instrumentGroup.rotation.y = saluteYaw;
+    rig.instrumentGroup.position.y = 0.06;
+    rig.instrumentGroup.rotation.x = -0.18;
+  }
 
   // 1. BPM-Synced Marching Stride + Real Action & Street-Dance Body Motion!
   const beatRad = elapsedSec * (Math.max(40, bpm) / 60) * Math.PI;

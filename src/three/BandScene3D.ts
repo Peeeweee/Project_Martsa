@@ -544,6 +544,12 @@ export class BandScene3D {
   private absentHoleMeshes = new Map<string, THREE.Group>();
   private paradeBannerMesh: THREE.Mesh | null = null;
   private paradeBannerColor = '';
+  private lastBannerCfg: {
+    text?: string;
+    imageUrl?: string;
+    widthScale?: number;
+    heightScale?: number;
+  } = {};
   private lastUniformColors: UniformColors = {
     jacket: '#1e3a8a',
     trousers: '#0f172a',
@@ -840,8 +846,18 @@ export class BandScene3D {
       showCrosswalk?: boolean;
       showPinchPoint?: boolean;
       leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+      bannerText?: string;
+      bannerImageUrl?: string;
+      bannerWidthScale?: number;
+      bannerHeightScale?: number;
     }
   ) {
+    this.lastBannerCfg = {
+      text: paradeLandmarks?.bannerText,
+      imageUrl: paradeLandmarks?.bannerImageUrl,
+      widthScale: paradeLandmarks?.bannerWidthScale,
+      heightScale: paradeLandmarks?.bannerHeightScale,
+    };
     const logoKey = bandLogoUrl ? `${bandLogoUrl.length}:${bandLogoUrl.slice(-24)}` : '';
     const lmKey = `${paradeLandmarks?.judgesStand ?? 'none'}:${paradeLandmarks?.showCrosswalk ? 1 : 0}:${paradeLandmarks?.showPinchPoint ? 1 : 0}:${paradeLandmarks?.leadVehicle ?? 'none'}`;
     const sig = `${venue.type}:${venue.width}:${venue.height}:${fieldTheme}:${sunlightMode}:${venue.tarpImageUrl ?? ''}:${venue.tarpOpacity ?? ''}:${logoKey}:${lmKey}:${JSON.stringify(venue.extraSpace ?? {})}:${JSON.stringify(venue.markers ?? {})}`;
@@ -1477,7 +1493,7 @@ export class BandScene3D {
       }
     }
 
-    // Wide Horizontal 3D Cloth Band Banner stretched cleanly between Banner Bearers (Michigan Rose Parade style!)
+    // Wide Horizontal 3D Cloth Band Banner stretched cleanly between Banner Bearers (BoxGeometry = NEVER mirrored from any angle!)
     const bannerBearers = performers.filter(
       (p) => !p.isAbsent && p.instrumentId.toLowerCase().includes('banner')
     );
@@ -1485,33 +1501,50 @@ export class BandScene3D {
       const a = bannerBearers[0];
       const b = bannerBearers[bannerBearers.length - 1];
       const span = Math.hypot(b.x - a.x, b.y - a.y);
-      if (span >= 1.5 && span <= 24) {
+      if (span >= 1.2 && span <= 26) {
         const bgHex = this.lastUniformColors.jacket || '#1e3a8a';
         const trimHex = this.lastUniformColors.plume || '#facc15';
-        const key = `${bgHex}:${trimHex}`;
+        const label = (this.lastBannerCfg.text || 'MARTSA! CORPS').trim().toUpperCase().slice(0, 32);
+        const imgUrl = this.lastBannerCfg.imageUrl || '';
+        const wScale = Math.max(0.6, Math.min(2.0, this.lastBannerCfg.widthScale ?? 1.0));
+        const hScale = Math.max(0.6, Math.min(1.8, this.lastBannerCfg.heightScale ?? 1.0));
+        const loadedBannerImg = imgUrl
+          ? this.getLoadedImage(imgUrl, () => {
+              this.paradeBannerColor = '';
+            })
+          : null;
+        const key = `${bgHex}:${trimHex}:${label}:${imgUrl.length}:${loadedBannerImg ? 1 : 0}`;
         if (!this.paradeBannerMesh || this.paradeBannerColor !== key) {
           if (this.paradeBannerMesh) {
             this.absentHolesGroup.remove(this.paradeBannerMesh);
           }
           const bc = document.createElement('canvas');
           bc.width = 512;
-          bc.height = 128;
+          bc.height = 160;
           const bctx = bc.getContext('2d')!;
-          bctx.fillStyle = bgHex;
-          bctx.fillRect(0, 0, 512, 128);
-          bctx.strokeStyle = trimHex;
-          bctx.lineWidth = 10;
-          bctx.strokeRect(5, 5, 502, 118);
-          bctx.fillStyle = '#ffffff';
-          bctx.font = '900 42px "JetBrains Mono", ui-monospace, monospace';
-          bctx.textAlign = 'center';
-          bctx.textBaseline = 'middle';
-          bctx.fillText('MARTSA! CORPS', 256, 66);
+          if (loadedBannerImg) {
+            bctx.drawImage(loadedBannerImg, 0, 0, 512, 160);
+          } else {
+            bctx.fillStyle = bgHex;
+            bctx.fillRect(0, 0, 512, 160);
+            bctx.strokeStyle = trimHex;
+            bctx.lineWidth = 10;
+            bctx.strokeRect(5, 5, 502, 150);
+            bctx.fillStyle = '#ffffff';
+            const fontSize = label.length > 20 ? 28 : label.length > 13 ? 34 : 42;
+            bctx.font = `900 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+            bctx.textAlign = 'center';
+            bctx.textBaseline = 'middle';
+            bctx.fillText(label, 256, 82);
+          }
           const bTex = new THREE.CanvasTexture(bc);
           bTex.colorSpace = THREE.SRGBColorSpace;
+          const faceMat = new THREE.MeshBasicMaterial({ map: bTex });
+          const edgeMat = new THREE.MeshBasicMaterial({ color: trimHex });
+          // BoxGeometry maps BOTH front (+Z) and back (-Z) faces left-to-right so text is NEVER mirrored!
           this.paradeBannerMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(1, 1.35),
-            new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
+            new THREE.BoxGeometry(1, 1.35, 0.06),
+            [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, faceMat]
           );
           this.paradeBannerColor = key;
           this.absentHolesGroup.add(this.paradeBannerMesh);
@@ -1520,8 +1553,8 @@ export class BandScene3D {
         const midZ = (a.y + b.y) / 2;
         const angle = Math.atan2(b.y - a.y, b.x - a.x);
         this.paradeBannerMesh.visible = true;
-        this.paradeBannerMesh.position.set(midX, 1.48, midZ);
-        this.paradeBannerMesh.scale.set(Math.max(2.4, span + 0.4), 1, 1);
+        this.paradeBannerMesh.position.set(midX, 1.48 + (hScale - 1) * 0.35, midZ);
+        this.paradeBannerMesh.scale.set(Math.max(2.2, (span + 0.4) * wScale), hScale, 1);
         this.paradeBannerMesh.rotation.set(0, -angle, 0);
       } else if (this.paradeBannerMesh) {
         this.paradeBannerMesh.visible = false;
@@ -1716,6 +1749,10 @@ export class BandScene3D {
       showCrosswalk?: boolean;
       showPinchPoint?: boolean;
       leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+      bannerText?: string;
+      bannerImageUrl?: string;
+      bannerWidthScale?: number;
+      bannerHeightScale?: number;
     };
   }) {
     const {
@@ -1950,6 +1987,10 @@ export class BandScene3D {
       showCrosswalk?: boolean;
       showPinchPoint?: boolean;
       leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+      bannerText?: string;
+      bannerImageUrl?: string;
+      bannerWidthScale?: number;
+      bannerHeightScale?: number;
     };
   }): Stage3DProjector {
     const {
