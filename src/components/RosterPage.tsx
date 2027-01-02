@@ -33,6 +33,7 @@ import {
   decryptMartsaJson,
   isEncryptedMartsaEnvelope,
 } from '../utils/securityGuard';
+import { parseRosterSpreadsheetText } from '../utils/csvRosterImport';
 import type { SharedShowPayload } from '../utils/shareDrill';
 import type {
   DrillPurpose,
@@ -121,6 +122,7 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
     loadDrillFromLibrary,
     loadSharedShowPayload,
     setInstrumentCount,
+    updatePerformer,
     addCustomInstrument,
     updateInstrument,
     removeInstrument,
@@ -135,6 +137,51 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
   } = useBandStore();
 
   const [showUniformDesigner, setShowUniformDesigner] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvDraftText, setCsvDraftText] = useState(
+    'Name, Instrument, Gender\nMaria Santos, Trumpet, Female\nJuan Cruz, Snare Drum, Male\nAna Reyes, Alto Saxophone, Female\nCarlos Tan, Bell Lyre, Male'
+  );
+  const csvFileRef = useRef<HTMLInputElement>(null);
+
+  const parsedCsvPreview = useMemo(
+    () => (showCsvImport ? parseRosterSpreadsheetText(csvDraftText, instruments) : { rows: [], skipped: 0 }),
+    [showCsvImport, csvDraftText, instruments]
+  );
+
+  const handleApplyCsvRoster = () => {
+    const { rows } = parsedCsvPreview;
+    if (rows.length === 0) return;
+    const grouped = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const list = grouped.get(r.instrumentId) ?? [];
+      list.push(r);
+      grouped.set(r.instrumentId, list);
+    }
+    for (const [instId, list] of grouped.entries()) {
+      const existingCount = useBandStore
+        .getState()
+        .performers.filter((p) => p.instrumentId === instId).length;
+      if (list.length > existingCount) {
+        setInstrumentCount(instId, list.length);
+      }
+      const updatedOfInst = useBandStore
+        .getState()
+        .performers.filter((p) => p.instrumentId === instId);
+      list.forEach((row, idx) => {
+        const target = updatedOfInst[idx];
+        if (target) {
+          updatePerformer(target.id, { name: row.name, gender: row.gender });
+        }
+      });
+    }
+    setShowCsvImport(false);
+    martsaGuard.notify({
+      tag: 'ROSTER IMPORTED',
+      title: `Imported ${rows.length} students from CSV / Spreadsheet`,
+      description: 'Assigned exact instruments, names & 3D genders cleanly.',
+      tone: 'success',
+    });
+  };
   const [pitZone, setPitZone] = useState<'front' | 'back'>('front');
   const [pitSpacing, setPitSpacing] = useState<'tight' | 'normal' | 'wide'>('normal');
 
@@ -948,6 +995,20 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
               Quick Presets:
             </span>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCsvImport(true)}
+                className="btn-tactile px-3.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer flex items-center gap-1.5 hover:border-emerald-500"
+                style={{
+                  backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                  borderColor: 'rgba(16, 185, 129, 0.45)',
+                  color: '#059669',
+                }}
+                title="Paste from Excel / Google Sheets or upload a .csv file to populate student names & instruments in 2 seconds"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import CSV / Excel</span>
+              </button>
               {STARTER_TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.id}
@@ -2493,6 +2554,116 @@ export const RosterPage: React.FC<{ onStartNewDrill?: () => void }> = ({ onStart
               >
                 Save Current &amp; Start New →
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === 1-CLICK CSV / EXCEL ROSTER IMPORTER MODAL === */}
+      {showCsvImport && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-[2px]"
+          onClick={() => setShowCsvImport(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-md border overflow-hidden shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="h-[3px] w-full bg-emerald-500" />
+            <div
+              className="px-5 py-3.5 border-b flex items-center justify-between"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <div>
+                <div className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-500">
+                  ROSTER IMPORTER · EXCEL / GOOGLE SHEETS / CSV
+                </div>
+                <h3 className="text-sm font-extrabold mt-0.5">
+                  Import Student Names &amp; Instruments in 2 Seconds
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCsvImport(false)}
+                className="p-1.5 rounded-md border cursor-pointer"
+                style={{ borderColor: 'var(--border-color)' }}
+                aria-label="Close CSV Importer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Paste rows (<code>Name, Instrument, Gender</code>) or upload a <code>.csv</code> file:
+                </span>
+                <input
+                  ref={csvFileRef}
+                  type="file"
+                  accept=".csv,.tsv,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => setCsvDraftText(String(reader.result ?? ''));
+                    reader.readAsText(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => csvFileRef.current?.click()}
+                  className="px-2.5 py-1 rounded-md border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:border-emerald-500 shrink-0"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Upload .csv</span>
+                </button>
+              </div>
+
+              <textarea
+                rows={7}
+                value={csvDraftText}
+                onChange={(e) => setCsvDraftText(e.target.value)}
+                className="w-full p-3 rounded-md border font-mono-meta text-[11px] outline-none resize-y"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-mono-meta font-bold text-emerald-600 dark:text-emerald-400">
+                  ✓ {parsedCsvPreview.rows.length} students matched
+                  {parsedCsvPreview.skipped > 0 ? ` · ${parsedCsvPreview.skipped} skipped` : ''}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCsvImport(false)}
+                    className="px-3 py-1.5 rounded-md border text-xs font-bold cursor-pointer"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={parsedCsvPreview.rows.length === 0}
+                    onClick={handleApplyCsvRoster}
+                    className="px-4 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                  >
+                    Import {parsedCsvPreview.rows.length} Students →
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
