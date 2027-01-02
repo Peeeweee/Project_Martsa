@@ -101,7 +101,9 @@ interface TimelineSegment {
 export const TimelinePage: React.FC = () => {
   const {
     showName,
+    bandName,
     drillMode,
+    studioComplexity,
     paradeConfig,
     bandLogoUrl,
     flagImageUrl,
@@ -169,6 +171,7 @@ export const TimelinePage: React.FC = () => {
   const [orbitYaw3D, setOrbitYaw3D] = useState(0);
   const [orbitTilt3D, setOrbitTilt3D] = useState(1);
   const [autoOrbit3D, setAutoOrbit3D] = useState(false);
+  const [paradeFollowCam, setParadeFollowCam] = useState(true);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const orbitDragRef = useRef<{ active: boolean; startX: number; startY: number; startYaw: number; startTilt: number }>({
     active: false,
@@ -466,10 +469,16 @@ export const TimelinePage: React.FC = () => {
         (drillMode === 'parade' ||
           Boolean(activeSeg && activeSeg.setIndex > 0 && tSec < activeSeg.moveEndSec && activeSeg.moveDur > 0));
 
-      // In Street Parade Oval mode (City Oval / Sports Oval), smoothly march the corps around the oval loop during 03 Street Sim!
+      // In Street Parade mode:
+      // - On Oval tracks: march smoothly around the closed oval loop.
+      // - On City Street with Follow Lead ON: march continuously down the avenue (unless in Standstill Showstop)
+      //   so ranks pass through the Judges Reviewing Stand & trigger the Rank-by-Rank Passing Review Salute Wave!
       const isParadeOval =
         drillMode === 'parade' &&
         (paradeConfig.routeStyle === 'oval' || paradeConfig.routeStyle === 'city-oval');
+      const activeSetObj = activeSeg ? sets[activeSeg.setIndex] : undefined;
+      const isShowstopSeg = activeSetObj?.paradeAudioMode === 'showstop';
+      const marchSpeedYdsPerSec = (Math.max(60, paradeConfig.cadenceBpm || activeBpm) / 60) * 0.625;
       const rawSimPerformers =
         isParadeOval && tSec > 0.05
           ? computeLiveParadeTraversal(
@@ -478,13 +487,30 @@ export const TimelinePage: React.FC = () => {
               venue,
               paradeConfig,
               'forward-march',
-              tSec * (Math.max(60, paradeConfig.cadenceBpm || activeBpm) / 60) * 0.625
+              tSec * marchSpeedYdsPerSec
             )
+          : drillMode === 'parade' && paradeFollowCam && !isShowstopSeg && tSec > 0.05
+          ? (() => {
+              const span = Math.max(40, venue.width - 12);
+              const shift = ((tSec * marchSpeedYdsPerSec * 1.45) % span) - span * 0.35;
+              return framePerformers.map((p) => {
+                let nx = p.x + shift;
+                while (nx > venue.width - 3) nx -= span;
+                while (nx < 3) nx += span;
+                return { ...p, x: Number(nx.toFixed(2)) };
+              });
+            })()
           : framePerformers;
-      const simPerformers =
+      const saluteResult =
         drillMode === 'parade'
-          ? applyParadeSaluteZone(rawSimPerformers, instMap, venue, paradeConfig).performers
-          : rawSimPerformers;
+          ? applyParadeSaluteZone(rawSimPerformers, instMap, venue, paradeConfig)
+          : { performers: rawSimPerformers, salutingCount: 0 };
+      const simPerformers = saluteResult.performers;
+      const salutingCount = saluteResult.salutingCount;
+      const followYawOffset =
+        drillMode === 'parade' && paradeFollowCam && !autoOrbit3D && tSec > 0.05
+          ? Math.sin(tSec * 0.35) * 11
+          : 0;
       const effectiveCameraAngle: CameraAngleId =
         directorCamOn && activeSeg && sets[activeSeg.setIndex]?.cameraAngle
           ? sets[activeSeg.setIndex].cameraAngle!
@@ -511,7 +537,7 @@ export const TimelinePage: React.FC = () => {
             activeBpm,
             isBandMoving,
             lightingMood,
-            autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D,
+            autoOrbit3D ? orbitYaw3D + tSec * 14 : orbitYaw3D + followYawOffset,
             orbitTilt3D,
             timelineZoom,
             frameProps,
@@ -524,6 +550,10 @@ export const TimelinePage: React.FC = () => {
                   showCrosswalk: Boolean(paradeConfig.showCrosswalk),
                   showPinchPoint: Boolean(paradeConfig.showPinchPoint),
                   leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                  bannerText: paradeConfig.bannerText || bandName || 'MARTSA! CORPS',
+                  bannerImageUrl: paradeConfig.bannerImageUrl,
+                  bannerWidthScale: paradeConfig.bannerWidthScale ?? 1,
+                  bannerHeightScale: paradeConfig.bannerHeightScale ?? 1,
                 }
               : undefined
           );
@@ -589,6 +619,10 @@ export const TimelinePage: React.FC = () => {
                 showCrosswalk: Boolean(paradeConfig.showCrosswalk),
                 showPinchPoint: Boolean(paradeConfig.showPinchPoint),
                 leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                bannerText: paradeConfig.bannerText || bandName || 'MARTSA! CORPS',
+                bannerImageUrl: paradeConfig.bannerImageUrl,
+                bannerWidthScale: paradeConfig.bannerWidthScale ?? 1,
+                bannerHeightScale: paradeConfig.bannerHeightScale ?? 1,
               }
             : undefined
         );
@@ -616,7 +650,17 @@ export const TimelinePage: React.FC = () => {
           countTag = `CT ${ct}/${s.counts || 16}`;
         }
 
-        const hudText = `${s.name}  ·  M.${measureNum} (B${beatInMeasure})  ·  ${countTag}  ·  ${bpm} BPM  ·  ${tSec.toFixed(1)}s`;
+        const audioModeTag =
+          drillMode === 'parade' && s.paradeAudioMode
+            ? s.paradeAudioMode === 'cadence'
+              ? '  ·  🥁 CADENCE (REST BRASS)'
+              : s.paradeAudioMode === 'rolloff'
+              ? '  ·  ⚡ 4-CT ROLL-OFF'
+              : s.paradeAudioMode === 'showstop'
+              ? '  ·  🕺 SHOWSTOP'
+              : '  ·  🎺 PARADE SONG'
+            : '';
+        const hudText = `${s.name}  ·  M.${measureNum} (B${beatInMeasure})  ·  ${countTag}  ·  ${bpm} BPM  ·  ${tSec.toFixed(1)}s${audioModeTag}`;
         ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
         const hudW = Math.max(240, ctx.measureText(hudText).width + 26);
 
@@ -628,6 +672,21 @@ export const TimelinePage: React.FC = () => {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(hudText, 27, 28);
+
+        if (drillMode === 'parade' && salutingCount > 0) {
+          const saluteLabel = `★ PASSING REVIEW WAVE · ${salutingCount} SALUTING JUDGES`;
+          ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
+          const sw = ctx.measureText(saluteLabel).width + 22;
+          ctx.fillStyle = '#09090b';
+          ctx.beginPath();
+          ctx.roundRect(14, 48, sw, 22, 6);
+          ctx.fill();
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillText(saluteLabel, 25, 59.5);
+        }
       }
     },
     [
@@ -643,6 +702,7 @@ export const TimelinePage: React.FC = () => {
       orbitYaw3D,
       orbitTilt3D,
       autoOrbit3D,
+      paradeFollowCam,
       timelineZoom,
       cameraAngle,
       venue,
@@ -654,6 +714,7 @@ export const TimelinePage: React.FC = () => {
       sets,
       drillMode,
       paradeConfig,
+      bandName,
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
@@ -959,7 +1020,9 @@ export const TimelinePage: React.FC = () => {
           style={{ borderColor: 'var(--border-color)' }}
         >
           <div className="flex items-center gap-2.5 font-mono-meta text-[11px] uppercase tracking-wider">
-            <span style={{ color: 'var(--text-secondary)' }}>03 · SHOW SIMULATION</span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {drillMode === 'parade' ? '03 · STREET SIM' : '03 · SHOW SIMULATION'}
+            </span>
             <span>·</span>
             <span className="font-bold">
               {currentTime.toFixed(1)}s / {totalDuration.toFixed(1)}s
@@ -974,7 +1037,7 @@ export const TimelinePage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-1.5 flex-nowrap">
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
             {/* Group 1: Camera & View */}
             <div
               className="flex items-center gap-0.5 p-0.5 rounded-full border shrink-0"
@@ -1057,77 +1120,98 @@ export const TimelinePage: React.FC = () => {
                       : '☾ Night'}
                   </button>
 
-                  <button
-                    onClick={() => setAutoOrbit3D((v) => !v)}
-                    title="360° Fly-Around Orbit: smoothly orbits 360° around the band during playback (or drag anywhere on the 3D field to look 360° + tilt!)"
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: autoOrbit3D ? '#0284c7' : 'transparent',
-                      color: autoOrbit3D ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Orbit className="w-3 h-3" />
-                    <span className="hidden md:inline">360° Orbit</span>
-                  </button>
-
-                  <button
-                    onClick={() => setDirectorCamOn((v) => !v)}
-                    title={
-                      directorCamOn
-                        ? 'Per-Set Cam ON: each Set uses its own camera angle (pick any Set below, then change the camera dropdown on the left)'
-                        : 'Per-Set Cam OFF: one camera for the whole show. Turn ON to switch camera angles per Set during playback & Record Video!'
-                    }
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: directorCamOn ? '#10b981' : 'transparent',
-                      color: directorCamOn ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Camera className="w-3 h-3" />
-                    <span className="hidden md:inline">Per-Set Cam</span>
-                  </button>
-
-                  {directorCamOn && sets.length > 1 && (
+                  {drillMode === 'parade' && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const broadcastCycle: CameraAngleId[] = [
-                          'front-press',
-                          'high-bleachers',
-                          'left-sideline',
-                          'top-down',
-                          'right-sideline',
-                          'back-field',
-                        ];
-                        sets.forEach((s, idx) => {
-                          const angle =
-                            idx === 0 || idx === sets.length - 1
-                              ? 'front-press'
-                              : broadcastCycle[idx % broadcastCycle.length];
-                          updateSet(s.id, { cameraAngle: angle });
-                        });
+                      onClick={() => setParadeFollowCam((v) => !v)}
+                      title="Follow Lead Camera: marches the corps continuously down the avenue through the Judges Reviewing Stand"
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: paradeFollowCam ? '#f59e0b' : 'transparent',
+                        color: paradeFollowCam ? '#09090b' : 'var(--text-secondary)',
                       }}
-                      title="Auto-assign varied broadcast camera angles across all Sets for Record Video"
-                      className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors"
                     >
-                      Auto-Mix
+                      <span>{paradeFollowCam ? '● Follow Lead' : 'Follow Lead'}</span>
                     </button>
+                  )}
+
+                  {studioComplexity === 'pro' && (
+                    <>
+                      <button
+                        onClick={() => setAutoOrbit3D((v) => !v)}
+                        title="360° Fly-Around Orbit: smoothly orbits 360° around the band during playback (or drag anywhere on the 3D field to look 360° + tilt!)"
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: autoOrbit3D ? '#0284c7' : 'transparent',
+                          color: autoOrbit3D ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        <Orbit className="w-3 h-3" />
+                        <span className="hidden md:inline">360° Orbit</span>
+                      </button>
+
+                      <button
+                        onClick={() => setDirectorCamOn((v) => !v)}
+                        title={
+                          directorCamOn
+                            ? 'Per-Set Cam ON: each Set uses its own camera angle (pick any Set below, then change the camera dropdown on the left)'
+                            : 'Per-Set Cam OFF: one camera for the whole show. Turn ON to switch camera angles per Set during playback & Record Video!'
+                        }
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: directorCamOn ? '#10b981' : 'transparent',
+                          color: directorCamOn ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span className="hidden md:inline">Per-Set Cam</span>
+                      </button>
+
+                      {directorCamOn && sets.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const broadcastCycle: CameraAngleId[] = [
+                              'front-press',
+                              'high-bleachers',
+                              'left-sideline',
+                              'top-down',
+                              'right-sideline',
+                              'back-field',
+                            ];
+                            sets.forEach((s, idx) => {
+                              const angle =
+                                idx === 0 || idx === sets.length - 1
+                                  ? 'front-press'
+                                  : broadcastCycle[idx % broadcastCycle.length];
+                              updateSet(s.id, { cameraAngle: angle });
+                            });
+                          }}
+                          title="Auto-assign varied broadcast camera angles across all Sets for Record Video"
+                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold cursor-pointer bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors"
+                        >
+                          Auto-Mix
+                        </button>
+                      )}
+                    </>
                   )}
                 </>
               )}
 
-              <button
-                onClick={() => setSplitScreen((v) => !v)}
-                title="Split-Screen Mode: Press Box + Top-Down side-by-side"
-                className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: splitScreen ? '#10b981' : 'transparent',
-                  color: splitScreen ? '#ffffff' : 'var(--text-secondary)',
-                }}
-              >
-                <Columns2 className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Split</span>
-              </button>
+              {studioComplexity === 'pro' && (
+                <button
+                  onClick={() => setSplitScreen((v) => !v)}
+                  title="Split-Screen Mode: Press Box + Top-Down side-by-side"
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: splitScreen ? '#10b981' : 'transparent',
+                    color: splitScreen ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Split</span>
+                </button>
+              )}
 
               <button
                 onClick={() => setCinemaMode((v) => !v)}
@@ -1344,21 +1428,23 @@ export const TimelinePage: React.FC = () => {
               )}
               </div>
 
-              {/* 16:9 Widescreen vs 9:16 TikTok/Reels Vertical Export Toggle */}
-              <button
-                type="button"
-                onClick={() => setVideoAspect((v) => (v === '16:9' ? '9:16' : '16:9'))}
-                disabled={isRecording}
-                title="Switch Record Video format between 16:9 Widescreen and 9:16 Vertical TikTok/Reels!"
-                className="px-2 py-1 rounded-full border text-[10px] font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-50"
-                style={{
-                  backgroundColor: videoAspect === '9:16' ? '#ec4899' : 'var(--bg-card)',
-                  color: videoAspect === '9:16' ? '#ffffff' : 'var(--text-primary)',
-                  borderColor: videoAspect === '9:16' ? '#be185d' : 'var(--border-color)',
-                }}
-              >
-                {videoAspect === '9:16' ? '9:16 Reels' : '16:9'}
-              </button>
+              {/* 16:9 Widescreen vs 9:16 TikTok/Reels Vertical Export Toggle (Pro Mode) */}
+              {studioComplexity === 'pro' && (
+                <button
+                  type="button"
+                  onClick={() => setVideoAspect((v) => (v === '16:9' ? '9:16' : '16:9'))}
+                  disabled={isRecording}
+                  title="Switch Record Video format between 16:9 Widescreen and 9:16 Vertical TikTok/Reels!"
+                  className="px-2 py-1 rounded-full border text-[10px] font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  style={{
+                    backgroundColor: videoAspect === '9:16' ? '#ec4899' : 'var(--bg-card)',
+                    color: videoAspect === '9:16' ? '#ffffff' : 'var(--text-primary)',
+                    borderColor: videoAspect === '9:16' ? '#be185d' : 'var(--border-color)',
+                  }}
+                >
+                  {videoAspect === '9:16' ? '9:16 Reels' : '16:9'}
+                </button>
+              )}
 
               {/* Record .webm Video */}
               <button

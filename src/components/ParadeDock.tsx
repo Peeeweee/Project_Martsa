@@ -15,7 +15,7 @@ import { SECTION_COLORS, SECTION_LABELS } from '../data/instruments';
 import { PARADE_FORMATIONS, sortPerformersForParade } from '../utils/paradeFormations';
 import { martsaGuard } from '../utils/martsaGuard';
 import { SavedChoreoLibraryCard } from './SavedChoreoLibraryCard';
-import type { ParadeStreetWidth, SectionCategory } from '../types/band';
+import type { ParadeFormationId, ParadeStreetWidth, SectionCategory } from '../types/band';
 
 /**
  * Dedicated Swiss-editorial Left Studio Dock for Street Parade Mode (`drillMode === 'parade'`).
@@ -28,6 +28,11 @@ export const ParadeDock: React.FC = () => {
   const {
     performers,
     instruments,
+    sets,
+    activeSetId,
+    duplicateSet,
+    updateSet,
+    setInstrumentCount,
     selectedPerformerIds,
     paradeConfig,
     updateParadeConfig,
@@ -50,6 +55,7 @@ export const ParadeDock: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'moves' | 'order' | 'tools'>('moves');
   const [routeKm, setRouteKm] = useState<1 | 2 | 3>(2);
   const flagFileRef = useRef<HTMLInputElement>(null);
+  const bannerFileRef = useRef<HTMLInputElement>(null);
 
   // Live Parade Block Length & Route Endurance Calculator!
   const filesWide = Math.max(1, Math.min(24, paradeConfig.filesWide || 6));
@@ -61,6 +67,61 @@ export const ParadeDock: React.FC = () => {
   const metersPerMin = (paradeConfig.cadenceBpm || 120) * 0.5715;
   const estRouteMin = Math.max(1, Math.round((routeKm * 1000) / Math.max(1, metersPerMin)));
   const restEveryMin = paradeConfig.cadenceBpm >= 126 ? 10 : paradeConfig.cadenceBpm >= 120 ? 15 : 20;
+  const activeSet = sets.find((s) => s.id === activeSetId) ?? sets[0];
+  const bannerInst = instruments.find((i) => i.id.toLowerCase().includes('banner'));
+  const bannerBearerCount = bannerInst
+    ? performers.filter((p) => p.instrumentId === bannerInst.id).length
+    : 0;
+
+  const appendRouteBlock = (spec: {
+    name: string;
+    formation: ParadeFormationId;
+    counts: number;
+    audioMode: 'cadence' | 'rolloff' | 'song' | 'showstop';
+    notes: string;
+    filesOverride?: number;
+    judgesStand?: 'none' | 'right' | 'left';
+  }) => {
+    const baseId = activeSet?.id ?? sets[sets.length - 1]?.id;
+    const created = baseId ? duplicateSet(baseId) : null;
+    const targetId = created?.id ?? activeSet?.id;
+    if (spec.filesOverride) {
+      updateParadeConfig({ filesWide: spec.filesOverride }, false);
+    }
+    if (spec.judgesStand) {
+      updateParadeConfig({ judgesStand: spec.judgesStand }, false);
+    }
+    applyParadeFormation(spec.formation);
+    if (targetId) {
+      const bpm = paradeConfig.cadenceBpm || 120;
+      const durationSeconds = Number(((spec.counts / Math.max(60, bpm)) * 60).toFixed(1));
+      updateSet(targetId, {
+        name: `Seg ${sets.length + (created ? 1 : 0)} · ${spec.name}`,
+        counts: spec.counts,
+        bpm,
+        durationSeconds,
+        paradeAudioMode: spec.audioMode,
+        notes: spec.notes,
+      });
+    }
+    martsaGuard.notify({
+      tag: 'ROUTE SEGMENT ADDED',
+      title: `${spec.name} (${spec.counts} cts)`,
+      description: spec.notes,
+      tone: 'success',
+    });
+  };
+
+  const quickAddPlayers = (instId: string, delta: number, label: string) => {
+    const cur = performers.filter((p) => p.instrumentId === instId).length;
+    setInstrumentCount(instId, cur + delta);
+    martsaGuard.notify({
+      tag: 'AUTO-REFLOWED BLOCK',
+      title: `Added +${delta} ${label} to their instrument rank`,
+      description: 'Parade Block reflowed cleanly with 0 spacing overlaps.',
+      tone: 'success',
+    });
+  };
 
   const handleUploadFlag = (file: File) => {
     const reader = new FileReader();
@@ -240,6 +301,120 @@ export const ParadeDock: React.FC = () => {
             </div>
           </div>
 
+          {/* Parade Route Sequence Builder — 1-Click Real Street Itinerary */}
+          <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-color)' }}>
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-mono-meta text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                + ROUTE SEQUENCE BUILDER
+              </span>
+              <span className="font-mono-meta text-[8.5px] opacity-65">Adds Segment</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 text-[9.5px] font-bold">
+              {(
+                [
+                  {
+                    label: '🥁 Cadence Ave',
+                    name: 'Cadence Avenue',
+                    formation: 'parade-block' as ParadeFormationId,
+                    counts: 32,
+                    audioMode: 'cadence' as const,
+                    notes: 'Drums-only street cadence — Brass rest chops, hold 8-to-5!',
+                  },
+                  {
+                    label: '🌉 Narrow Bridge',
+                    name: 'Narrow Bridge (4 Files)',
+                    formation: 'parade-block' as ParadeFormationId,
+                    counts: 24,
+                    audioMode: 'cadence' as const,
+                    filesOverride: 4,
+                    notes: 'Compress to 4 files to clear parked cars / narrow bridge.',
+                  },
+                  {
+                    label: '↰ 90° Corner Left',
+                    name: '90° Col Left Turn',
+                    formation: 'corner-turn-left' as ParadeFormationId,
+                    counts: 24,
+                    audioMode: 'cadence' as const,
+                    notes: 'Inside file half-steps; outside wing sweeps full 8-to-5.',
+                  },
+                  {
+                    label: '🎺 Judges Review',
+                    name: 'Judges Stand Salute',
+                    formation: 'review-salute-right' as ParadeFormationId,
+                    counts: 32,
+                    audioMode: 'song' as const,
+                    judgesStand: 'right' as const,
+                    notes: 'Eyes Right + Horns Up passing Judges Stand — full parade song!',
+                  },
+                  {
+                    label: '🕺 Plaza Showstop',
+                    name: 'Plaza Street Showstop',
+                    formation: 'street-spread' as ParadeFormationId,
+                    counts: 32,
+                    audioMode: 'showstop' as const,
+                    notes: 'Curb-to-curb showcase spread — high-energy crowd feature!',
+                  },
+                  {
+                    label: '↺ Countermarch',
+                    name: 'Return Countermarch',
+                    formation: 'countermarch-return' as ParadeFormationId,
+                    counts: 32,
+                    audioMode: 'rolloff' as const,
+                    notes: '4-count drum roll-off into 180° inside-out street return.',
+                  },
+                ]
+              ).map((blk) => (
+                <button
+                  key={blk.name}
+                  type="button"
+                  onClick={() => appendRouteBlock(blk)}
+                  className="py-1.5 px-2 rounded-md border text-left cursor-pointer hover:border-emerald-500 transition-colors truncate"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                  title={blk.notes}
+                >
+                  {blk.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Active Segment Audio Mode Tag (Cadence / Roll-Off / Song / Showstop) */}
+            {activeSet && (
+              <div className="pt-1.5 space-y-1">
+                <div className="flex items-center justify-between font-mono-meta text-[8.5px]">
+                  <span className="uppercase font-bold opacity-70">Active Segment Audio</span>
+                  <span className="font-bold text-amber-500 truncate max-w-[110px]">{activeSet.name}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-[9px] font-extrabold">
+                  {(
+                    [
+                      { id: 'cadence', label: '🥁 Cadence' },
+                      { id: 'rolloff', label: '⚡ Roll-Off' },
+                      { id: 'song', label: '🎺 Song' },
+                      { id: 'showstop', label: '🕺 Stop' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = (activeSet.paradeAudioMode ?? 'song') === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => updateSet(activeSet.id, { paradeAudioMode: mode.id })}
+                        className="py-1 rounded-md border cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? '#f59e0b' : 'var(--bg-panel)',
+                          color: active ? '#09090b' : 'var(--text-secondary)',
+                          borderColor: active ? '#f59e0b' : 'var(--border-color)',
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Parade Route Endurance & Block Length Calculator */}
           <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-color)' }}>
             <div className="flex items-center justify-between gap-1">
@@ -390,6 +565,51 @@ export const ParadeDock: React.FC = () => {
 
         {activeTab === 'moves' ? (
           <>
+            {/* Curb-Safe Forward-Moving Parade Street Snake (S-Weave · DNA Braid · Slalom) */}
+            <div
+              className="p-2.5 rounded-lg border border-l-[3px] space-y-1.5"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                borderLeftColor: '#0891b2',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                  PARADE STREET SNAKE
+                </span>
+                <span className="font-mono-meta text-[8.5px] opacity-65">Curb-Safe</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-[9.5px] font-extrabold">
+                {(
+                  [
+                    { id: 'street-serpentine', label: 'S-Weave', title: 'Forward-moving street S-curve between left & right curbs' },
+                    { id: 'dna-braid', label: 'DNA Braid', title: 'Twin ribbon cross-weave (Mariners Polytechnic style)' },
+                    { id: 'street-slalom', label: 'Slalom', title: 'Weave cleanly around a mid-road obstacle & re-align' },
+                  ] as const
+                ).map((sn) => (
+                  <button
+                    key={sn.id}
+                    type="button"
+                    title={sn.title}
+                    onClick={() => {
+                      applyParadeFormation(sn.id, `Street Snake: ${sn.label}`);
+                      martsaGuard.notify({
+                        tag: 'PARADE SNAKE',
+                        title: sn.label,
+                        description: 'Curb-safe forward street weave applied cleanly!',
+                        tone: 'success',
+                      });
+                    }}
+                    className="py-1.5 px-1 rounded-md border cursor-pointer hover:border-cyan-500 transition-colors"
+                    style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                  >
+                    {sn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Low-Fatigue Forward-Marching Parade Formations + Systematic Return */}
             <div className="space-y-1.5">
               <div className="font-mono-meta text-[9.5px] font-bold uppercase tracking-wider px-0.5" style={{ color: 'var(--text-secondary)' }}>
@@ -637,6 +857,8 @@ export const ParadeDock: React.FC = () => {
               </span>
               <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
                 {[
+                  'Salute Right',
+                  'Salute Left',
                   'Body Sway',
                   '180° Flash',
                   'Rank Dip',
@@ -689,6 +911,165 @@ export const ParadeDock: React.FC = () => {
               >
                 Clear Visual Cues
               </button>
+            </div>
+
+            {/* Customizable 3D Horizontal Band Banner (Text, Image Art, Width & Height!) */}
+            <div
+              className="p-2.5 rounded-lg border border-l-[3px] space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                borderLeftColor: '#E5482B',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  3D BAND BANNER
+                </span>
+                <span className="font-mono-meta text-[8.5px] opacity-65">
+                  {bannerBearerCount >= 2 ? `${bannerBearerCount} Bearers ✓` : 'Needs 2+ Bearers'}
+                </span>
+              </div>
+
+              {bannerInst && bannerBearerCount < 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInstrumentCount(bannerInst.id, 2);
+                    martsaGuard.notify({
+                      tag: 'BANNER BEARERS ADDED',
+                      title: 'Added 2 Parade Banner Bearers to Rank 1',
+                      description: 'Your 3D Horizontal Band Banner is now live at the front of the parade!',
+                      tone: 'success',
+                    });
+                  }}
+                  className="w-full py-1.5 px-2 rounded-md border border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-extrabold cursor-pointer hover:bg-amber-500 hover:text-black transition-colors"
+                >
+                  + Add 2 Banner Bearers to Front Rank
+                </button>
+              )}
+
+              <input
+                type="text"
+                value={paradeConfig.bannerText ?? ''}
+                onChange={(e) => updateParadeConfig({ bannerText: e.target.value }, false)}
+                placeholder="Custom banner text (e.g. LAS PIÑAS BAND)"
+                className="w-full px-2 py-1 rounded-md border text-[10.5px] font-bold outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+
+              <input
+                ref={bannerFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      updateParadeConfig({ bannerImageUrl: reader.result }, false);
+                      martsaGuard.notify({ tag: 'BANNER ART', title: 'Applied custom 3D banner art', tone: 'success' });
+                    }
+                  };
+                  reader.readAsDataURL(f);
+                  e.target.value = '';
+                }}
+              />
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => bannerFileRef.current?.click()}
+                  className="flex-1 py-1 px-2 rounded-md border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer hover:border-[#E5482B]"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{paradeConfig.bannerImageUrl ? 'Change Art' : 'Upload Banner Art'}</span>
+                </button>
+                {paradeConfig.bannerImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateParadeConfig({ bannerImageUrl: undefined }, false)}
+                    title="Clear custom banner art"
+                    className="p-1 rounded-md border text-rose-500 cursor-pointer"
+                    style={{ borderColor: 'var(--border-color)' }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <label className="space-y-0.5">
+                  <div className="flex items-center justify-between font-mono-meta text-[8.5px]">
+                    <span className="opacity-70">WIDTH</span>
+                    <span className="font-bold">{Math.round((paradeConfig.bannerWidthScale ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={2.0}
+                    step={0.1}
+                    value={paradeConfig.bannerWidthScale ?? 1}
+                    onChange={(e) => updateParadeConfig({ bannerWidthScale: Number(e.target.value) }, false)}
+                    className="w-full accent-[#E5482B] cursor-pointer"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <div className="flex items-center justify-between font-mono-meta text-[8.5px]">
+                    <span className="opacity-70">HEIGHT</span>
+                    <span className="font-bold">{Math.round((paradeConfig.bannerHeightScale ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.8}
+                    step={0.1}
+                    value={paradeConfig.bannerHeightScale ?? 1}
+                    onChange={(e) => updateParadeConfig({ bannerHeightScale: Number(e.target.value) }, false)}
+                    className="w-full accent-[#E5482B] cursor-pointer"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Quick Inline Add Players (Auto-Reflows into Parade Block without leaving 02!) */}
+            <div
+              className="p-2.5 rounded-xl border space-y-1.5"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono-meta text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  + QUICK ADD TO BLOCK
+                </span>
+                <span className="font-mono-meta text-[8.5px] opacity-60">Auto-Reflow</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
+                {[
+                  { id: 'trumpet', label: '+2 Trumpets' },
+                  { id: 'snare', label: '+2 Snares' },
+                  { id: 'alto_sax', label: '+2 Alto Sax' },
+                  { id: 'color_guard', label: '+2 Guard' },
+                ]
+                  .filter((q) => instruments.some((ins) => ins.id === q.id))
+                  .map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => quickAddPlayers(q.id, 2, q.label.replace('+2 ', ''))}
+                      className="py-1.5 rounded-md border cursor-pointer hover:border-emerald-500 transition-colors"
+                      style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+              </div>
             </div>
 
             {/* Color Guard Flag Design Upload */}

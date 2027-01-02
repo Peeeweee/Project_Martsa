@@ -50,7 +50,7 @@ import {
 } from '../utils/stadiumRenderer';
 import { interpolatePerformersBetweenSets } from '../utils/transitions';
 import { formatMarchingCoordinate } from '../utils/coordinates';
-import { getPerformerParadeRankFile } from '../utils/paradeFormations';
+import { getPerformerParadeRankFile, getParadeTurnCoaching } from '../utils/paradeFormations';
 import { paradeCadence } from '../utils/paradeCadence';
 import { syncStudentRehearsalCheckIn } from '../utils/rehearsalSync';
 import { drawFirstPerson3DPOV, drawStage3DInteractive } from '../utils/firstPerson3D';
@@ -376,8 +376,16 @@ export const PlayerPOVPage: React.FC = () => {
         }
       }
     }
+    if (drillMode === 'parade') {
+      const instMapLocal = new Map(instruments.map((ins) => [ins.id, ins]));
+      const pf = getPerformerParadeRankFile(myPerformer.id, setPerformers, instMapLocal, paradeConfig);
+      if (pf.guideId) {
+        const exactGuide = setPerformers.find((p) => p.id === pf.guideId);
+        if (exactGuide) front = exactGuide;
+      }
+    }
     return { left, right, front, back };
-  }, [myPerformer, setPerformers, drillMode]);
+  }, [myPerformer, setPerformers, drillMode, instruments, paradeConfig]);
 
   const linkedProp = useMemo(
     () => (myPerformer ? props.find((pr) => pr.linkedCrewIds.includes(myPerformer.id)) ?? null : null),
@@ -1352,6 +1360,24 @@ export const PlayerPOVPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* Outdoor Field Sunlight High-Contrast Toggle for students practicing under bright sun! */}
+            <button
+              type="button"
+              onClick={() =>
+                setPovLightingMood((m) => (m === 'midday' ? 'night' : 'midday'))
+              }
+              title="Outdoor Field Sunlight Mode: switches between bright Midday Sunlight and Night Stadium lighting for outdoor practice"
+              className="px-2.5 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor: povLightingMood === 'midday' ? '#facc15' : 'var(--bg-card)',
+                borderColor: povLightingMood === 'midday' ? '#ca8a04' : 'var(--border-strong)',
+                color: povLightingMood === 'midday' ? '#09090b' : 'var(--text-primary)',
+              }}
+            >
+              <span>{povLightingMood === 'midday' ? '☀' : '☾'}</span>
+              <span>{povLightingMood === 'midday' ? 'Sunlight ON' : 'Night'}</span>
+            </button>
+
             {/* V4 Hero-First 4-Mode Camera Switcher: 3D Eye + PiP / Quad Real View / 2.5D / Blimp */}
             <div
               className="flex items-center p-0.5 rounded-full border text-[11px] font-bold"
@@ -1604,6 +1630,87 @@ export const PlayerPOVPage: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* Mobile-First Thumb-Friendly Outdoor Practice Bar (Phones & Portrait Tablets!) */}
+        {myPerformer && currentSet && (
+          <div
+            className="lg:hidden px-3 py-2 border-t grid grid-cols-3 gap-1.5 shrink-0 select-none"
+            style={{
+              backgroundColor: sunlightMode ? '#ffffff' : 'var(--bg-card)',
+              borderColor: sunlightMode ? '#09090b' : 'var(--border-color)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const key = `${showName}::${myPerformer.code}`;
+                const next = { ...checkedInMap, [key]: !checkedInMap[key] };
+                setCheckedInMap(next);
+                try {
+                  localStorage.setItem('martsa-student-checked-in', JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                if (next[key] && myPerformer.isAbsent) {
+                  togglePerformersAbsent([myPerformer.id]);
+                }
+                const masteredSetIds = sets
+                  .filter((s) => Boolean(learnedMap[`${showName}::${myPerformer.code}::${s.id}`]))
+                  .map((s) => s.id);
+                void syncStudentRehearsalCheckIn({
+                  showName,
+                  activeDrillId,
+                  performerCode: myPerformer.code,
+                  isPresent: Boolean(next[key]),
+                  masteredSetIds,
+                });
+              }}
+              className="py-2 rounded-lg border text-xs font-black cursor-pointer"
+              style={{
+                backgroundColor: checkedInMap[`${showName}::${myPerformer.code}`]
+                  ? '#0284c7'
+                  : 'var(--bg-panel)',
+                borderColor: '#0284c7',
+                color: checkedInMap[`${showName}::${myPerformer.code}`]
+                  ? '#ffffff'
+                  : 'var(--text-primary)',
+              }}
+            >
+              {checkedInMap[`${showName}::${myPerformer.code}`] ? 'Here ✓' : "I'm Here"}
+            </button>
+            <button
+              type="button"
+              onClick={handleTogglePlayMove}
+              disabled={!nextSet}
+              className="py-2 rounded-lg border text-xs font-black cursor-pointer disabled:opacity-40"
+              style={{
+                backgroundColor: isPlayingMove ? '#ef4444' : '#f59e0b',
+                borderColor: isPlayingMove ? '#b91c1c' : '#d97706',
+                color: isPlayingMove ? '#ffffff' : '#09090b',
+              }}
+            >
+              {isPlayingMove ? '■ Stop' : '▶ My Move'}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSetLearned(currentSet.id)}
+              className="py-2 rounded-lg border text-xs font-black cursor-pointer"
+              style={{
+                backgroundColor: learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
+                  ? '#10b981'
+                  : 'var(--bg-panel)',
+                borderColor: '#10b981',
+                color: learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
+                  ? '#ffffff'
+                  : 'var(--text-primary)',
+              }}
+            >
+              {learnedMap[`${showName}::${myPerformer.code}::${currentSet.id}`]
+                ? 'Got It! ✓'
+                : 'Mark Ready'}
+            </button>
+          </div>
+        )}
 
         {/* Docked Bottom Transport Bar (Never overlaps BLIMP CAM or MARCHER CAM!) */}
         <div
@@ -2257,16 +2364,40 @@ export const PlayerPOVPage: React.FC = () => {
                     <div className="min-w-0">
                       <div className="text-sm font-extrabold leading-snug">
                         {moveInfo.steps === 0
-                          ? `Hold Your Spot`
+                          ? drillMode === 'parade'
+                            ? 'March Forward in Rank'
+                            : 'Hold Your Spot'
                           : `Walk ${moveInfo.direction}`}
                       </div>
                       <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                         {moveInfo.steps === 0
-                          ? `Stay put into ${nextSet.name} (${moveInfo.counts} counts)`
+                          ? drillMode === 'parade'
+                            ? `Hold block spacing down the street into ${nextSet.name} (${moveInfo.counts} counts)`
+                            : `Stay put into ${nextSet.name} (${moveInfo.counts} counts)`
                           : `${moveInfo.steps} steps in ${moveInfo.counts} counts · ${moveInfo.bpm} BPM`}
                       </div>
                     </div>
                   </div>
+                  {drillMode === 'parade' && (() => {
+                    const pf = getPerformerParadeRankFile(myPerformer.id, setPerformers, instMap, paradeConfig);
+                    const turnCoach = getParadeTurnCoaching(pf.file, pf.filesWide, nextSet.name) ?? getParadeTurnCoaching(pf.file, pf.filesWide, currentSet?.name ?? '');
+                    if (!turnCoach) return null;
+                    return (
+                      <div
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-l-[3px]"
+                        style={{
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-color)',
+                          borderLeftColor: turnCoach.color,
+                        }}
+                      >
+                        <div className="font-mono-meta text-[9px] font-extrabold uppercase tracking-wider" style={{ color: turnCoach.color }}>
+                          {turnCoach.role}
+                        </div>
+                        <div>{turnCoach.cue}</div>
+                      </div>
+                    );
+                  })()}
 
                   {moveInfo.steps > 0 && (() => {
                     const yds = moveInfo.steps * 0.625;
@@ -2651,22 +2782,49 @@ export const PlayerPOVPage: React.FC = () => {
                       <tr key={s.id} style={{ borderColor: 'var(--border-color)' }}>
                         <td className="py-2.5 pr-3 font-bold whitespace-nowrap">{s.name}</td>
                         <td className="py-2.5 pr-3">
-                          <svg width="80" height="40" viewBox="0 0 80 40" className="rounded border bg-emerald-950/80" style={{ borderColor: 'var(--border-color)' }}>
-                            <line x1="40" y1="0" x2="40" y2="40" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
-                            <line x1="20" y1="0" x2="20" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
-                            <line x1="60" y1="0" x2="60" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
-                            <line x1="0" y1="20" x2="80" y2="20" stroke="rgba(255,255,255,0.18)" strokeDasharray="2 2" strokeWidth="0.7" />
-                            {prevSpot && (
-                              <line x1={pmx} y1={pmy} x2={mx} y2={my} stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2 1" />
-                            )}
-                            <circle cx={mx} cy={my} r="3.4" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
-                          </svg>
+                          {drillMode === 'parade' ? (
+                            <svg width="80" height="40" viewBox="0 0 80 40" className="rounded border bg-zinc-900" style={{ borderColor: 'var(--border-color)' }}>
+                              <line x1="0" y1="5" x2="80" y2="5" stroke="rgba(255,255,255,0.65)" strokeWidth="1" />
+                              <line x1="0" y1="35" x2="80" y2="35" stroke="rgba(255,255,255,0.65)" strokeWidth="1" />
+                              <line x1="0" y1="20" x2="80" y2="20" stroke="#f59e0b" strokeDasharray="4 3" strokeWidth="1.2" />
+                              {prevSpot && (
+                                <line x1={pmx} y1={pmy} x2={mx} y2={my} stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2 1" />
+                              )}
+                              <circle cx={mx} cy={my} r="3.4" fill="#f59e0b" stroke="#ffffff" strokeWidth="1" />
+                            </svg>
+                          ) : (
+                            <svg width="80" height="40" viewBox="0 0 80 40" className="rounded border bg-emerald-950/80" style={{ borderColor: 'var(--border-color)' }}>
+                              <line x1="40" y1="0" x2="40" y2="40" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
+                              <line x1="20" y1="0" x2="20" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+                              <line x1="60" y1="0" x2="60" y2="40" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+                              <line x1="0" y1="20" x2="80" y2="20" stroke="rgba(255,255,255,0.18)" strokeDasharray="2 2" strokeWidth="0.7" />
+                              {prevSpot && (
+                                <line x1={pmx} y1={pmy} x2={mx} y2={my} stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2 1" />
+                              )}
+                              <circle cx={mx} cy={my} r="3.4" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
+                            </svg>
+                          )}
                         </td>
                         <td className="py-2.5 pr-3 font-mono-meta whitespace-nowrap">
                           {idx === 0 ? `Hold ${s.holdSeconds}s` : `${s.counts} cts (${s.durationSeconds}s)`}
                         </td>
                         <td className="py-2.5 pr-3">
-                          {spot ? formatFieldCoord(spot.x, spot.y, venue) : '—'}
+                          {spot
+                            ? drillMode === 'parade'
+                              ? (() => {
+                                  const dy = spot.y - venue.height / 2;
+                                  const lat = Math.round(Math.abs(dy) * 1.6);
+                                  const lane =
+                                    lat === 0
+                                      ? 'Centerline'
+                                      : dy < 0
+                                      ? `${lat} st Left of Center`
+                                      : `${lat} st Right of Center`;
+                                  const pf = getPerformerParadeRankFile(myPerformer.id, setPerformers, instMap, paradeConfig);
+                                  return `Rank ${pf.rank} · File ${pf.file} (${lane})`;
+                                })()
+                              : formatFieldCoord(spot.x, spot.y, venue)
+                            : '—'}
                         </td>
                         <td className="py-2.5">
                           {spot?.action ? (
