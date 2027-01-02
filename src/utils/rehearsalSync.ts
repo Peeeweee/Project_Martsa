@@ -26,6 +26,7 @@ export interface LiveRehearsalState {
 }
 
 const CHANNEL_NAME = 'martsa-rehearsal-sync-v1';
+let cloudTableUnavailable = false;
 
 function getSupabaseEnv(): { url: string; key: string } | null {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
@@ -104,7 +105,7 @@ export async function syncStudentRehearsalCheckIn(params: {
   broadcastLocalUpdate(drillKey);
 
   const env = getSupabaseEnv();
-  if (!env) return false;
+  if (!env || cloudTableUnavailable) return false;
 
   try {
     const res = await fetch(
@@ -126,6 +127,10 @@ export async function syncStudentRehearsalCheckIn(params: {
         }),
       }
     );
+    if (res.status === 404) {
+      cloudTableUnavailable = true;
+      return false;
+    }
     return res.ok;
   } catch {
     return false;
@@ -137,7 +142,7 @@ export async function fetchCloudRehearsalCheckIns(
   drillKey: string
 ): Promise<{ ok: boolean; rows: RehearsalCheckInRecord[] }> {
   const env = getSupabaseEnv();
-  if (!env) return { ok: false, rows: [] };
+  if (!env || cloudTableUnavailable) return { ok: false, rows: [] };
 
   try {
     const res = await fetch(
@@ -149,6 +154,10 @@ export async function fetchCloudRehearsalCheckIns(
         },
       }
     );
+    if (res.status === 404) {
+      cloudTableUnavailable = true;
+      return { ok: false, rows: [] };
+    }
     if (!res.ok) return { ok: false, rows: [] };
     const rows = (await res.json()) as RehearsalCheckInRecord[];
     return { ok: true, rows: Array.isArray(rows) ? rows : [] };

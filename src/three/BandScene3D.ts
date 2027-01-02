@@ -1255,23 +1255,25 @@ export class BandScene3D {
 
       if (paradeLandmarks.showCrosswalk) {
         const isOval = fieldTheme === 'turf-green' || fieldTheme === 'high-contrast';
-        const cwX = W / 2 + 18;
-        const laneTop = isOval ? H * 0.77 : H * 0.12;
-        const laneBot = isOval ? H * 0.94 : H * 0.88;
-        const stripeMat = new THREE.MeshBasicMaterial({
-          color: '#f8fafc',
-          transparent: true,
-          opacity: 0.82,
-          side: THREE.DoubleSide,
-        });
-        const stripes = 6;
-        const span = laneBot - laneTop;
-        for (let i = 0; i < stripes; i++) {
-          const zPos = laneTop + ((i + 0.5) / stripes) * span;
-          const stripe = new THREE.Mesh(new THREE.PlaneGeometry(3.4, (span / stripes) * 0.52), stripeMat);
-          stripe.rotation.x = -Math.PI / 2;
-          stripe.position.set(cwX, 0.04, zPos);
-          this.stadiumGroup.add(stripe);
+        if (!isOval) {
+          const cwX = W / 2 + 18;
+          const laneTop = H * 0.12;
+          const laneBot = H * 0.88;
+          const stripeMat = new THREE.MeshBasicMaterial({
+            color: '#f8fafc',
+            transparent: true,
+            opacity: 0.82,
+            side: THREE.DoubleSide,
+          });
+          const stripes = 6;
+          const span = laneBot - laneTop;
+          for (let i = 0; i < stripes; i++) {
+            const zPos = laneTop + ((i + 0.5) / stripes) * span;
+            const stripe = new THREE.Mesh(new THREE.PlaneGeometry(3.4, (span / stripes) * 0.52), stripeMat);
+            stripe.rotation.x = -Math.PI / 2;
+            stripe.position.set(cwX, 0.04, zPos);
+            this.stadiumGroup.add(stripe);
+          }
         }
       }
 
