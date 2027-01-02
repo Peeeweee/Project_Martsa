@@ -5,6 +5,8 @@ import {
   ChevronDown,
   Flag,
   Footprints,
+  ListOrdered,
+  Wrench,
   Undo2,
   Redo2,
   Upload,
@@ -33,6 +35,7 @@ export const ParadeDock: React.FC = () => {
     duplicateSet,
     updateSet,
     setInstrumentCount,
+    updatePerformer,
     selectedPerformerIds,
     paradeConfig,
     updateParadeConfig,
@@ -51,7 +54,7 @@ export const ParadeDock: React.FC = () => {
     setFlagImageUrl,
   } = useBandStore();
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [activeTab, setActiveTab] = useState<'moves' | 'order' | 'tools'>('moves');
   const [routeKm, setRouteKm] = useState<1 | 2 | 3>(2);
   const flagFileRef = useRef<HTMLInputElement>(null);
@@ -161,28 +164,48 @@ export const ParadeDock: React.FC = () => {
   };
 
   if (collapsed) {
+    const railItems: Array<{ id: 'moves' | 'order' | 'tools'; label: string; icon: React.ReactNode }> = [
+      { id: 'moves', label: 'Moves', icon: <Footprints className="w-3.5 h-3.5" /> },
+      { id: 'order', label: 'Order', icon: <ListOrdered className="w-3.5 h-3.5" /> },
+      { id: 'tools', label: 'Tools', icon: <Wrench className="w-3.5 h-3.5" /> },
+    ];
     return (
       <div
-        className="glass-panel absolute top-3 left-3 z-20 rounded-2xl p-1.5 flex flex-col gap-1 shadow-xl select-none"
-        style={{ color: 'var(--text-primary)' }}
+        className="absolute top-3 left-3 z-20 w-[48px] rounded-md border p-1 flex flex-col gap-1 shadow-md select-none"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-strong)',
+          color: 'var(--text-primary)',
+        }}
       >
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          title="Open Street Parade Studio"
-          className="px-2.5 py-2 rounded-xl text-[10px] font-extrabold flex flex-col items-center gap-1 cursor-pointer bg-amber-500 text-black"
-        >
-          <Footprints className="w-4 h-4" />
-          <span>Parade</span>
-        </button>
+        {railItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              setActiveTab(item.id);
+              setCollapsed(false);
+            }}
+            title={`Open Street Parade · ${item.label}`}
+            className="py-1.5 px-1 rounded text-[9px] font-mono-meta font-bold uppercase flex flex-col items-center gap-0.5 cursor-pointer hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
       </div>
     );
   }
 
   return (
     <aside
-      className="glass-panel absolute top-3 left-3 bottom-16 z-20 w-[268px] rounded-2xl flex flex-col overflow-hidden shadow-xl select-none"
-      style={{ color: 'var(--text-primary)' }}
+      className="absolute top-3 left-3 bottom-14 z-20 w-[252px] rounded-md border flex flex-col overflow-hidden shadow-xl select-none"
+      style={{
+        backgroundColor: 'var(--bg-panel)',
+        borderColor: 'var(--border-strong)',
+        color: 'var(--text-primary)',
+      }}
     >
       {/* Header */}
       <div
@@ -313,7 +336,7 @@ export const ParadeDock: React.FC = () => {
               {(
                 [
                   {
-                    label: '🥁 Cadence Ave',
+                    label: 'Cadence Ave',
                     name: 'Cadence Avenue',
                     formation: 'parade-block' as ParadeFormationId,
                     counts: 32,
@@ -321,7 +344,7 @@ export const ParadeDock: React.FC = () => {
                     notes: 'Drums-only street cadence — Brass rest chops, hold 8-to-5!',
                   },
                   {
-                    label: '🌉 Narrow Bridge',
+                    label: '4-File Bridge',
                     name: 'Narrow Bridge (4 Files)',
                     formation: 'parade-block' as ParadeFormationId,
                     counts: 24,
@@ -330,7 +353,7 @@ export const ParadeDock: React.FC = () => {
                     notes: 'Compress to 4 files to clear parked cars / narrow bridge.',
                   },
                   {
-                    label: '↰ 90° Corner Left',
+                    label: '90° Col Left',
                     name: '90° Col Left Turn',
                     formation: 'corner-turn-left' as ParadeFormationId,
                     counts: 24,
@@ -338,7 +361,7 @@ export const ParadeDock: React.FC = () => {
                     notes: 'Inside file half-steps; outside wing sweeps full 8-to-5.',
                   },
                   {
-                    label: '🎺 Judges Review',
+                    label: 'Judges Review',
                     name: 'Judges Stand Salute',
                     formation: 'review-salute-right' as ParadeFormationId,
                     counts: 32,
@@ -347,7 +370,7 @@ export const ParadeDock: React.FC = () => {
                     notes: 'Eyes Right + Horns Up passing Judges Stand — full parade song!',
                   },
                   {
-                    label: '🕺 Plaza Showstop',
+                    label: 'Plaza Showstop',
                     name: 'Plaza Street Showstop',
                     formation: 'street-spread' as ParadeFormationId,
                     counts: 32,
@@ -355,7 +378,7 @@ export const ParadeDock: React.FC = () => {
                     notes: 'Curb-to-curb showcase spread — high-energy crowd feature!',
                   },
                   {
-                    label: '↺ Countermarch',
+                    label: 'Countermarch',
                     name: 'Return Countermarch',
                     formation: 'countermarch-return' as ParadeFormationId,
                     counts: 32,
@@ -377,6 +400,75 @@ export const ParadeDock: React.FC = () => {
               ))}
             </div>
 
+            {/* Pro Street Sequences: Animated 8->4->8 Pinch-Point & Timed Front-to-Back Rank Ripple */}
+            <div className="grid grid-cols-2 gap-1 pt-0.5 text-[9.5px] font-extrabold">
+              <button
+                type="button"
+                onClick={() => {
+                  const origFiles = Math.max(6, paradeConfig.filesWide || 8);
+                  updateParadeConfig({ showPinchPoint: true }, false);
+                  appendRouteBlock({
+                    name: `Compress → 4 Files`,
+                    formation: 'parade-block',
+                    counts: 16,
+                    audioMode: 'cadence',
+                    filesOverride: 4,
+                    notes: 'Outer files fold cleanly behind inner files to pass street pinch-point.',
+                  });
+                  appendRouteBlock({
+                    name: `Re-Expand → ${origFiles} Files`,
+                    formation: 'parade-block',
+                    counts: 16,
+                    audioMode: 'song',
+                    filesOverride: origFiles,
+                    notes: `Clear of obstacle — pop cleanly back out to ${origFiles} files wide!`,
+                  });
+                }}
+                className="py-1.5 px-2 rounded-md border border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400 cursor-pointer hover:bg-sky-500 hover:text-white transition-colors truncate"
+                title="Creates a 2-segment animated sequence: Compress to 4 Files past barriers, then Re-Expand to full width!"
+              >
+                8→4→8 Pinch
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (performers.length === 0) return;
+                  pushHistorySnapshot();
+                  const instMap = new Map(instruments.map((i) => [i.id, i]));
+                  const ordered = sortPerformersForParade(performers, instMap, paradeConfig);
+                  const fw = Math.max(1, paradeConfig.filesWide || 6);
+                  ordered.forEach((p, idx) => {
+                    const rank = Math.floor(idx / fw);
+                    const cat = instMap.get(p.instrumentId)?.category;
+                    const cue =
+                      cat === 'colorguard'
+                        ? 'Flag Toss'
+                        : cat === 'majorettes'
+                        ? 'Baton Twirl'
+                        : 'Horns Up';
+                    const totalR = Math.max(1, Math.ceil(ordered.length / fw));
+                    updatePerformer(p.id, {
+                      currentAction: cue,
+                      currentTiming: {
+                        ...(p.currentTiming ?? {}),
+                        startFrac: Number(Math.min(0.75, (rank / totalR) * 0.7).toFixed(2)),
+                      },
+                    });
+                  });
+                  martsaGuard.notify({
+                    tag: 'RANK RIPPLE CASCADE',
+                    title: `Front → Back 2-Count Ripple (${Math.ceil(ordered.length / fw)} Ranks)`,
+                    description: 'Rank 1 pops on Count 1, Rank 2 on Count 3, Rank 3 on Count 5…',
+                    tone: 'success',
+                  });
+                }}
+                className="py-1.5 px-2 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 cursor-pointer hover:bg-amber-500 hover:text-black transition-colors truncate"
+                title="Staggers Horns Up / Flag Toss / Baton Twirl every 2 counts from Front Rank to Back Rank!"
+              >
+                Rank Ripple
+              </button>
+            </div>
+
             {/* Active Segment Audio Mode Tag (Cadence / Roll-Off / Song / Showstop) */}
             {activeSet && (
               <div className="pt-1.5 space-y-1">
@@ -384,13 +476,13 @@ export const ParadeDock: React.FC = () => {
                   <span className="uppercase font-bold opacity-70">Active Segment Audio</span>
                   <span className="font-bold text-amber-500 truncate max-w-[110px]">{activeSet.name}</span>
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-[9px] font-extrabold">
+                <div className="grid grid-cols-4 gap-1 text-[9px] font-mono-meta font-extrabold uppercase">
                   {(
                     [
-                      { id: 'cadence', label: '🥁 Cadence' },
-                      { id: 'rolloff', label: '⚡ Roll-Off' },
-                      { id: 'song', label: '🎺 Song' },
-                      { id: 'showstop', label: '🕺 Stop' },
+                      { id: 'cadence', label: 'Cadence' },
+                      { id: 'rolloff', label: 'Roll-Off' },
+                      { id: 'song', label: 'Song' },
+                      { id: 'showstop', label: 'Stop' },
                     ] as const
                   ).map((mode) => {
                     const active = (activeSet.paradeAudioMode ?? 'song') === mode.id;
