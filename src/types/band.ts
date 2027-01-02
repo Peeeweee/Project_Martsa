@@ -166,6 +166,8 @@ export interface DrillSet {
   transitionStyle: TransitionStyle;
   /** Optional per-Set broadcast camera angle for 03 Timeline Director Cam & Video Export */
   cameraAngle?: CameraAngleId;
+  /** Parade Mode per-segment audio & chop-recovery tag: Drum Cadence (Rest Brass), 4-Count Roll-Off, Main Song, or Standstill Showstop */
+  paradeAudioMode?: 'cadence' | 'rolloff' | 'song' | 'showstop';
   notes: string;
   performers: Array<{
     id: string;
@@ -245,7 +247,10 @@ export type ParadeFormationId =
   | 'corner-turn-left'
   | 'corner-turn-right'
   | 'countermarch-return'
-  | 'u-turn-loop';
+  | 'u-turn-loop'
+  | 'street-serpentine'
+  | 'dna-braid'
+  | 'street-slalom';
 
 export interface ParadeConfig {
   routeStyle?: ParadeRouteStyle;
@@ -265,6 +270,14 @@ export interface ParadeConfig {
   showPinchPoint?: boolean;
   /** Optional 3D Lead Escort Vehicle ahead of the corps (Fiesta Float, School Banner Jeep, or Sound Truck) */
   leadVehicle?: 'none' | 'banner-jeep' | 'fiesta-float' | 'sound-truck';
+  /** Custom 3D Horizontal Band Banner text (defaults to bandName) */
+  bannerText?: string;
+  /** Custom uploaded 3D Horizontal Band Banner artwork (Data URL) */
+  bannerImageUrl?: string;
+  /** Banner width multiplier (0.6 .. 2.0, default 1.0) */
+  bannerWidthScale?: number;
+  /** Banner height multiplier (0.6 .. 1.8, default 1.0) */
+  bannerHeightScale?: number;
 }
 
 export type DrillPurpose =
