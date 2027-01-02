@@ -80,6 +80,7 @@ function directionLabel(dx: number, dy: number): string {
 
 export const PlayerPOVPage: React.FC = () => {
   const {
+    bandName,
     showName,
     activeDrillId,
     drillMode,
@@ -111,7 +112,15 @@ export const PlayerPOVPage: React.FC = () => {
   const [showDotBook, setShowDotBook] = useState(false);
   const [showShareQR, setShowShareQR] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
-  const [shareScope, setShareScope] = useState<'student' | 'band'>('student');
+  const [shareScope, setShareScope] = useState<'student' | 'band' | 'leader'>('student');
+  const [copiedMessenger, setCopiedMessenger] = useState(false);
+  const [isLeaderMode, setIsLeaderMode] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('role') === 'leader';
+    } catch {
+      return false;
+    }
+  });
   const [instantToken, setInstantToken] = useState<string>('');
   const [cloudShareId, setCloudShareId] = useState<string | null>(null);
   const [isPublishingCloud, setIsPublishingCloud] = useState(false);
@@ -410,7 +419,12 @@ export const PlayerPOVPage: React.FC = () => {
   useEffect(() => {
     if (!showShareQR || !myPerformer) return;
     const base = `${window.location.origin}${window.location.pathname}`;
-    const povParam = shareScope === 'student' ? `pov=${encodeURIComponent(myPerformer.code)}` : '';
+    const povParam =
+      shareScope === 'student'
+        ? `pov=${encodeURIComponent(myPerformer.code)}`
+        : shareScope === 'leader'
+        ? 'role=leader'
+        : '';
     const fullUrl = cloudShareId
       ? `${base}?cloud=${encodeURIComponent(cloudShareId)}${povParam ? `&${povParam}` : ''}`
       : `${base}${povParam ? `?${povParam}` : ''}#show=${encodeURIComponent(instantToken)}`;
@@ -742,6 +756,19 @@ export const PlayerPOVPage: React.FC = () => {
           bandLogoUrl,
           flagImageUrl,
           backdropImageUrl,
+          paradeLandmarks:
+            drillMode === 'parade'
+              ? {
+                  judgesStand: paradeConfig.judgesStand ?? 'none',
+                  showCrosswalk: Boolean(paradeConfig.showCrosswalk),
+                  showPinchPoint: Boolean(paradeConfig.showPinchPoint),
+                  leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                  bannerText: paradeConfig.bannerText || bandName || 'MARTSA! CORPS',
+                  bannerImageUrl: paradeConfig.bannerImageUrl,
+                  bannerWidthScale: paradeConfig.bannerWidthScale ?? 1,
+                  bannerHeightScale: paradeConfig.bannerHeightScale ?? 1,
+                }
+              : undefined,
         });
 
         if (proj && liveMe) {
@@ -1023,6 +1050,9 @@ export const PlayerPOVPage: React.FC = () => {
       bandLogoUrl,
       flagImageUrl,
       backdropImageUrl,
+      drillMode,
+      paradeConfig,
+      bandName,
     ]
   );
 
@@ -1349,44 +1379,21 @@ export const PlayerPOVPage: React.FC = () => {
           backgroundColor: 'var(--bg-panel)',
         }}
       >
+        {/* Single-Row Architectural POV Bar (zero duplicate lighting buttons, zero 2nd-row wrap!) */}
         <div
-          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 select-none"
+          className="px-3 py-1.5 border-b flex items-center justify-between gap-2 shrink-0 select-none overflow-x-auto"
           style={{ borderColor: 'var(--border-color)' }}
         >
-          <div className="font-mono-meta text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-            {drillMode === 'parade'
-              ? '04 · TAP YOUR AVATAR ON THE STREET OR SELECT YOUR NAME'
-              : '04 · TAP YOUR AVATAR ON THE FIELD OR SELECT YOUR NAME'}
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Outdoor Field Sunlight High-Contrast Toggle for students practicing under bright sun! */}
-            <button
-              type="button"
-              onClick={() =>
-                setPovLightingMood((m) => (m === 'midday' ? 'night' : 'midday'))
-              }
-              title="Outdoor Field Sunlight Mode: switches between bright Midday Sunlight and Night Stadium lighting for outdoor practice"
-              className="px-2.5 py-1 rounded-full border text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: povLightingMood === 'midday' ? '#facc15' : 'var(--bg-card)',
-                borderColor: povLightingMood === 'midday' ? '#ca8a04' : 'var(--border-strong)',
-                color: povLightingMood === 'midday' ? '#09090b' : 'var(--text-primary)',
-              }}
-            >
-              <span>{povLightingMood === 'midday' ? '☀' : '☾'}</span>
-              <span>{povLightingMood === 'midday' ? 'Sunlight ON' : 'Night'}</span>
-            </button>
-
-            {/* V4 Hero-First 4-Mode Camera Switcher: 3D Eye + PiP / Quad Real View / 2.5D / Blimp */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* 4-Mode Camera Switcher: 3D Eye / Quad / 2.5D / Blimp */}
             <div
-              className="flex items-center p-0.5 rounded-full border text-[11px] font-bold"
-              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+              className="flex items-center p-0.5 rounded-md border text-[11px] font-bold"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               {(
                 [
                   { id: 'hero', label: '3D Eye', icon: Eye },
-                  { id: 'quad', label: 'Quad View', icon: LayoutGrid },
+                  { id: 'quad', label: 'Quad', icon: LayoutGrid },
                   { id: '25d', label: '2.5D', icon: null },
                   { id: 'top-down', label: 'Blimp', icon: null },
                 ] as const
@@ -1397,7 +1404,7 @@ export const PlayerPOVPage: React.FC = () => {
                   <button
                     key={m.id}
                     onClick={() => setPovCameraMode(m.id)}
-                    className="px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors"
+                    className="px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                     style={{
                       backgroundColor: active
                         ? m.id === 'hero'
@@ -1416,21 +1423,20 @@ export const PlayerPOVPage: React.FC = () => {
               })}
             </div>
 
-            {/* 360° Orbit Toggle for Quad View (auto-orbits SKY & GROUND cams around the marcher!) */}
             {povCameraMode === 'quad' && (
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setAutoQuadOrbit((v) => !v)}
-                  title="Auto-orbit 360° around your marcher in Sky & Ground Cams (or drag directly on either 3D pane!)"
-                  className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Auto-orbit 360° around your marcher in Sky & Ground Cams"
+                  className="px-2 py-1 rounded-md border text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                   style={{
                     backgroundColor: autoQuadOrbit ? '#0284c7' : 'var(--bg-card)',
-                    borderColor: autoQuadOrbit ? '#0369a1' : 'var(--border-strong)',
+                    borderColor: autoQuadOrbit ? '#0369a1' : 'var(--border-color)',
                     color: autoQuadOrbit ? '#ffffff' : 'var(--text-primary)',
                   }}
                 >
-                  <Orbit className={`w-3.5 h-3.5 ${autoQuadOrbit ? 'animate-spin' : ''}`} />
-                  <span>360° Orbit</span>
+                  <Orbit className={`w-3 h-3 ${autoQuadOrbit ? 'animate-spin' : ''}`} />
+                  <span>Orbit</span>
                 </button>
                 {(Math.abs(quadOrbitYawDeg) > 4 || Math.abs(quadOrbitTilt - 1) > 0.08 || Math.abs(lookYawDeg) > 4) && (
                   <button
@@ -1441,7 +1447,7 @@ export const PlayerPOVPage: React.FC = () => {
                       setLookYawDeg(0);
                     }}
                     title="Reset Quad 3D Orbit & Head Look back to Front"
-                    className="px-2 py-1 rounded-full border text-[10px] font-bold cursor-pointer hover:opacity-80"
+                    className="px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer hover:opacity-80 whitespace-nowrap"
                     style={{
                       backgroundColor: 'var(--bg-card)',
                       borderColor: 'var(--border-color)',
@@ -1454,36 +1460,48 @@ export const PlayerPOVPage: React.FC = () => {
               </div>
             )}
 
-            {/* 3D Stadium Lighting Mood Switcher (Golden Hour / Midday Sun / Night Lights) */}
+            {/* Single Lighting Switcher (Golden / Sun / Night — zero duplicate button!) */}
             <div
-              className="flex items-center p-0.5 rounded-full border text-[10px] font-mono-meta font-bold"
+              className="flex items-center p-0.5 rounded-md border text-[10px] font-mono-meta font-bold"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               {(
                 [
                   { id: 'golden', label: 'Golden' },
-                  { id: 'midday', label: 'Midday' },
+                  { id: 'midday', label: 'Sun' },
                   { id: 'night', label: 'Night' },
                 ] as Array<{ id: LightingMood; label: string }>
               ).map((m) => (
                 <button
                   key={m.id}
                   onClick={() => setPovLightingMood(m.id)}
-                  className="px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded cursor-pointer transition-colors whitespace-nowrap"
                   style={{
-                    backgroundColor: povLightingMood === m.id ? 'var(--accent-color)' : 'transparent',
-                    color: povLightingMood === m.id ? '#ffffff' : 'var(--text-secondary)',
+                    backgroundColor:
+                      povLightingMood === m.id
+                        ? m.id === 'midday'
+                          ? '#facc15'
+                          : 'var(--accent-color)'
+                        : 'transparent',
+                    color:
+                      povLightingMood === m.id
+                        ? m.id === 'midday'
+                          ? '#09090b'
+                          : '#ffffff'
+                        : 'var(--text-secondary)',
                   }}
                 >
                   {m.label}
                 </button>
               ))}
             </div>
+          </div>
 
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Quick Prev / Select / Next Player Switcher */}
             <div
-              className="flex items-center rounded-full border"
-              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+              className="flex items-center rounded-md border h-7"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
             >
               <button
                 onClick={() => {
@@ -1493,14 +1511,14 @@ export const PlayerPOVPage: React.FC = () => {
                   }
                 }}
                 title="Previous Player"
-                className="p-1.5 rounded-l-full hover:opacity-70 cursor-pointer"
+                className="px-1.5 h-full hover:opacity-70 cursor-pointer flex items-center"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <select
                 value={selectedId}
                 onChange={(e) => setSelectedId(e.target.value)}
-                className="px-1.5 py-1 bg-transparent text-xs font-bold outline-none cursor-pointer"
+                className="px-1 bg-transparent text-[11px] font-bold outline-none cursor-pointer max-w-[165px]"
               >
                 {performers.map((p) => (
                   <option key={p.id} value={p.id} style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
@@ -1516,11 +1534,26 @@ export const PlayerPOVPage: React.FC = () => {
                   }
                 }}
                 title="Next Player"
-                className="p-1.5 rounded-r-full hover:opacity-70 cursor-pointer"
+                className="px-1.5 h-full hover:opacity-70 cursor-pointer flex items-center"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsLeaderMode((v) => !v)}
+              title="Section Leader Attendance & Readiness Mode: take quick Roll Call & mark Absent Holes without editing the drill"
+              className="px-2.5 h-7 rounded-md border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+              style={{
+                backgroundColor: isLeaderMode ? '#0284c7' : 'var(--bg-card)',
+                borderColor: isLeaderMode ? '#0284c7' : 'var(--border-color)',
+                color: isLeaderMode ? '#ffffff' : 'var(--text-primary)',
+              }}
+            >
+              <Users className="w-3 h-3" />
+              <span>{isLeaderMode ? 'Leader ON' : 'Roll-Call'}</span>
+            </button>
 
             <button
               onClick={() => {
@@ -1528,10 +1561,10 @@ export const PlayerPOVPage: React.FC = () => {
                 setShowShareQR(true);
               }}
               title="Get a direct Share Link & QR Code for this student's POV"
-              className="px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+              className="px-2.5 h-7 rounded-md border text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:opacity-85 whitespace-nowrap"
               style={{
                 backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
+                borderColor: 'var(--border-color)',
               }}
             >
               <QrCode className="w-3.5 h-3.5 text-sky-500" />
@@ -1540,18 +1573,65 @@ export const PlayerPOVPage: React.FC = () => {
 
             <button
               onClick={() => setShowDotBook(true)}
-              className="btn-tactile px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 h-7 rounded-md border text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap hover:opacity-90"
               style={{
                 backgroundColor: 'var(--accent-color)',
                 color: 'var(--accent-text)',
-                borderColor: 'var(--border-strong)',
+                borderColor: 'var(--accent-color)',
               }}
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>My Dot Book</span>
+              <span>Dot Book</span>
             </button>
           </div>
         </div>
+
+        {/* Section Leader Attendance & Readiness Panel (Drum Major / Section Leader Roll-Call without editing the drill!) */}
+        {isLeaderMode && (
+          <div
+            className="px-3 py-2 border-b space-y-2 shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-meta text-[9.5px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                  🛡️ SECTION LEADER ATTENDANCE · READ-ONLY DRILL
+                </span>
+                <span className="font-mono-meta text-[10px] font-bold px-2 py-0.5 rounded border" style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}>
+                  Present: {performers.filter((p) => !p.isAbsent).length} / {performers.length} ({Math.round((performers.filter((p) => !p.isAbsent).length / Math.max(1, performers.length)) * 100)}%)
+                </span>
+              </div>
+              <span className="text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                Tap any marcher to toggle Present ↔ Absent Hole on the field
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {performers.map((p) => {
+                const absent = Boolean(p.isAbsent);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => togglePerformersAbsent([p.id])}
+                    className="px-2 py-1 rounded-md border text-[10px] font-mono-meta font-extrabold whitespace-nowrap cursor-pointer transition-colors shrink-0"
+                    style={{
+                      backgroundColor: absent ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.14)',
+                      borderColor: absent ? '#f59e0b' : 'rgba(16, 185, 129, 0.45)',
+                      color: absent ? '#d97706' : '#059669',
+                    }}
+                    title={`${p.code}${p.name ? ` · ${p.name}` : ''} — click to mark ${absent ? 'Present' : 'Absent Hole'}`}
+                  >
+                    {absent ? '○ HOLE' : '✓'} {p.code}
+                    {p.name ? ` ${p.name.split(' ')[0]}` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
           <canvas
@@ -2529,7 +2609,12 @@ export const PlayerPOVPage: React.FC = () => {
       {/* Student Field Share Link & QR Code Modal (Instant Compressed + Optional Supabase Cloud) */}
       {showShareQR && myPerformer && (() => {
         const base = `${window.location.origin}${window.location.pathname}`;
-        const povParam = shareScope === 'student' ? `pov=${encodeURIComponent(myPerformer.code)}` : '';
+        const povParam =
+          shareScope === 'student'
+            ? `pov=${encodeURIComponent(myPerformer.code)}`
+            : shareScope === 'leader'
+            ? 'role=leader'
+            : '';
         const shareUrl = cloudShareId
           ? `${base}?cloud=${encodeURIComponent(cloudShareId)}${povParam ? `&${povParam}` : ''}`
           : `${base}${povParam ? `?${povParam}` : ''}#show=${encodeURIComponent(instantToken)}`;
@@ -2582,6 +2667,8 @@ export const PlayerPOVPage: React.FC = () => {
                   <h3 className="text-base font-extrabold">
                     {shareScope === 'student'
                       ? `${myPerformer.code}${myPerformer.name ? ` · ${myPerformer.name}` : ''}`
+                      : shareScope === 'leader'
+                      ? `Section Leader Attendance · ${showName}`
                       : `Whole Band · ${showName}`}
                   </h3>
                 </div>
@@ -2594,30 +2681,40 @@ export const PlayerPOVPage: React.FC = () => {
                 </button>
               </div>
 
-              {/* Scope toggle: Single Student vs Whole Band */}
+              {/* Scope toggle: Single Student vs Whole Band vs Section Leader */}
               <div
-                className="grid grid-cols-2 gap-1 p-1 rounded-full border text-xs font-bold"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl border text-[11px] font-bold"
                 style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
               >
                 <button
                   onClick={() => setShareScope('student')}
-                  className="py-1 rounded-full cursor-pointer transition-colors"
+                  className="py-1 rounded-lg cursor-pointer transition-colors"
                   style={{
                     backgroundColor: shareScope === 'student' ? 'var(--accent-color)' : 'transparent',
                     color: shareScope === 'student' ? 'var(--accent-text)' : 'var(--text-secondary)',
                   }}
                 >
-                  This Student ({myPerformer.code})
+                  Student ({myPerformer.code})
                 </button>
                 <button
                   onClick={() => setShareScope('band')}
-                  className="py-1 rounded-full cursor-pointer transition-colors"
+                  className="py-1 rounded-lg cursor-pointer transition-colors"
                   style={{
                     backgroundColor: shareScope === 'band' ? 'var(--accent-color)' : 'transparent',
                     color: shareScope === 'band' ? 'var(--accent-text)' : 'var(--text-secondary)',
                   }}
                 >
-                  Whole Band Picker
+                  Whole Band
+                </button>
+                <button
+                  onClick={() => setShareScope('leader')}
+                  className="py-1 rounded-lg cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: shareScope === 'leader' ? '#0ea5e9' : 'transparent',
+                    color: shareScope === 'leader' ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  Section Leader
                 </button>
               </div>
 
@@ -2670,6 +2767,40 @@ export const PlayerPOVPage: React.FC = () => {
                   <span>{copiedShareLink ? 'Copied!' : 'Copy'}</span>
                 </button>
               </div>
+
+              {/* 1-Click Messenger / Viber Group Chat Roll-Call Share */}
+              <button
+                type="button"
+                onClick={() => {
+                  const modeTag = drillMode === 'parade' ? 'STREET PARADE' : 'SHOWDOWN FIELD';
+                  const msg = [
+                    `🎺 MARTSA! DRILL ROLL-CALL — ${showName} (${modeTag})`,
+                    `📋 ${performers.length} Performers · ${sets.length} ${drillMode === 'parade' ? 'Segments' : 'Sets'}`,
+                    shareScope === 'leader'
+                      ? `🛡️ Section Leader Attendance & Readiness Link:`
+                      : shareScope === 'student'
+                      ? `📍 Personal Spot Link for ${myPerformer.code}${myPerformer.name ? ` (${myPerformer.name})` : ''}:`
+                      : `📍 Open your 3D Eye-Level Spot, check in "I'm Here", and mark Sets Practiced:`,
+                    shareUrl,
+                  ].join('\n');
+                  navigator.clipboard?.writeText(msg);
+                  setCopiedMessenger(true);
+                  setTimeout(() => setCopiedMessenger(false), 2000);
+                }}
+                className="w-full py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors hover:opacity-90"
+                style={{
+                  backgroundColor: copiedMessenger ? '#10b981' : 'rgba(14, 165, 233, 0.14)',
+                  borderColor: copiedMessenger ? '#10b981' : 'rgba(14, 165, 233, 0.45)',
+                  color: copiedMessenger ? '#ffffff' : '#0284c7',
+                }}
+              >
+                {copiedMessenger ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>
+                  {copiedMessenger
+                    ? 'Copied for Messenger / Viber GC! ✓'
+                    : 'Copy Messenger / Viber Roll-Call Message'}
+                </span>
+              </button>
 
               {/* Optional Supabase Cloud Publish */}
               <div
