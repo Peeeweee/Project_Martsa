@@ -68,13 +68,13 @@ const NoticeCard: React.FC<{
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="pointer-events-auto absolute top-0 right-0 w-80 max-w-[calc(100vw-2rem)] rounded-xl border shadow-lg overflow-hidden"
+      className="pointer-events-auto absolute bottom-0 right-0 w-80 max-w-[calc(100vw-2rem)] rounded-xl border shadow-lg overflow-hidden"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-strong)',
         color: 'var(--text-primary)',
-        transform: `translateY(${offsetY}px) scale(${scale})`,
-        transformOrigin: 'top right',
+        transform: `translateY(${-offsetY}px) scale(${scale})`,
+        transformOrigin: 'bottom right',
         opacity,
         zIndex: 40 - index,
         transition: 'transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease',
@@ -194,12 +194,12 @@ export const MartsaGuardHost: React.FC = () => {
 
   return (
     <>
-      {/* 1. Sonner-Style Stacked Action Notifiers (Top-Right, Never Overlaps Bottom Stage/Audio Bars!) */}
+      {/* 1. Sonner-Style Stacked Action Notifiers (Bottom-Right above Set Strip — Never Covers Save/Cancel or Top Tools!) */}
       {snap.notices.length > 0 && (
         <div
           onMouseEnter={() => setStackHovered(true)}
           onMouseLeave={() => setStackHovered(false)}
-          className="pointer-events-none fixed top-16 right-4 z-[70] w-80 h-64"
+          className="pointer-events-none fixed bottom-16 right-4 z-[70] w-80 h-64"
         >
           {snap.notices.map((notice, idx) => (
             <NoticeCard

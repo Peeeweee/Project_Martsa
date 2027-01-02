@@ -10,6 +10,7 @@ import {
 import { CommandPalette } from './CommandPalette';
 import { buildSharedShowPayload } from '../utils/shareDrill';
 import { getStoredCloudUser, logUsageEvent, syncPrivateDrillToCloud } from '../utils/cloudVault';
+import { martsaGuard } from '../utils/martsaGuard';
 
 const DrillsManagerModal = lazy(() =>
   import('./DrillsManagerModal').then((m) => ({ default: m.DrillsManagerModal }))
@@ -47,6 +48,8 @@ export const TopBar: React.FC<{
     activeStep,
     setActiveStep,
     drillMode,
+    studioComplexity,
+    setStudioComplexity,
     showName,
     bandName,
     activeDrillId,
@@ -278,8 +281,38 @@ export const TopBar: React.FC<{
           })}
         </nav>
 
-        {/* Right: ⌘K Command Palette + Venue & Theme + Theme Toggle + Help */}
+        {/* Right: Simple/Pro Mode + ⌘K Command Palette + Venue & Theme + Theme Toggle + Help */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <div
+            className="hidden lg:inline-flex items-center p-0.5 rounded-lg border font-mono-meta text-[9.5px] font-extrabold uppercase"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+            title="Switch between Simple Mode (calm beginner workflow) and Pro Mode (full director & broadcast controls)"
+          >
+            {(
+              [
+                { id: 'simple', label: 'Simple' },
+                { id: 'pro', label: 'Pro' },
+              ] as const
+            ).map((m) => {
+              const active = studioComplexity === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setStudioComplexity(m.id)}
+                  className="px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    boxShadow: active ? '0 1px 2px rgba(0,0,0,0.1)' : 'none',
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             onClick={() => setShowCommandPalette(true)}
             title="Open Martsa! Command Palette (Ctrl+K)"
@@ -312,6 +345,8 @@ export const TopBar: React.FC<{
 
           <button
             onClick={() => setShowSettings(true)}
+            aria-label="Studio Preferences"
+            title="Studio Preferences — Venue, Simple/Pro Mode, Theme & Factory Reset"
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors hover:opacity-85"
             style={{
               backgroundColor: 'transparent',
@@ -443,6 +478,47 @@ export const TopBar: React.FC<{
             </div>
 
             <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+              {/* Studio Complexity Mode (Always accessible on narrow/tablet screens too!) */}
+              <div
+                className="p-3 rounded-xl border flex items-center justify-between gap-3"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)' }}
+              >
+                <div>
+                  <div className="font-mono-meta text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                    00 · Studio Workspace Mode
+                  </div>
+                  <div className="text-[11px] font-semibold mt-0.5">
+                    {studioComplexity === 'simple'
+                      ? 'Simple Mode — Calm beginner workflow (hides advanced pro toggles)'
+                      : 'Pro Mode — All director, broadcast & acoustic controls unlocked'}
+                  </div>
+                </div>
+                <div
+                  className="inline-flex items-center p-0.5 rounded-lg border font-mono-meta text-[10px] font-extrabold uppercase shrink-0"
+                  style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-color)' }}
+                >
+                  {(
+                    [
+                      { id: 'simple', label: 'Simple' },
+                      { id: 'pro', label: 'Pro' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setStudioComplexity(m.id)}
+                      className="px-2.5 py-1 rounded-md cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: studioComplexity === m.id ? 'var(--accent-color)' : 'transparent',
+                        color: studioComplexity === m.id ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Venue Type */}
               <div>
                 <h3 className="font-mono-meta text-[11px] uppercase tracking-wider mb-2" style={{ color: 'var(--text-secondary)' }}>
@@ -1328,6 +1404,53 @@ export const TopBar: React.FC<{
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* 06 · Factory Reset / Wipe All Local Data */}
+              <div className="pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                <h3 className="font-mono-meta text-[11px] uppercase tracking-wider mb-2 text-rose-500 font-bold">
+                  06 · Local Storage &amp; Reset
+                </h3>
+                <div
+                  className="p-3.5 rounded-xl border border-l-[3px] flex items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    borderLeftColor: '#E5482B',
+                  }}
+                >
+                  <div>
+                    <div className="text-xs font-extrabold">Factory Reset (Wipe All Local Data)</div>
+                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                      Clears all locally saved drills, custom moves, and preferences to start 100% fresh.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await martsaGuard.confirm({
+                        tag: 'FACTORY RESET · DANGER',
+                        title: 'Wipe all local Martsa! data?',
+                        description:
+                          'This permanently deletes all locally saved drills, practice check-ins, and custom studio preferences in this browser and reloads Martsa! to a brand-new state. Cloud-synced drills stay safe in Supabase.',
+                        confirmLabel: 'Yes, Wipe & Reload',
+                        cancelLabel: 'Cancel',
+                        tone: 'danger',
+                      });
+                      if (!ok) return;
+                      try {
+                        window.localStorage.clear();
+                        window.sessionStorage.clear();
+                      } catch {
+                        // ignore storage restrictions
+                      }
+                      window.location.href = `${window.location.origin}${window.location.pathname}`;
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold border border-rose-500 text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white cursor-pointer shrink-0 transition-colors"
+                  >
+                    Wipe Data
+                  </button>
+                </div>
               </div>
             </div>
           </div>

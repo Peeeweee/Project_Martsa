@@ -2003,6 +2003,30 @@ export function drawSyncAndActionBadges(
   showDoneMarkers = false
 ) {
   ctx.save();
+  // Prevent 52-pill flooding: if 6+ marchers share the exact same action (e.g. full-band "Salute Right"),
+  // group it into ONE clean floating cue pill at the group centroid instead of hiding every head!
+  const actionGroups = new Map<string, { sumX: number; minY: number; count: number }>();
+  for (const p of performers) {
+    if (!p.currentAction) continue;
+    const pt = projectPoint(p.x, p.y, vp);
+    const g = actionGroups.get(p.currentAction);
+    if (g) {
+      g.sumX += pt.sx;
+      g.minY = Math.min(g.minY, pt.sy - Math.max(36, pt.scale * 3.8));
+      g.count += 1;
+    } else {
+      actionGroups.set(p.currentAction, {
+        sumX: pt.sx,
+        minY: pt.sy - Math.max(36, pt.scale * 3.8),
+        count: 1,
+      });
+    }
+  }
+  const bulkActions = new Set<string>();
+  for (const [act, g] of actionGroups.entries()) {
+    if (g.count >= 6) bulkActions.add(act);
+  }
+
   for (const p of performers) {
     const pt = projectPoint(p.x, p.y, vp);
     const moved = movedIds.has(p.id);
@@ -2038,7 +2062,7 @@ export function drawSyncAndActionBadges(
       ? { text: `↻ ${p.currentTiming!.loopCount}x`, bg: '#06b6d4', fg: '#09090b' }
       : p.currentTiming?.lockHornFacing
       ? { text: 'SLIDE', bg: '#14b8a6', fg: '#09090b' }
-      : p.currentAction
+      : p.currentAction && !bulkActions.has(p.currentAction)
       ? { text: p.currentAction, bg: '#f59e0b', fg: '#09090b' }
       : null;
 
@@ -2056,6 +2080,30 @@ export function drawSyncAndActionBadges(
       ctx.textBaseline = 'middle';
       ctx.fillText(timingBadge.text, pt.sx, by + 7.5);
     }
+  }
+
+  // Draw ONE crisp grouped banner per bulk action (e.g., "SALUTE RIGHT · 48 MARCHERS")
+  let bannerIdx = 0;
+  for (const act of bulkActions) {
+    const g = actionGroups.get(act);
+    if (!g) continue;
+    const label = `${act.toUpperCase()} · ${g.count} MARCHERS`;
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, monospace';
+    const tw = ctx.measureText(label).width + 16;
+    const cx = Math.max(tw / 2 + 12, Math.min(vp.width - tw / 2 - 12, g.sumX / g.count));
+    const by = Math.max(54 + bannerIdx * 22, g.minY - 12 - bannerIdx * 20);
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.roundRect(cx - tw / 2, by, tw, 18, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, by + 9.5);
+    bannerIdx++;
   }
   ctx.restore();
 }

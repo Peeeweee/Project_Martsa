@@ -5,7 +5,6 @@ import {
   Maximize2,
   Hand,
   Magnet,
-  Compass,
   LayoutGrid,
   Box,
   Users,
@@ -18,10 +17,10 @@ import {
   Clock,
   Undo2,
   Redo2,
-  Ghost,
   Orbit,
   FlipHorizontal2,
   UserCheck,
+  Layers,
 } from 'lucide-react';
 import { AttendanceDrawer } from './AttendanceDrawer';
 import { useBandStore } from '../store/useBandStore';
@@ -113,7 +112,9 @@ function lerpAngle(a: number, b: number, t: number): number {
 export const FieldCanvas: React.FC = () => {
   const {
     showName,
+    bandName,
     drillMode,
+    studioComplexity,
     paradeConfig,
     updateParadeConfig,
     transferRosterToMode,
@@ -268,6 +269,7 @@ export const FieldCanvas: React.FC = () => {
   const [showHealthModal, setShowHealthModal] = useState(false);
   const [showStepHeatmap, setShowStepHeatmap] = useState(false);
   const [showSoundCheck, setShowSoundCheck] = useState(false);
+  const [showLayersMenu, setShowLayersMenu] = useState(false);
   const [symmetryMirror, setSymmetryMirror] = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
   const [paradeCommand, setParadeCommand] = useState<ParadeMarchCommand>('halt');
@@ -558,7 +560,8 @@ export const FieldCanvas: React.FC = () => {
         e.preventDefault();
         redo();
       } else if (e.key === 'Escape') {
-        if (isDrawingSnake) setIsDrawingSnake(false);
+        if (showLayersMenu) setShowLayersMenu(false);
+        else if (isDrawingSnake) setIsDrawingSnake(false);
         else clearSelection();
       }
     };
@@ -571,7 +574,7 @@ export const FieldCanvas: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [undo, redo, isDrawingSnake, setIsDrawingSnake, clearSelection]);
+  }, [undo, redo, showLayersMenu, isDrawingSnake, setIsDrawingSnake, clearSelection]);
 
   const vp: ViewportTransform = useMemo(
     () => ({
@@ -718,6 +721,10 @@ export const FieldCanvas: React.FC = () => {
                   showCrosswalk: Boolean(paradeConfig.showCrosswalk),
                   showPinchPoint: Boolean(paradeConfig.showPinchPoint),
                   leadVehicle: paradeConfig.leadVehicle ?? 'none',
+                  bannerText: paradeConfig.bannerText || bandName || 'MARTSA! CORPS',
+                  bannerImageUrl: paradeConfig.bannerImageUrl,
+                  bannerWidthScale: paradeConfig.bannerWidthScale ?? 1,
+                  bannerHeightScale: paradeConfig.bannerHeightScale ?? 1,
                 }
               : undefined,
         });
@@ -1383,6 +1390,7 @@ export const FieldCanvas: React.FC = () => {
       backdropImageUrl,
       symmetryMirror,
       drillMode,
+      bandName,
       paradeCommand,
       paradeConfig,
       showParadeGuides,
@@ -2386,8 +2394,8 @@ export const FieldCanvas: React.FC = () => {
               </button>
             )}
 
-            {/* 1-Click Whole-Show Competition Health Audit (Showdown Only) */}
-            {drillMode !== 'parade' && (
+            {/* 1-Click Whole-Show Competition Health Audit (Showdown Pro Only) */}
+            {drillMode !== 'parade' && studioComplexity === 'pro' && (
               <button
                 onClick={() => setShowHealthModal(true)}
                 title="Run a full competition readiness audit across EVERY Set in your show!"
@@ -2824,11 +2832,11 @@ export const FieldCanvas: React.FC = () => {
               })}
             </div>
 
-            {/* Built-In Street Drumline Cadence Beat + Cover-Down / Dress-Right Guide Lines */}
+            {/* Built-In Street Drumline Cadence Beat */}
             <button
               type="button"
               onClick={() => setCadenceOn((v) => !v)}
-              title="Play/Stop built-in Street Drumline Cadence (Snare + Bombo + Cymbal) synced to your exact Parade BPM!"
+              title="Play/Stop built-in Street Drumline Cadence synced to your exact Parade BPM!"
               className="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor: cadenceOn ? '#E5482B' : 'var(--bg-card)',
@@ -2837,20 +2845,6 @@ export const FieldCanvas: React.FC = () => {
               }}
             >
               {cadenceOn ? '■ Cadence ON' : '♪ Street Cadence'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowParadeGuides((v) => !v)}
-              title="Show Cover-Down (amber file lines) & Dress-Right (cyan rank lines) across the road/oval"
-              className="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-              style={{
-                backgroundColor: showParadeGuides ? '#0891b2' : 'var(--bg-card)',
-                color: showParadeGuides ? '#ffffff' : 'var(--text-primary)',
-                borderColor: showParadeGuides ? '#0e7490' : 'var(--border-color)',
-              }}
-            >
-              Guide Lines
             </button>
 
             {/* 3 Parade Ground Styles: City Street · City Street Oval · Sports Oval */}
@@ -3054,12 +3048,12 @@ export const FieldCanvas: React.FC = () => {
             );
           })()}
 
-          {/* Optional Live Sound Balance Strip (when Sound Check toggle is ON!) */}
+          {/* Optional Live Sound Balance Strip (pinned bottom-right above dock — never covers left studio dock!) */}
           {showSoundCheck && performers.length > 0 && (() => {
             const report = analyzeSoundBalance(performers, instMap, venue);
             return (
               <div
-                className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3.5 py-1.5 rounded-xl border shadow-lg flex items-center gap-2.5 text-[11px] select-none"
+                className="absolute bottom-16 right-3 z-30 max-w-[min(420px,88%)] px-3 py-1.5 rounded-lg border shadow-lg flex items-center gap-2 text-[11px] select-none"
                 style={{
                   backgroundColor: 'var(--bg-panel)',
                   borderColor: 'var(--border-strong)',
@@ -3506,63 +3500,138 @@ export const FieldCanvas: React.FC = () => {
               <span className="hidden sm:inline">Snap Lines</span>
             </button>
 
-            <button
-              onClick={toggleFacingArrows}
-              title="Facing Arrows: shows bright yellow direction arrows at each performer's feet"
-              className="px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: showFacingArrows ? 'var(--accent-color)' : 'transparent',
-                color: showFacingArrows ? 'var(--accent-text)' : 'var(--text-secondary)',
-              }}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Facing</span>
-            </button>
+            {/* Unified Visual Layers Popover (Guides · Heatmap · Sound · Ghost · Facing) — cuts bottom-bar clutter! */}
+            {(() => {
+              const activeLayersCount =
+                (showParadeGuides ? 1 : 0) +
+                (showStepHeatmap ? 1 : 0) +
+                (showSoundCheck ? 1 : 0) +
+                (showGhostOnionSkin ? 1 : 0) +
+                (showFacingArrows ? 1 : 0);
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowLayersMenu((v) => !v)}
+                    title="Visual Overlays: Alignment Guides, Step-Size Heatmap, Sound Check, Ghost Onion-Skin & Facing Arrows"
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor:
+                        activeLayersCount > 0 || showLayersMenu ? '#0891b2' : 'transparent',
+                      color:
+                        activeLayersCount > 0 || showLayersMenu ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      Layers{activeLayersCount > 0 ? ` (${activeLayersCount})` : ''}
+                    </span>
+                  </button>
 
-            <button
-              onClick={toggleGhostOnionSkin}
-              title="Ghost Onion-Skin: shows translucent silhouettes of Previous Set (cyan) & Next Set (violet) for easy alignment!"
-              className="px-2.5 py-1 rounded-xl text-xs font-medium flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: showGhostOnionSkin ? '#0284c7' : 'transparent',
-                color: showGhostOnionSkin ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <Ghost className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ghost</span>
-            </button>
+                  {showLayersMenu && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-[55]"
+                        onClick={() => setShowLayersMenu(false)}
+                      />
+                      <div
+                        className="absolute bottom-11 left-0 z-[60] w-60 rounded-lg border p-2 space-y-1 shadow-2xl"
+                        style={{
+                          backgroundColor: 'var(--bg-panel)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <div
+                          className="px-2 py-1 font-mono-meta text-[9px] font-extrabold uppercase tracking-wider border-b mb-1"
+                          style={{ color: 'var(--text-secondary)', borderColor: 'var(--border-color)' }}
+                        >
+                          FIELD &amp; STREET OVERLAYS
+                        </div>
 
-            <button
-              onClick={() => setShowParadeGuides((v) => !v)}
-              title="Alignment Guide Lines: Amber cover-down file lines + Cyan dashed rank dress lines!"
-              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: showParadeGuides ? '#0891b2' : 'transparent',
-                color: showParadeGuides ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showParadeGuides ? '#ffffff' : '#22d3ee' }} />
-              <span className="hidden sm:inline">Guides</span>
-            </button>
+                        {(
+                          [
+                            {
+                              id: 'guides',
+                              label: 'Alignment Guides',
+                              hint: 'Amber files + Cyan ranks',
+                              dot: '#22d3ee',
+                              on: showParadeGuides,
+                              toggle: () => setShowParadeGuides((v) => !v),
+                            },
+                            {
+                              id: 'heatmap',
+                              label: 'Step-Size Heatmap',
+                              hint: '8-to-5 easy vs sprint paths',
+                              dot: '#E5482B',
+                              on: showStepHeatmap,
+                              toggle: () => setShowStepHeatmap((v) => !v),
+                            },
+                            {
+                              id: 'sound',
+                              label: 'Sound Check Rings',
+                              hint: 'Acoustic clusters & balance score',
+                              dot: '#10b981',
+                              on: showSoundCheck,
+                              toggle: () => setShowSoundCheck((v) => !v),
+                            },
+                            {
+                              id: 'ghost',
+                              label: 'Ghost Onion-Skin',
+                              hint: 'Prev & Next Set silhouettes',
+                              dot: '#0284c7',
+                              on: showGhostOnionSkin,
+                              toggle: toggleGhostOnionSkin,
+                            },
+                            {
+                              id: 'facing',
+                              label: 'Facing Arrows',
+                              hint: 'Foot direction indicators',
+                              dot: '#f59e0b',
+                              on: showFacingArrows,
+                              toggle: toggleFacingArrows,
+                            },
+                          ] as const
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={item.toggle}
+                            className="w-full px-2 py-1.5 rounded-md flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: item.dot }}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold leading-tight">{item.label}</div>
+                                <div className="text-[9.5px] opacity-65 truncate">{item.hint}</div>
+                              </div>
+                            </div>
+                            <span
+                              className="px-1.5 py-0.5 rounded font-mono-meta text-[9px] font-extrabold shrink-0"
+                              style={{
+                                backgroundColor: item.on ? item.dot : 'var(--bg-card)',
+                                color: item.on ? '#ffffff' : 'var(--text-secondary)',
+                              }}
+                            >
+                              {item.on ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
-            <button
-              onClick={() => setShowStepHeatmap((v) => !v)}
-              title="Step-Size & Fatigue Heatmap: color-codes every transition path Emerald (8-to-5 easy), Amber (6-to-5 brisk), or Vermilion (sprint / high fatigue!)"
-              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: showStepHeatmap ? 'var(--accent-color)' : 'transparent',
-                color: showStepHeatmap ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showStepHeatmap ? '#ffffff' : '#e5482b' }} />
-              <span className="hidden sm:inline">Heatmap</span>
-            </button>
-
-            {drillMode !== 'parade' && (
+            {drillMode !== 'parade' && studioComplexity === 'pro' && (
               <button
                 onClick={() => setSymmetryMirror((v) => !v)}
                 title="Live Symmetry Mirror (Left ↔ Right): dragging any player on the left automatically mirrors their matching partner on the right side of the 50-yard line!"
-                className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: symmetryMirror ? '#0891b2' : 'transparent',
                   color: symmetryMirror ? '#ffffff' : 'var(--text-secondary)',
@@ -3572,19 +3641,6 @@ export const FieldCanvas: React.FC = () => {
                 <span className="hidden sm:inline">Mirror</span>
               </button>
             )}
-
-            <button
-              onClick={() => setShowSoundCheck((v) => !v)}
-              title="Sound Check: shows acoustic cluster rings around each instrument family + live band sound tips!"
-              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: showSoundCheck ? '#10b981' : 'transparent',
-                color: showSoundCheck ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: showSoundCheck ? '#ffffff' : '#10b981' }} />
-              <span className="hidden sm:inline">Sound</span>
-            </button>
 
             <button
               onClick={() => setShowAttendance(true)}
