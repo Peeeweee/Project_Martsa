@@ -135,6 +135,7 @@ interface BandState {
   historyFuture: HistorySnapshot[];
 
   // Venue & Visual Settings
+  studioComplexity: 'simple' | 'pro';
   venue: VenueConfig;
   uiTheme: UIThemeId;
   schoolColors: SchoolColors;
@@ -146,6 +147,7 @@ interface BandState {
   showGhostOnionSkin: boolean;
 
   // Actions
+  setStudioComplexity: (mode: 'simple' | 'pro') => void;
   setShowName: (name: string) => void;
   setBandName: (name: string) => void;
   setDrillMode: (mode: DrillMode, autoArrange?: boolean) => void;
@@ -574,6 +576,7 @@ export const useBandStore = create<BandState>()(
       historyFuture: [],
 
       venue: INITIAL_VENUE,
+      studioComplexity: 'pro',
       uiTheme: 'larga-light',
       schoolColors: { primary: '#e11d48', accent: '#f59e0b' },
       fieldTheme: 'turf-green',
@@ -842,7 +845,7 @@ export const useBandStore = create<BandState>()(
             ...createOpeningSet(arranged, []),
             name: 'Seg 1 · Parade Block',
             bpm: s.paradeConfig.cadenceBpm || 120,
-            notes: `Transferred ${arranged.length} exact players from "${s.showName}".`,
+            notes: 'Standard Parade Block — Eyes Front, Dress Right',
           };
           const nextTitle = `${cleanBaseName} (Parade)`;
           set((state) => ({
@@ -894,7 +897,7 @@ export const useBandStore = create<BandState>()(
             ...createOpeningSet(arranged, []),
             name: 'Set 1 · Opening',
             bpm: s.paradeConfig.cadenceBpm || 120,
-            notes: `Transferred ${arranged.length} exact players from "${s.showName}".`,
+            notes: 'Opening Formation — Ready on Cue',
           };
           const nextTitle = `${cleanBaseName} (Showdown)`;
           set((state) => ({
@@ -1932,11 +1935,12 @@ export const useBandStore = create<BandState>()(
         } else {
           get().pushHistorySnapshot();
           const toAdd = count - existingOfInst.length;
+          const isParadeMode = get().drillMode === 'parade';
           const isStationaryInst = Boolean(inst.isStationary);
           const isMidShow = get().sets.length > 1;
           const defaultZone = inst.defaultStationaryZone ?? 'front';
           const curExtra = venue.extraSpace ?? { front: 0, back: 0, left: 0, right: 0 };
-          // Auto-open Front Pit / Back Stage space for stationary instruments, OR Back Staging when adding players mid-show!
+          // Auto-open Front Pit / Back Stage space for stationary instruments, OR Back Staging when adding players mid-show (Showdown only!)
           const nextExtra = isStationaryInst
             ? {
                 front: defaultZone === 'front' ? Math.max(12, curExtra.front) : curExtra.front,
@@ -1944,21 +1948,49 @@ export const useBandStore = create<BandState>()(
                 left: defaultZone === 'left' ? Math.max(10, curExtra.left) : curExtra.left,
                 right: defaultZone === 'right' ? Math.max(10, curExtra.right) : curExtra.right,
               }
-            : isMidShow
+            : isMidShow && !isParadeMode
             ? { ...curExtra, back: Math.max(10, curExtra.back) }
             : curExtra;
-          const nextVenue = isStationaryInst || isMidShow ? { ...venue, extraSpace: nextExtra } : venue;
+          const nextVenue =
+            isStationaryInst || (isMidShow && !isParadeMode)
+              ? { ...venue, extraSpace: nextExtra }
+              : venue;
 
           const newPerformers: Performer[] = [];
           const baseIndex = existingOfInst.length;
           const existingZoneCount = performers.filter(
             (p) => p.isStationary && (p.stationaryZone ?? 'front') === defaultZone
           ).length;
+
+          // In Parade Mode, anchor new members cleanly right behind the last player of their SAME instrument
+          // (or behind the rear-most marcher if brand-new instrument), ALWAYS facing forward down the road (0 rad)!
+          const sameInstSorted = [...existingOfInst].sort((a, b) => a.x - b.x || a.y - b.y);
+          const paradeAnchor =
+            sameInstSorted[0] ??
+            [...performers].sort((a, b) => a.x - b.x)[0] ?? {
+              x: venue.width * 0.45,
+              y: venue.height / 2,
+            };
+
           for (let i = 0; i < toAdd; i++) {
             const num = baseIndex + i + 1;
             let x: number;
             let y: number;
-            if (isStationaryInst) {
+            if (isParadeMode && !isStationaryInst) {
+              // Place inline directly behind/after the last player of the same instrument, inside street curbs!
+              const rankStep = 3.0;
+              const laneStep = 2.6;
+              const filesW = Math.max(2, Math.min(12, get().paradeConfig.filesWide || 6));
+              const colIdx = i % filesW;
+              const rowIdx = Math.floor(i / filesW) + 1;
+              const rawX = paradeAnchor.x - rowIdx * rankStep;
+              const rawY =
+                existingOfInst.length > 0
+                  ? paradeAnchor.y + (colIdx === 0 ? 0 : (colIdx % 2 === 1 ? 1 : -1) * Math.ceil(colIdx / 2) * laneStep)
+                  : venue.height / 2 + (colIdx - (Math.min(toAdd, filesW) - 1) / 2) * laneStep;
+              x = Math.max(4, Math.min(venue.width - 4, rawX));
+              y = Math.max(4, Math.min(venue.height - 4, rawY));
+            } else if (isStationaryInst) {
               const pitIdx = existingZoneCount + i;
               const offset = (pitIdx % 2 === 0 ? 1 : -1) * Math.ceil(pitIdx / 2) * 5.5;
               if (defaultZone === 'back') {
@@ -1992,12 +2024,15 @@ export const useBandStore = create<BandState>()(
               instrumentId,
               x: Number(x.toFixed(2)),
               y: Number(y.toFixed(2)),
-              facingAngle:
-                isStationaryInst && defaultZone === 'front' ? -Math.PI / 2 : Math.PI / 2,
+              facingAngle: isParadeMode
+                ? 0
+                : isStationaryInst && defaultZone === 'front'
+                ? -Math.PI / 2
+                : Math.PI / 2,
               elevation: 0,
               isStationary: isStationaryInst ? true : undefined,
               stationaryZone: isStationaryInst ? defaultZone : undefined,
-              isUnplaced: isMidShow && !isStationaryInst ? true : undefined,
+              isUnplaced: isMidShow && !isStationaryInst && !isParadeMode ? true : undefined,
             });
           }
           const newSnaps = newPerformers.map((p) => ({
@@ -2007,6 +2042,45 @@ export const useBandStore = create<BandState>()(
             facingAngle: p.facingAngle,
           }));
           set((state) => {
+            if (isParadeMode && !isStationaryInst) {
+              // Auto-reflow the Parade Block so newly added players slot cleanly onto the last line
+              // of their SAME instrument and every section behind them shifts cleanly with ZERO overlaps!
+              const instMap = new Map(state.instruments.map((ins) => [ins.id, ins]));
+              const allCombined = [...others, ...existingOfInst, ...newPerformers];
+              const reflowed = computeParadeFormation(
+                'parade-block',
+                allCombined,
+                instMap,
+                nextVenue,
+                state.paradeConfig
+              );
+              const reflowMap = new Map(reflowed.map((m) => [m.id, m]));
+              const updatedPerfs = allCombined.map((p) => {
+                const m = reflowMap.get(p.id);
+                return m ? { ...p, x: m.x, y: m.y, facingAngle: m.facingAngle } : p;
+              });
+              const updatedSets = state.sets.map((s) => {
+                const prevActionMap = new Map(s.performers.map((sp) => [sp.id, sp.action]));
+                return {
+                  ...s,
+                  performers: updatedPerfs.map((p) => ({
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    facingAngle: p.facingAngle,
+                    action: prevActionMap.get(p.id),
+                  })),
+                };
+              });
+              return {
+                venue: nextVenue,
+                performers: updatedPerfs,
+                sets: updatedSets,
+                selectedPerformerIds: newPerformers.map((p) => p.id),
+                transitionTick: state.transitionTick + 1,
+              };
+            }
+
             const nextSets = state.sets.map((s) => ({
               ...s,
               performers: [...s.performers, ...newSnaps],
@@ -4258,6 +4332,7 @@ export const useBandStore = create<BandState>()(
         }));
       },
 
+      setStudioComplexity: (studioComplexity) => set({ studioComplexity }),
       setUITheme: (uiTheme) => set({ uiTheme }),
       toggleDarkLight: () =>
         set((state) => ({
@@ -4348,6 +4423,7 @@ export const useBandStore = create<BandState>()(
         performers: state.performers,
         props: state.props,
         venue: state.venue,
+        studioComplexity: state.studioComplexity,
         uiTheme: state.uiTheme,
         schoolColors: state.schoolColors,
         fieldTheme: state.fieldTheme,
